@@ -329,12 +329,22 @@ feature("a caption is the transcript's only while its leg allows it, and a withd
             const afterRejoin = store(rejoined.callLegId, false)
             const again = captions(B, "ack#TranscriptNotice", theCall)
             const consentedAgain = store(rejoined.callLegId, false)
+            // a tab of B's beside it: the consent B gave is of that too, and the transcript is kept on
+            const tab = make(LEG, {callLegId: P + "B_TAB", callSessionId: theCall.callSessionId, callParticipantId: legB.callParticipantId,
+                legTypeEnumId: "CltWeb", statusId: "ClsAnswered", answeredDate: ec.user.nowTimestamp})
+            sys(() => call("org.moqui.call.CallCaptionServices.note#TranscriptChange", {callSessionId: theCall.callSessionId,
+                change: "legBound", callLegId: tab.callLegId}))
+            const [first, second] = [rejoined, tab].map(leg => rows(CONSENT, {noticeKindEnumId: "CnkTranscript", callSessionId: theCall.callSessionId, callLegId: leg.callLegId})[0])
+            const beside = {first, second, state: captions(B, "get#CaptionState", theCall)}
+            sys(() => tab.set("statusId", "ClsLeft").update())
             const kept = rows("moqui.call.CallTranscript", {callSessionId: theCall.callSessionId})
             sys(() => ec.entity.find("moqui.call.CallTranscript").condition("callSessionId", theCall.callSessionId).deleteAll())
-            return {allowed, withdrawn, everyCaption, paused, carried, heldState, afterRejoin, again, consentedAgain, kept}
+            return {allowed, withdrawn, everyCaption, paused, carried, heldState, afterRejoin, again, consentedAgain, beside, kept}
         })
     },
-    then({allowed, withdrawn, everyCaption, paused, carried, heldState, afterRejoin, again, consentedAgain, kept}) {
+    then({allowed, withdrawn, everyCaption, paused, carried, heldState, afterRejoin, again, consentedAgain, beside, kept}) {
+        beside.second.ackDate != null && String(beside.second.ackDate) == String(beside.first.ackDate)
+        beside.state.captions.transcript.state == "kept" && beside.state.myTranscriptConsent.acknowledged == true
         allowed.kept == true
         allowed.forTranscript == true
         withdrawn.kept == false

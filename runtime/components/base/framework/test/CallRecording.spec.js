@@ -407,27 +407,40 @@ feature("a person consents again five times in ten minutes; their withdrawal is 
     }
 })
 
-feature("who is in the call with two tabs answers the notice once, in either: the recording waits for both, and a withdrawal is of both", {
+feature("who is in the call with two tabs answers the notice once: an answer is of both and of one that joins later, until they left with all", {
     when() {
-        as(B, calls("join#Call"), {callSessionId: callId, tab: "a3f200000001"})
-        const beside = as(B, calls("join#Call"), {callSessionId: callId, tab: "9b7e00000002"})
-        as(B, calls("bind#Connection"), {callSessionId: callId, callLegId: beside.callLegId})
+        const join = tab => {
+            const leg = as(B, calls("join#Call"), {callSessionId: callId, tab})
+            as(B, calls("bind#Connection"), {callSessionId: callId, callLegId: leg.callLegId})
+            return leg
+        }
+        const given = consents(recId).find(r => r.callLegId == join("a3f200000001").callLegId)
+        const beside = join("9b7e00000002")
+        const carried = consents(recId).find(r => r.callLegId == beside.callLegId)
         const state = () => { const {recording, myConsent} = as(B, "get#RecordingState", {callSessionId: callId}); return [recording.state, recording.pauseReason, myConsent.acknowledged, myConsent.withdrawn] }
         const joined = state()
-        as(B, "ack#RecordingNotice", {callSessionId: callId})
-        const acked = state()
         as(B, "withdraw#RecordingConsent", {callSessionId: callId})
         const withdrawn = state()
         // the tab that joined last leaves: the withdrawal is the person's, not that tab's
         as(B, calls("leave#Call"), {callSessionId: callId, callLegId: beside.callLegId})
         const oneLeft = state()
+        const third = join("c1d200000003")
+        const joinedWithdrawn = state()
         as(B, "ack#RecordingNotice", {callSessionId: callId})
-        return {beside, joined, acked, withdrawn, oneLeft, back: state()}
+        const back = state()
+        // out with every tab and in again: asked again
+        for (const leg of [third, {callLegId: given.callLegId}]) as(B, calls("leave#Call"), {callSessionId: callId, callLegId: leg.callLegId})
+        join("a3f200000001")
+        const rejoined = state()
+        as(B, "ack#RecordingNotice", {callSessionId: callId})
+        return {given, beside, carried, joined, withdrawn, oneLeft, joinedWithdrawn, back, rejoined}
     },
-    then({beside, joined, acked, withdrawn, oneLeft, back}) {
+    then({given, beside, carried, joined, withdrawn, oneLeft, joinedWithdrawn, back, rejoined}) {
         beside.errors == "" && !beside.repeated
-        joined == ["paused", "ack", false, false]
-        acked.slice(0, 1).concat(acked.slice(2)) == ["recording", true, false]
+        joined == ["recording", null, true, false]
+        given.ackDate != null && String(carried.ackDate) == String(given.ackDate) && carried.ackMethodEnumId == given.ackMethodEnumId
+        joinedWithdrawn == ["paused", "withdrawn", false, true]
+        rejoined == ["paused", "ack", false, false]
         withdrawn == ["paused", "withdrawn", true, true]
         oneLeft == ["paused", "withdrawn", true, true]
         back[0] == "recording" && back[3] == false

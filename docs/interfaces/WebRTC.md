@@ -137,7 +137,8 @@ picture and hand. There is still one `CallParticipant` a user.
   (`fromLegId`) and no other leaves; Hold is of one leg, and `onHold` of the person is true when all of theirs are held.
 - **Two people.** Someone with two tabs in a direct call takes it off the direct path for good, and neither the video prompt
   nor another thing for a call of two is shown while either person has two.
-- **Notices.** What a person answers to the notice of a recording or a kept transcript is their answer in all their tabs.
+- **Notices.** What a person answers to the notice of a recording or a kept transcript is their answer in all their tabs, and in
+  one that joins later or takes the call from another ([The notice and consent](Call-Recording.md#the-notice-and-consent)).
 
 ## The call's flow
 

@@ -41,6 +41,7 @@ const TRANSCRIPT_CONSENT = 'moqui.call.CallNoticeConsent'
 const TRANSCRIPT = 'moqui.call.CallTranscript'
 const TRANSCRIPT_CONSENT_HISTORY = 'moqui.call.CallNoticeConsentHistory'
 const WEB_LEGS = ['CltWeb', 'CltGuest']
+const isWebLeg = (leg) => WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb')
 /** How often one person consents again after withdrawing, in this long; a withdrawal is always taken (as CallRecordings.js). */
 const MAX_CONSENTS_AGAIN = 5
 const CONSENTS_AGAIN_MS = 600000
@@ -579,35 +580,42 @@ function consentedTooOften(leg) {
 }
 
 /**
- * The withdrawal a leg's party gave the transcript turned on now on another of its legs, when that was its latest
- * answer: a new leg of someone who withdrew starts withdrawn, so they are not kept again by rejoining.
+ * What a leg's party answered the transcript turned on now on another of its legs, as the fields of a consent (as
+ * CallRecordings.js partyAnswer): the withdrawal, when that was its latest answer, so who withdrew is not kept again by
+ * rejoining; else the acknowledgement of who is in the call with that leg still, in another tab or on the device this one takes
+ * the call from.
  */
-function partyWithdrawal(row, leg) {
+function partyAnswer(row, leg) {
   const others = partyLegIds(leg).filter((id) => id !== leg.callLegId)
-  if (!others.length) return null
+  if (!others.length) return {}
+  const answers = Array.from(find(TRANSCRIPT_CONSENT).condition({ noticeKindEnumId: 'CnkTranscript', callSessionId: row.callSessionId,
+    transcriptStartedDate: row.transcriptStartedDate }).condition('callLegId', 'in', others).list())
   let latest = null
   let latestMs = -1
-  for (const answer of find(TRANSCRIPT_CONSENT).condition({ noticeKindEnumId: 'CnkTranscript', callSessionId: row.callSessionId,
-    transcriptStartedDate: row.transcriptStartedDate }).condition('callLegId', 'in', others).list()) {
+  for (const answer of answers) {
     const at = Math.max(ms(answer.ackDate) || 0, ms(answer.withdrawnDate) || 0)
     if (at > latestMs) {
       latestMs = at
       latest = answer
     }
   }
-  return latest?.withdrawnDate || null
+  if (latest?.withdrawnDate) return { withdrawnDate: latest.withdrawnDate }
+  if (!isWebLeg(leg)) return {}
+  const inIt = new Set(personLegs(leg.callSessionId).filter((other) => isWebLeg(other) && other.callParticipantId === leg.callParticipantId)
+    .map((other) => other.callLegId))
+  const given = answers.find((answer) => answer.ackDate && !answer.withdrawnDate && inIt.has(answer.callLegId))
+  return given ? { ackDate: given.ackDate, ackMethodEnumId: given.ackMethodEnumId } : {}
 }
 
 /**
  * A leg gets the transcript's notice once per turning on: its CallNoticeConsent row (acknowledged already for the
- * host who turned it on; withdrawn when its party withdrew on another leg), and a phone hears the transcript tone
+ * host who turned it on; with the answer its party gave on another leg, partyAnswer), and a phone hears the transcript tone
  * (twice under the ack policy, asking for 1).
  */
 function transcriptConsent(row, leg, acknowledged) {
   const existing = currentConsent(row, leg.callLegId)
   if (existing) return existing
   const now = ec.user.nowTimestamp
-  const carried = acknowledged ? null : partyWithdrawal(row, leg)
   const phone = PHONE_LEGS.includes(leg.legTypeEnumId)
   const consent = ec.entity.makeValue(TRANSCRIPT_CONSENT)
   consent.setSequencedIdPrimary()
@@ -616,9 +624,9 @@ function transcriptConsent(row, leg, acknowledged) {
     noticeKey: 'transcript:' + row.callSessionId + ':' + leg.callLegId + ':' + ms(row.transcriptStartedDate),
     callSessionId: row.callSessionId, callParticipantId: leg.callParticipantId || null,
     callLegId: leg.callLegId, transcriptStartedDate: row.transcriptStartedDate, keptByUserId: row.transcriptUserId, noticeDate: now,
-    noticeMethodEnumId: WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb') ? 'CnmWeb' : 'CnmVoice',
+    noticeMethodEnumId: isWebLeg(leg) ? 'CnmWeb' : 'CnmVoice',
     ackRequired: row.transcriptAckRequired === 'Y' ? 'Y' : 'N',
-    ackDate: acknowledged ? now : null, ackMethodEnumId: acknowledged ? 'CamClick' : null, withdrawnDate: carried,
+    ...(acknowledged ? { ackDate: now, ackMethodEnumId: 'CamClick' } : partyAnswer(row, leg)),
   }, true, null, null)
   consent.create()
   if (phone) {

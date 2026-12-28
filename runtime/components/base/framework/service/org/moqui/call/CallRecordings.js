@@ -37,6 +37,7 @@ const KINDS = { perTrack: 'CrkPerTrack', mixed: 'CrkMixed' }
 const TRACK_KINDS = { audio: 'CrtAudio', video: 'CrtVideo', mix: 'CrtMix' }
 const TRACK_CODES = { CrtAudio: 'audio', CrtVideo: 'video', CrtMix: 'mix' }
 const WEB_LEGS = ['CltWeb', 'CltGuest']
+const isWebLeg = (leg) => WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb')
 /** How often one person consents again after withdrawing, in this long; a withdrawal is always taken. */
 const MAX_CONSENTS_AGAIN = 5
 const CONSENTS_AGAIN_MS = 600000
@@ -244,7 +245,7 @@ function otherPartyLegs(leg) {
     }
   }
   if (leg.callParticipantId) add({ callParticipantId: leg.callParticipantId })
-  if (leg.phoneNumber && !WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb')) add({ phoneNumber: leg.phoneNumber })
+  if (leg.phoneNumber && !isWebLeg(leg)) add({ phoneNumber: leg.phoneNumber })
   return Array.from(ids)
 }
 
@@ -258,31 +259,40 @@ function consentedTooOften(recording, leg) {
 }
 
 /**
- * The withdrawal a leg's party gave this recording on another of its legs, when that was its latest answer: a rejoin
- * does not take it back.
+ * What a leg's party answered this recording on another of its legs, as the fields of a consent: the withdrawal, when that was
+ * its latest answer (a rejoin does not take it back); else the acknowledgement of who is in the call with that leg still, in
+ * another tab or on the device this one takes the call from. Who left and comes back is asked again, and so is a phone.
  */
-function partyWithdrawal(recording, leg) {
+function partyAnswer(recording, leg) {
   const ids = otherPartyLegs(leg)
-  if (!ids.length) return null
+  if (!ids.length) return {}
+  const answers = Array.from(find(CONSENT).condition('callRecordingId', recording.callRecordingId).condition('callLegId', 'in', ids).list())
   let latest = null
   let latestMs = -1
-  for (const answer of find(CONSENT).condition('callRecordingId', recording.callRecordingId).condition('callLegId', 'in', ids).list()) {
+  for (const answer of answers) {
     const at = Math.max(ms(answer.ackDate) || 0, ms(answer.withdrawnDate) || 0)
     if (at > latestMs) {
       latestMs = at
       latest = answer
     }
   }
-  return latest?.withdrawnDate || null
+  if (latest?.withdrawnDate) return { withdrawnDate: latest.withdrawnDate }
+  if (!isWebLeg(leg)) return {}
+  const inIt = new Set(currentLegs(leg.callSessionId).filter((other) => isWebLeg(other) && other.callParticipantId === leg.callParticipantId)
+    .map((other) => other.callLegId))
+  const given = answers.find((answer) => answer.ackDate && !answer.withdrawnDate && inIt.has(answer.callLegId))
+  return given ? { ackDate: given.ackDate, ackMethodEnumId: given.ackMethodEnumId } : {}
 }
 
-/** Gives a leg the notice once: its consent row (withdrawn when its party withdrew on another leg), and for a leg that is not a browser the hook. */
+/**
+ * Gives a leg the notice once: its consent row (with the answer its party gave on another leg, partyAnswer), and for a leg that
+ * is not a browser the hook.
+ */
 function notice(recording, leg, acknowledged) {
   const existing = currentConsent(recording.callRecordingId, leg.callLegId)
   if (existing) return existing
   const now = ec.user.nowTimestamp
-  const carried = acknowledged ? null : partyWithdrawal(recording, leg)
-  const web = WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb')
+  const web = isWebLeg(leg)
   const consent = ec.entity.makeValue(CONSENT)
   consent.setSequencedIdPrimary()
   consent.setFields({
@@ -291,7 +301,7 @@ function notice(recording, leg, acknowledged) {
     callParticipantId: leg.callParticipantId, callLegId: leg.callLegId,
     recordingScope: KIND_CODES[recording.kindEnumId] || 'perTrack', policyRevision: recording.policyRevision,
     noticeDate: now, noticeMethodEnumId: web ? 'CnmWeb' : 'CnmVoice', ackRequired: recording.ackRequired === 'Y' ? 'Y' : 'N',
-    ackDate: acknowledged ? now : null, ackMethodEnumId: acknowledged ? 'CamClick' : null, withdrawnDate: carried,
+    ...(acknowledged ? { ackDate: now, ackMethodEnumId: 'CamClick' } : partyAnswer(recording, leg)),
   }, true, null, null)
   consent.create()
   if (!web) {
@@ -521,7 +531,7 @@ function withdraw(p) {
  */
 function notifyLeg(p) {
   const leg = one(LEG, { callLegId: p.callLegId })
-  if (!leg || !isPersonLeg(leg) || WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb')) return { notified: false }
+  if (!leg || !isPersonLeg(leg) || isWebLeg(leg)) return { notified: false }
   const out = ec.service.sync().name('org.moqui.call.VoiceServices.notify#PhoneLeg').parameters({
     callLegId: leg.callLegId, notice: p.ackRequired === true || p.ackRequired === 'true' ? 'recordingAck' : 'recording',
   }).disableAuthz().call() || {}
@@ -537,7 +547,7 @@ function legAck(p) {
   const session = lockSession(p.callSessionId)
   const leg = session && p.callLegId ? one(LEG, { callLegId: p.callLegId }) : null
   if (!leg || leg.callSessionId !== session.callSessionId || leg.statusId !== 'ClsAnswered'
-    || WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb')) return { acknowledged: false }
+    || isWebLeg(leg)) return { acknowledged: false }
   const recording = activeRecording(session.callSessionId)
   if (!recording || recording.ackRequired !== 'Y') return { acknowledged: false }
   const consent = notice(recording, leg, false)

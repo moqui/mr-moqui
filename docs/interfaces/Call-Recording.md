@@ -196,6 +196,10 @@ Recordings screen offers the files to download.
   the same participant, and a phone that calls back has the same number: such a leg's notice starts withdrawn when its
   party's latest answer on another leg was a withdrawal, so the recording stays paused until that person consents
   again.
+- **An acknowledgement holds while its person is in the call.** A browser leg that joins beside one of the same participant (a
+  second tab, or a move to another device) starts with the acknowledgement given there, and the recording goes on. Its row has
+  that answer's time and method, so `ackDate` is before `noticeDate`. Who left with every leg and comes back is asked again, and so
+  is every phone.
 - The history stays. A withdrawal sets the leg's `withdrawnDate` and keeps its acknowledgement; acknowledging again
   first copies that acknowledgement and its withdrawal to a `CallNoticeConsentHistory` row, so every answer a leg gave
   is kept, deleted only with the recording.
@@ -252,7 +256,8 @@ A call's transcript goes to Knowledge or Files, private to the one who saves it
   current leg has not acknowledged (`ack#TranscriptNotice`); any leg withdraws (`withdraw#TranscriptConsent`), which
   stops the keeping while it is in the call, and acknowledges again, the earlier answer kept as a
   `CallNoticeConsentHistory` row. A withdrawal holds for its party: a new leg of the same participant or phone
-  number starts withdrawn (a rejoin, a reconnect, `move#Call`). The host's own leg has acknowledged when they turn it on.
+  number starts withdrawn (a rejoin, a reconnect, `move#Call`), and an acknowledgement for a tab beside the one it was given in, as
+  for a recording. The host's own leg has acknowledged when they turn it on.
   A guest answers by its page's credential. The terminal's call screen (`Calls/CallTui.xml`) has the same: the notice
   with Acknowledge (or Consent again) and Withdraw consent for everyone in the call, and for a host the Transcript menu
   (Keep a transcript, Stop keeping the transcript, Save the transcript), with the same services.
