@@ -270,6 +270,7 @@ fn kind_of(name: &str, mime: &str, bytes: &[u8]) -> Result<&'static str> {
         "txt" | "log" => "txt",
         "epub" => "epub",
         "docx" => "docx",
+        "odt" => "odt",
         _ => return Err("unsupportedFormat"),
     })
 }
@@ -296,6 +297,7 @@ fn convert_here(kind: &str, mime: &str, bytes: &[u8], split: bool, doc: &mut Doc
         "txt" => markup::text(bytes, mime),
         "epub" => markup::epub::read(bytes, split, doc),
         "docx" => markup::docx::read(bytes, doc),
+        "odt" => markup::odf::read(bytes, doc),
         _ => Err("unsupportedFormat"),
     }
 }

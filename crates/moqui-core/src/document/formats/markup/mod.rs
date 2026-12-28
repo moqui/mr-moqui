@@ -18,6 +18,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use base64::Engine as _;
@@ -26,6 +27,7 @@ use pulldown_cmark::{Event, Parser};
 
 use super::super::{Document, Result};
 use super::archive::{part, Package};
+use super::office::{walk, Dialect, Item};
 use crate::resource::blob::blob_id;
 use crate::service::model_image;
 
@@ -34,6 +36,8 @@ pub(in crate::document) mod docx;
 mod docx_styles;
 pub(in crate::document) mod epub;
 pub(in crate::document) mod markdown;
+pub(in crate::document) mod odf;
+mod odf_styles;
 mod ooxml;
 
 /// The most bytes of Markdown of one page.
@@ -95,7 +99,7 @@ pub(in crate::document) struct Picture {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::document) struct Converted {
-    /// `html`, `md`, `txt`, `epub`, `docx`.
+    /// `html`, `md`, `txt`, `epub`, `docx`, `odt`.
     pub format: String,
     /// Empty when the file gives it none.
     pub title: String,
@@ -260,6 +264,45 @@ impl<'a, 'z> PartPictures<'a, 'z> {
     }
 }
 
+/// The longest address of a link that is kept: longer than any that leads to a page.
+const LONGEST_ADDRESS: usize = 8 * 1024;
+
+/// The address of a link, as each of its runs shares it.
+fn address(of: &str) -> Rc<str> {
+    // one too long is none, and its words stay
+    Rc::from(if of.len() > LONGEST_ADDRESS { "" } else { of })
+}
+
+/// A part a page can do without: one that is damaged is counted, and there is nothing of it.
+fn without<T: Default>(read: Result<T>, kept: &RefCell<Kept>) -> Result<T> {
+    match read {
+        Err("malformed") => {
+            kept.borrow_mut().note(PARTS_UNREAD);
+            Ok(T::default())
+        }
+        read => read,
+    }
+}
+
+/// The words of the first element of this name in a part.
+fn first_words(data: &[u8], name: &str, doc: &Document) -> Result<String> {
+    let mut words: Option<String> = None;
+    let mut inside = false;
+    walk(data, Dialect::Office, doc, |item| {
+        match item {
+            Item::Start(tag, _) if tag == name && words.is_none() => {
+                inside = true;
+                words = Some(String::new());
+            }
+            Item::End(tag) if tag == name => inside = false,
+            Item::Text(text) if inside => words.get_or_insert_default().push_str(text),
+            _ => {}
+        }
+        Ok(())
+    })?;
+    Ok(words.unwrap_or_default())
+}
+
 /// The bytes of a `data:` address, whose padding and line breaks are as its writer left them.
 fn data_of(data: &str) -> Option<Vec<u8>> {
     const LENIENT: GeneralPurpose = GeneralPurpose::new(
@@ -290,9 +333,12 @@ fn shown(bytes: Vec<u8>) -> Option<(Vec<u8>, &'static str)> {
     Some((drawn.bytes, drawn.media_type))
 }
 
-/// A file's name without its end, of `[a-z0-9-]` alone.
+/// A file's name without its end, of `[a-z0-9-]` alone. One that is only its content's hash, as LibreOffice gives it, is none.
 fn plain_name(name: &str) -> String {
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    if stem.len() >= 32 && stem.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return "picture".to_string();
+    }
     let words = stem.split(|c: char| !c.is_ascii_alphanumeric());
     let plain = words.filter(|word| !word.is_empty()).collect::<Vec<_>>().join("-");
     let plain: String = plain.to_ascii_lowercase().chars().take(60).collect();

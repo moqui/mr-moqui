@@ -24,7 +24,9 @@ use super::PAGE;
 /// The most HTML that is written: far more than a page of any document needs, as its Markdown is held to [`PAGE`].
 const MOST: usize = 32 * PAGE;
 /// The most empty cells that one cell's count is written as.
-pub(super) const MOST_CELLS: usize = 256;
+const MOST_CELLS: usize = 256;
+/// How often a cell or a row that shows nothing is repeated.
+const MOST_EMPTY: usize = 10;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Marks {
@@ -50,6 +52,51 @@ impl Marks {
             html.push_str(tag);
         }
     }
+}
+
+/// How many styles one is based on, one on the other.
+pub(super) const MOST_BASES: usize = 32;
+
+/// What a style makes of a paragraph.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Kind {
+    #[default]
+    Plain,
+    Title,
+    Quote,
+    Code,
+    /// More of an item of a list, when it has no number of its own.
+    More,
+}
+
+/// What a run or a style says of its words, where it says it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Look {
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub strike: Option<bool>,
+    pub hidden: Option<bool>,
+}
+
+impl Look {
+    /// With what `base` says where this says nothing.
+    pub fn or(self, base: Self) -> Self {
+        Self {
+            bold: self.bold.or(base.bold),
+            italic: self.italic.or(base.italic),
+            strike: self.strike.or(base.strike),
+            hidden: self.hidden.or(base.hidden),
+        }
+    }
+}
+
+/// The number of a paragraph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Mark {
+    /// It has none.
+    None,
+    Point,
+    Number(u32),
 }
 
 /// Text as HTML has it, in an attribute too.
@@ -370,6 +417,24 @@ impl Html {
 
     pub fn is_empty(&self) -> bool {
         self.out.is_empty()
+    }
+
+    /// The place of what comes next, for [`Html::repeat`].
+    pub fn place(&self) -> (usize, usize) {
+        (self.out.len(), self.shown)
+    }
+
+    /// What was written from `place` on is there this many times, but not so often when it shows nothing.
+    pub fn repeat(&mut self, place: (usize, usize), times: usize) -> Result {
+        let (from, shown) = (place.0.min(self.out.len()), self.shown - place.1);
+        let more = if shown == 0 { times.min(MOST_EMPTY) } else { times }.saturating_sub(1);
+        if (self.out.len() - from).saturating_mul(more) > MOST {
+            return Err("limit");
+        }
+        let written = self.out[from..].repeat(more);
+        self.out.push_str(&written);
+        self.shown += shown * more;
+        self.check()
     }
 
     /// What was written apart from this follows it, in the item or the cell that is open.

@@ -15,29 +15,18 @@
 //! What the files of Word and PowerPoint have in common for a page: what their parts name, the ways one thing is drawn, and
 //! the title of the file.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use super::super::archive::{part, Package};
-use super::super::office::{relations, walk, Attrs, Dialect, Item, Relation};
-use super::{one_line, Kept, PARTS_UNREAD};
+use super::super::office::{relations, Attrs, Relation};
+use super::{first_words, one_line};
 use crate::document::{Document, Result};
-
-/// The longest address of a link that is kept: longer than any that leads to a page.
-const LONGEST_ADDRESS: usize = 8 * 1024;
 
 /// A switch, on by its name alone.
 pub(super) fn is_on(attributes: &Attrs, name: &str) -> bool {
     !attributes
         .get(name)
         .is_some_and(|value| matches!(value.as_str(), "0" | "false" | "off"))
-}
-
-/// The address of a link, as each of its runs shares it.
-pub(super) fn address(of: &str) -> Rc<str> {
-    // one too long is none, and its words stay
-    Rc::from(if of.len() > LONGEST_ADDRESS { "" } else { of })
 }
 
 /// What a part names by its ids.
@@ -121,36 +110,6 @@ impl Alternates {
             _ => {}
         }
     }
-}
-
-/// A part a page can do without: one that is damaged is counted, and there is nothing of it.
-pub(super) fn without<T: Default>(read: Result<T>, kept: &RefCell<Kept>) -> Result<T> {
-    match read {
-        Err("malformed") => {
-            kept.borrow_mut().note(PARTS_UNREAD);
-            Ok(T::default())
-        }
-        read => read,
-    }
-}
-
-/// The words of the first element of this name in a part.
-pub(super) fn first_words(data: &[u8], name: &str, doc: &Document) -> Result<String> {
-    let mut words: Option<String> = None;
-    let mut inside = false;
-    walk(data, Dialect::Office, doc, |item| {
-        match item {
-            Item::Start(tag, _) if tag == name && words.is_none() => {
-                inside = true;
-                words = Some(String::new());
-            }
-            Item::End(tag) if tag == name => inside = false,
-            Item::Text(text) if inside => words.get_or_insert_default().push_str(text),
-            _ => {}
-        }
-        Ok(())
-    })?;
-    Ok(words.unwrap_or_default())
 }
 
 /// The title among the file's properties.

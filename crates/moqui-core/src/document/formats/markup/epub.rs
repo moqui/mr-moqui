@@ -38,7 +38,7 @@ pub(in crate::document) struct Book {
 }
 
 /// The part an address in the part `base` names. An address has a space and other signs by their number.
-fn located(zip: &Package<'_>, base: &str, address: &str) -> Result<String> {
+pub(super) fn located(zip: &Package<'_>, base: &str, address: &str) -> Result<String> {
     let address = address.split(['#', '?']).next().unwrap_or_default();
     let written = resolve(base, address);
     if !address.contains('%') || written.as_ref().is_ok_and(|name| zip.index_for_name(name).is_some()) {

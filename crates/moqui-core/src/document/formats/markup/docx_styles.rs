@@ -18,56 +18,23 @@ use std::collections::{HashMap, HashSet};
 
 use super::super::office::{walk, Attrs, Dialect, Item};
 use super::super::Result;
+use super::blocks::{Kind, Look, Mark, MOST_BASES};
 use super::ooxml::is_on;
 use crate::document::Document;
 
-/// How many styles one is based on, one on the other.
-const MOST_BASES: usize = 32;
 /// The levels a list has.
 pub(super) const LEVELS: usize = 9;
 
-/// What a paragraph's style makes of it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Kind {
-    #[default]
-    Plain,
-    Title,
-    Quote,
-    Code,
-    /// More of an item of a list, when it has no number of its own.
-    More,
-}
-
-/// What a run, a paragraph or a style says of its words, where it says it.
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Look {
-    pub bold: Option<bool>,
-    pub italic: Option<bool>,
-    pub strike: Option<bool>,
-    pub hidden: Option<bool>,
-}
-
-impl Look {
-    /// One of the properties of a run.
-    pub fn read(&mut self, name: &str, a: &Attrs) {
-        let of = match name {
-            "b" => &mut self.bold,
-            "i" => &mut self.italic,
-            "strike" | "dstrike" => &mut self.strike,
-            "vanish" | "webHidden" | "specVanish" => &mut self.hidden,
-            _ => return,
-        };
-        *of = Some(is_on(a, "w:val"));
-    }
-
-    fn or(self, base: Self) -> Self {
-        Self {
-            bold: self.bold.or(base.bold),
-            italic: self.italic.or(base.italic),
-            strike: self.strike.or(base.strike),
-            hidden: self.hidden.or(base.hidden),
-        }
-    }
+/// Read one of the properties of a run.
+pub(super) fn read_look(look: &mut Look, name: &str, a: &Attrs) {
+    let of = match name {
+        "b" => &mut look.bold,
+        "i" => &mut look.italic,
+        "strike" | "dstrike" => &mut look.strike,
+        "vanish" | "webHidden" | "specVanish" => &mut look.hidden,
+        _ => return,
+    };
+    *of = Some(is_on(a, "w:val"));
 }
 
 /// The list a paragraph is an item of, as it or its style says.
@@ -193,7 +160,7 @@ impl Styles {
                         }
                         "outlineLvl" => style.outline = Some(outline_level(a)),
                         _ => {
-                            style.look.read(name, a);
+                            read_look(&mut style.look, name, a);
                             style.list.read(name, a);
                         }
                     }
@@ -298,15 +265,6 @@ struct Own {
     shared: String,
     levels: HashMap<usize, Level>,
     starts: HashMap<usize, u32>,
-}
-
-/// The number of a paragraph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Mark {
-    /// It has none.
-    None,
-    Point,
-    Number(u32),
 }
 
 /// The lists of a document, and how far their numbers are.

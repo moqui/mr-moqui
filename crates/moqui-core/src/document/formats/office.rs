@@ -29,7 +29,7 @@ use std::collections::{HashMap, HashSet};
 pub(super) type Attrs = HashMap<String, String>;
 
 /// The most spaces that one counted run of an OpenDocument text is read as.
-const MOST_SPACES: usize = 1_000;
+pub(super) const MOST_SPACES: usize = 1_000;
 
 /// Whose XML a part is. A document type is only ever named: nothing is fetched for it, and none may declare anything.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -328,6 +328,21 @@ fn ordered(zip: &mut Package<'_>, epub: bool, doc: &mut Document) -> Result<Vec<
     Ok(refs.iter().map(|id| paths.get(id).cloned()).collect())
 }
 
+/// Refuse an OpenDocument file whose list of parts says that they are encrypted.
+pub(super) fn check_manifest(zip: &mut Package<'_>, doc: &Document) -> Result {
+    const LIST: &str = "META-INF/manifest.xml";
+    if zip.index_for_name(LIST).is_none() {
+        return Ok(());
+    }
+    tags(&part(zip, LIST, doc)?, Dialect::Office, doc, |name, _| {
+        if name == "encryption-data" {
+            Err("encrypted")
+        } else {
+            Ok(())
+        }
+    })
+}
+
 pub(super) fn read(ext: &str, data: &[u8], range: &Value, doc: &mut Document) -> Result {
     let mut zip = archive::open(data, doc)?;
     let mut stream = Text::new(ext, range);
@@ -337,15 +352,8 @@ pub(super) fn read(ext: &str, data: &[u8], range: &Value, doc: &mut Document) ->
         } else {
             "content.xml".to_string()
         };
-        if ext != "docx" && zip.index_for_name("META-INF/manifest.xml").is_some() {
-            let manifest = part(&mut zip, "META-INF/manifest.xml", doc)?;
-            tags(&manifest, Dialect::Office, doc, |name, _| {
-                if name == "encryption-data" {
-                    Err("encrypted")
-                } else {
-                    Ok(())
-                }
-            })?;
+        if ext != "docx" {
+            check_manifest(&mut zip, doc)?;
         }
         stream.emit(&part(&mut zip, &name, doc)?, doc)?;
         if doc.info && ext != "odp" {
@@ -418,7 +426,7 @@ pub(super) fn read(ext: &str, data: &[u8], range: &Value, doc: &mut Document) ->
 }
 
 // Direct visibility markers only. Layout and external style sheets are never evaluated.
-fn hidden_element(kind: &str, name: &str, attributes: &Attrs) -> bool {
+pub(super) fn hidden_element(kind: &str, name: &str, attributes: &Attrs) -> bool {
     let value = |key: &str| attributes.get(key).map(String::as_str).unwrap_or_default();
     match kind {
         "odt" | "odp" => {

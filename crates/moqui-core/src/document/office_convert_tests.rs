@@ -286,3 +286,118 @@ fn a_word_document_that_lacks_a_part() {
     let long = p("", &r("", &"word ".repeat(PAGE / 4)));
     assert_eq!(made("a.docx", &word(&long, &[])).err(), Some("limit"));
 }
+
+/// An OpenDocument file: the styles it wrote for its own paragraphs, its body, and its other parts.
+#[cfg(feature = "image")]
+fn open_document(styles: &str, body: &str, parts: &[(&str, &[u8])]) -> Vec<u8> {
+    let content = format!(
+        "<office:document-content><office:automatic-styles>{styles}</office:automatic-styles><office:body>{body}</office:body>\
+         </office:document-content>"
+    );
+    let mut all = vec![("content.xml", content.as_bytes())];
+    all.extend_from_slice(parts);
+    zipped(&all)
+}
+
+#[cfg(feature = "image")]
+#[test]
+fn an_open_document_text_keeps_its_structure() {
+    let all_styles = r#"<office:document-styles><office:styles>
+        <style:style style:name="Heading" style:family="paragraph"><style:text-properties fo:font-weight="bold"/></style:style>
+        <style:style style:name="Title" style:family="paragraph" style:parent-style-name="Heading"/>
+        <style:style style:name="Strong" style:family="text"><style:text-properties fo:font-weight="700"/></style:style>
+        <text:outline-style><text:outline-level-style text:level="2" style:num-format="1"/></text:outline-style></office:styles>
+        <office:automatic-styles><style:style style:name="P1" style:family="paragraph" style:parent-style-name="Quotations"/>
+        </office:automatic-styles><office:master-styles><style:footer><text:p>Page</text:p></style:footer></office:master-styles>
+        </office:document-styles>"#;
+    let styles = r#"<style:style style:name="P1" style:family="paragraph" style:parent-style-name="Title"/>
+        <style:style style:name="P2" style:family="paragraph" style:parent-style-name="Preformatted_20_Text"/>
+        <style:style style:name="T1" style:family="text" style:parent-style-name="Strong"/>
+        <style:style style:name="T2" style:family="text"><style:text-properties fo:font-weight="normal" fo:font-style="italic"
+            style:text-line-through-style="solid"/></style:style>
+        <style:style style:name="T3" style:family="text"><style:text-properties text:display="none"/></style:style>
+        <text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="." text:start-value="2"/>
+        <text:list-level-style-bullet text:level="2"/><text:list-level-style-number text:level="3" style:num-format="a"/></text:list-style>"#;
+    let body = r##"<office:text><text:tracked-changes><text:changed-region><text:deletion><office:change-info><dc:creator>Me</dc:creator>
+        </office:change-info><text:p>gone</text:p></text:deletion></text:changed-region></text:tracked-changes>
+        <text:p text:style-name="P1">Our <text:span text:style-name="T1">terms</text:span></text:p>
+        <text:table-of-content><text:index-body><text:p>Contents</text:p></text:index-body></text:table-of-content>
+        <text:h text:outline-level="2">Money</text:h><text:h text:outline-level="2" text:is-list-header="true">More</text:h>
+        <text:p>A <text:span text:style-name="T1">bold <text:span text:style-name="T2">not</text:span></text:span><text:span
+        text:style-name="T3">secret</text:span> &amp;<text:s text:c="2"/><text:a xlink:href="https://x.example/">there</text:a>
+        <text:a xlink:href="#a">here</text:a><text:line-break/><text:span text:style-name="Source_20_Text">x = 1</text:span></text:p>
+        <text:p>All <text:hidden-paragraph text:is-hidden="true"/> hidden</text:p>
+        <text:list xml:id="one" text:style-name="L1"><text:list-item><text:p>two</text:p><text:p>more</text:p><text:list><text:list-item><text:p>point</text:p>
+        <text:list><text:list-item><text:p>letter</text:p></text:list-item></text:list></text:list-item></text:list></text:list-item>
+        <text:list-item><text:p>three</text:p></text:list-item></text:list><text:p>Between</text:p>
+        <text:list text:style-name="L1"><text:list-item text:start-value="9"><text:p>nine</text:p></text:list-item></text:list><text:p>And</text:p>
+        <text:list text:continue-list="one" text:style-name="L1"><text:list-item><text:list><text:list-item><text:p>deep</text:p></text:list-item></text:list>
+        </text:list-item><text:list-item><text:p>four</text:p></text:list-item></text:list>
+        <text:p text:style-name="P2">if x {</text:p><text:p text:style-name="P2"><text:s text:c="4"/>y</text:p>
+        <table:table><table:table-row><table:table-cell table:number-columns-spanned="2"><text:p>wide</text:p></table:table-cell>
+        <table:covered-table-cell><text:p>covered</text:p></table:covered-table-cell></table:table-row>
+        <table:table-row table:number-rows-repeated="2"><table:table-cell table:number-columns-repeated="2"><text:p>a</text:p></table:table-cell></table:table-row>
+        <table:table-row><table:table-cell table:number-rows-spanned="2"><text:p>tall</text:p></table:table-cell><table:table-cell table:number-columns-repeated="16384"/></table:table-row>
+        </table:table>
+        <text:p>Noted<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>See it</text:p></text:note-body></text:note>
+        <draw:frame><draw:text-box><text:p>In the box</text:p></draw:text-box></draw:frame>here<office:annotation><text:p>why</text:p></office:annotation></text:p>
+        <text:p><draw:a xlink:href="https://x.example/p"><draw:frame><draw:image xlink:href="Pictures/a.svg"/><draw:image
+        xlink:href="Pictures/0123456789abcdef0123456789abcdef.png"><text:p/></draw:image><svg:title>T</svg:title><svg:desc>A map</svg:desc></draw:frame></draw:a></text:p>
+        <text:p>So <draw:frame><draw:object xlink:href="./Object 1"/><draw:image xlink:href="./ObjectReplacements/Object 1"/></draw:frame></text:p>
+        <draw:frame><draw:object xlink:href="./Object 2"/><draw:image xlink:href="./ObjectReplacements/Object 2"/></draw:frame></office:text>"##;
+    let math =
+        br#"<math><semantics><mi>a</mi><annotation encoding="StarMath 5.0">a over 2</annotation></semantics></math>"#;
+    let one = png(1);
+    let parts: [(&str, &[u8]); 5] = [
+        ("styles.xml", all_styles.as_bytes()),
+        ("Object 1/content.xml", math),
+        ("Object 2/content.xml", b"<office:document-content/>"),
+        ("Pictures/0123456789abcdef0123456789abcdef.png", &one),
+        ("META-INF/manifest.xml", b"<manifest/>"),
+    ];
+    let file = open_document(styles, body, &parts);
+    let made = made("a.odt", &file).unwrap();
+    assert_eq!((made.format.as_str(), made.title.as_str()), ("odt", "Our terms"));
+    assert_eq!(
+        made.sections[0].markdown,
+        format!(
+            "# Our terms\n\n## Money\n\n## More\n\nA **bold** ~~*not*~~ & [there](https://x.example/) here  \n`x = 1`\n\n\
+             2. two\n\n   more\n   - point\n     1. letter\n3. three\n\nBetween\n\n9. nine\n\nAnd\n\n- deep\n\n4. four\n\n\
+             ```\nif x {{\n    y\n```\n\n| wide |{0}\n|{1}\n| a | a |{2}\n| a | a |{2}\n| tall |{0}\n\n\
+             Noted\\[1\\] here\n\nIn the box\n\n[![A map](_attachments/picture.png)](https://x.example/p)\n\nSo a over 2\n\n\
+             ---\n\n1. See it\n",
+            "  |".repeat(10),
+            " --- |".repeat(11),
+            "  |".repeat(9)
+        )
+    );
+    assert_eq!(filenames(&made), ["picture.png"]);
+    assert_eq!(
+        notes(&made),
+        [
+            ("comments", 1),
+            ("deleted", 1),
+            ("equations", 1),
+            ("headers", 1),
+            ("headingNumbers", 1),
+            ("hidden", 1),
+            ("linksAsWords", 1),
+            ("numbering", 1),
+            ("objects", 1),
+        ]
+    );
+    let apart = crate::apart::tests::apart(|| super::made("a.odt", &file));
+    assert_eq!(apart, Ok(made));
+    let locked = open_document(
+        "",
+        "",
+        &[("META-INF/manifest.xml", b"<manifest><encryption-data/></manifest>")],
+    );
+    assert_eq!(super::made("a.odt", &locked).err(), Some("encrypted"));
+    let row = r#"<office:text><table:table><table:table-row table:number-rows-repeated="9999999"><table:table-cell>"#;
+    let rows = format!("{row}<text:p>a</text:p></table:table-cell></table:table-row></table:table></office:text>");
+    assert_eq!(
+        super::made("a.odt", &open_document("", &rows, &[])).err(),
+        Some("limit")
+    );
+}

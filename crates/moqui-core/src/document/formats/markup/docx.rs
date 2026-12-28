@@ -23,10 +23,10 @@ use std::rc::Rc;
 use super::super::archive::{self, part, Package};
 use super::super::office::{main_part, walk, Attrs, Dialect, Item};
 use super::super::Result;
-use super::blocks::{Block, Html, Marks, Words};
-use super::docx_styles::{outline_level, Kind, ListOf, Lists, Look, Mark, Styles, LEVELS};
-use super::ooxml::{address, is_on, title, without, Alternates, Named};
-use super::{leading_heading, page, whole, words_of, Converted, Kept, PartPictures, Pick};
+use super::blocks::{Block, Html, Kind, Look, Mark, Marks, Words};
+use super::docx_styles::{outline_level, read_look, ListOf, Lists, Styles, LEVELS};
+use super::ooxml::{is_on, title, Alternates, Named};
+use super::{address, leading_heading, page, whole, without, words_of, Converted, Kept, PartPictures, Pick};
 use super::{COMMENTS, DELETED, EQUATIONS, HEADERS, HEADING_NUMBERS, HIDDEN, NUMBERING, OBJECTS};
 use super::{PARTS_UNREAD, PICTURES_MISSING, SYMBOLS};
 use crate::document::Document;
@@ -524,7 +524,7 @@ impl Reader<'_> {
                 if let Some(run) = story.run.as_mut() {
                     match name {
                         "rStyle" => run.style = a.get("w:val").cloned(),
-                        _ => run.look.read(name, a),
+                        _ => read_look(&mut run.look, name, a),
                     }
                 }
             }
