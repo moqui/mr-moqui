@@ -2212,7 +2212,8 @@ golden test keeps it current (`UPDATE_GOLDEN=1 cargo test -p moqui-core --lib ca
 
 `moqui.tab` (`MoquiLib.js`) is the browser tab a page is in: `{id, label}`, 12 random hexadecimal digits and the first four of
 them. It is there before a screen's script runs. The server tells the tabs of a user apart by the id: a call's legs
-([Several tabs](../interfaces/WebRTC.md#several-tabs-of-one-person)) and who is typing. A reload and a link keep it: the id is
+([Several tabs](../interfaces/WebRTC.md#several-tabs-of-one-person)), who is typing, and who is in a place
+([Rooms](../tools/Comms.md#rooms)). A reload and a link keep it: the id is
 in `sessionStorage` from `pagehide` on, is used by a page that loads within ten seconds, and is taken out as it does. A
 copy of an open tab gets an id of its own, and without storage the id lasts as long as the page. A page with another
 layout may have no `moqui.tab`; everything works without it.
@@ -2229,9 +2230,10 @@ app, uses these:
 
 | Member | What it does |
 |---|---|
-| `join(callSessionId, callLegId, {through, listenOnly, video, stream})` | Connects this page. `through` is the base path of the transitions that every request about this call takes until it ends (`"/apps/<app>/<screen>"`; the default is the Comms app's `Calls`), so that the screen's own access applies; a path of this server only, anything else throws. The tab keeps it, so a call the user is still in after a reload is resumed and left by it. `listenOnly` asks for no device and shows no error for having none. `stream` is one already open (a preview's), and is the call's from then on |
+| `join(callSessionId, callLegId, {through, without, listenOnly, video, stream})` | Connects this page. `through` is the base path of the transitions that every request about this call takes until it ends (`"/apps/<app>/<screen>"`; the default is the Comms app's `Calls`), so that the screen's own access applies; a path of this server only, anything else throws. The tab keeps it, so a call the user is still in after a reload is resumed and left by it. `without` names the transitions that path has not, kept with it: no window of the call offers what needs one of them ([below](#what-a-screen-of-a-call-has-not)). `listenOnly` asks for no device and shows no error for having none. `stream` is one already open (a preview's), and is the call's from then on |
 | `startCall(params, options)`, `joinCall(id, options)`, `moveHere(id, options)` | Ask the server for the leg of this tab, then `join` with the same options. With `through` they open no call page, as the page that asks shows the call; nor does Resume. They take `signal`, an `AbortSignal`: given up before the server answered, the leg leaves as soon as it is there, and the page neither enters the call nor leaves the one it is in or has on hold; given up while its media connects, it leaves. The answer is then `{reasonCode: "aborted"}`. `moveHere` takes `fromLegId`, which of the user's legs to move |
 | `showLobby(callSessionId)` | For a page that asks in its own way whether the user comes into that call: the bar *You are in a call* is not over it meanwhile, so the page has to offer coming in and moving the call here itself. Answers the function that ends it |
+| `has(transition, callSessionId)` | Whether the screen a call goes through has that transition; of this page's call when none is named. A control on a call of your own that needs one asks this |
 | `joinHereToo(id, options)` | `joinCall` for a tab beside another of the user's that is in the call: to listen, with no device asked for |
 | `nameOf(legId)`, `isOwnLeg(legId)` | Who a leg is, with the tab where a person is there with two ("John Doe · a3f2", "Your tab a3f2"); whether it is the user's own in another tab. `state.remotes[legId].name` is the first, kept current |
 | `legsElsewhere(view)` | The user's legs in a call on other tabs and devices, to move from |
@@ -2257,6 +2259,16 @@ Without it `startCall`, `joinCall` and `moveHere` open the call's screen in the 
 `stream` given goes off), as they do for an encrypted call, whose keys are there: that needs the Comms app. With
 `listenOnly` the address has `listenOnly=true`, and its lobby opens no device: Join joins to listen, and Join with video
 turned on opens the camera alone.
+
+#### What a screen of a call has not
+
+A screen includes of the call's transitions (`component://basic-comms/template/CallTransitions.xml`) those that are for its
+people. The call's own window, its side panel and its menus make their requests through it too, so it says in `without` what
+it left out, and they do not offer it: `addParticipant`, `transferCall`, `mergeCalls`, `toMeeting`, `holdCall` and
+`startPresenter` (the menu of call actions, which is not there when nothing is in it), `sendDtmf` (the keypad),
+`startCallAssist`, `setAssistLook` and `setAssistDirector`, `presenterPanel` and `requestPresenter`, `startCallTranscript` and
+`saveTranscript`, `startCaptions`, `startRecording`, `endCall`, `removeParticipant` and `admitGuest`. It says what is shown and
+guards nothing: a transition that is not there answers 404.
 
 The rooms are asked for with GET `<through>/roomCalls?chatRoomIdList=a,b` (at most 100 in one, answered with
 `roomCallList` of `{chatRoomId, callSessionId, inCount}`), again when the socket opens or the user's place in a room

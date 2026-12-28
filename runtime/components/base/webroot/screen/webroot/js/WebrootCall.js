@@ -92,6 +92,8 @@
         roomCalls: {},
         // the calls whose lobby a page of its own shows (showLobby), {callSessionId: how many}
         lobbies: {},
+        // the transitions that the screen a call goes through has not (join's without), by callSessionId
+        without: {},
         // push-to-talk (settings.pushToTalk): the talk key or button held now, and the hint that the user speaks while
         // it is not
         talking: false,
@@ -216,19 +218,32 @@
             if (!/^\/[\w.~%-][\w.~%\/-]*$/.test(path)) throw new Error("not a path of this server: " + through);
             return path;
         },
-        keepPath(callSessionId, path) {
-            if ((call.paths[callSessionId] || null) === path) return;
+        // without: the names of those the screen has not (has); those known of it already when it says none
+        keepPath(callSessionId, path, without) {
+            const isSame = (call.paths[callSessionId] || null) === path, known = state.without[callSessionId] || [];
+            const names = !path ? [] : without ? Array.from(without, String) : isSame ? known : [];
+            if (isSame && names.join() === known.join()) return;
             delete call.paths[callSessionId];
+            delete state.without[callSessionId];
             if (path) call.paths[callSessionId] = path;
-            const last = Object.fromEntries(Object.entries(call.paths).slice(-PATHS_MOST));
+            if (names.length) state.without[callSessionId] = names;
+            const last = Object.fromEntries(Object.entries(call.paths).slice(-PATHS_MOST).map(([id, one]) => [id, [one].concat(state.without[id] || [])]));
             try { root.sessionStorage.setItem(moqui.scopedKey(PATHS_KEY), JSON.stringify(last)); } catch (e) { /* for this page only */ }
         },
         keptPaths() {
             const paths = {};
             try {
-                for (const [id, path] of Object.entries(JSON.parse(root.sessionStorage.getItem(moqui.scopedKey(PATHS_KEY))) || {})) paths[id] = call.pathOf(path);
+                for (const [id, [path, ...without]] of Object.entries(JSON.parse(root.sessionStorage.getItem(moqui.scopedKey(PATHS_KEY))) || {})) {
+                    paths[id] = call.pathOf(path);
+                    if (without.length) state.without[id] = without;
+                }
             } catch (e) { /* none, or not ours */ }
             return paths;
+        },
+        // Whether the screen a call goes through has that transition, for a control that needs it; the call of this page when
+        // none is named. The Comms app's has them all
+        has(name, callSessionId) {
+            return !(state.without[callSessionId || state.current] || []).includes(name);
         },
         // A page that asks in its own way whether the user comes into a call says so, for as long as it does: the bar "You are
         // in a call" is not over it, which offers the same. Answers the function that ends it
@@ -1244,7 +1259,7 @@
             const onScreen = list[list.length - 1] === "Call" && (vm.currentParameters || {}).callSessionId === state.current;
             // W8: the keys of the old call are not the new one's (connectWith takes no media of an encrypted call without them)
             if (moqui.callKeys && moqui.callKeys.state.active && moqui.callKeys.state.callSessionId !== toCallSessionId) moqui.callKeys.end();
-            if (call.paths[state.current]) call.keepPath(toCallSessionId, call.paths[state.current]);
+            if (call.paths[state.current]) call.keepPath(toCallSessionId, call.paths[state.current], state.without[state.current]);
             state.volumes[toCallSessionId] = Object.assign({}, state.volumes[toCallSessionId], state.volumes[state.current]);
             state.current = toCallSessionId;
             state.remotes = {};
@@ -1353,7 +1368,7 @@
         // Joins the media of a call with the user's leg in it: the camera and microphone, the offer, and the socket's frames.
         // options: video (false: no camera), stream (one already open, a lobby's), muted (the microphone starts off), through
         // (the base path of the transitions that every request about this call takes until it ends, in place of the Comms
-        // app's), signal (an AbortSignal: aborted before its media is connected, this page leaves), and listenOnly: no device is
+        // app's), without (the names of those that this path has not, whose controls no window of the call offers), signal (an AbortSignal: aborted before its media is connected, this page leaves), and listenOnly: no device is
         // asked for and none is missed, until the user turns one on (addAudio, addVideo).
         join(callSessionId, legId, options) {
             const through = call.pathOf(options.through);
@@ -1364,7 +1379,7 @@
                 call.hangUp("switched");
                 call.request("leaveCall", was, "POST", true).catch(() => null);
             }
-            if (through) call.keepPath(callSessionId, through);
+            if (through) call.keepPath(callSessionId, through, options.without);
             // the call on hold joined again (its lobby's Join): it is held no more
             if (state.held && state.held.callSessionId === callSessionId) state.held = null;
             // the presenter's call tab (plans/archive/Assist-Presenter.md §2.4): no camera or microphone, only its capture
@@ -4032,9 +4047,9 @@
             host() { return !!this.view && (this.view.participants || []).some((x) => x.userId && x.userId === this.me && x.role === "host"); },
             director() { return !!this.p && (this.p.directors || []).includes(this.me); },
             // the panel: the call's hosts and the users a host named (§2.6)
-            panel() { return !!this.p && (this.host || this.director); },
+            panel() { return !!this.p && (this.host || this.director) && call.has("presenterPanel"); },
             // Ask the presenter: a signed-in member who does not direct it; guests and phones never direct or ask
-            canAsk() { return !!this.p && !this.panel && !moqui.call.guest && this.p.state !== "ended"; },
+            canAsk() { return !!this.p && !this.panel && !moqui.call.guest && this.p.state !== "ended" && call.has("requestPresenter"); },
             paused() { return !!this.p && this.p.state === "paused"; },
             queue() { return (this.panelData.queue || []).filter((r) => ["queued", "running"].includes(r.status)); },
             asks() { return (this.panelData.queue || []).filter((r) => r.status === "asked"); },
@@ -4360,7 +4375,7 @@
             elsewhere() {
                 return Object.values(this.call.calls).filter((view) => moqui.call.inWithoutThis(view) && !this.lobbies.includes(view.callSessionId));
             },
-            // the calls whose own screen, or whose panel, is open
+            // the calls whose own screen, or whose panel, is open, and those a page has a lobby of its own for
             lobbies() {
                 const params = this.$root.currentParameters || {};
                 const list = this.$root.currentPathList || [];
@@ -4688,7 +4703,7 @@
             canShare() { return !!(root.navigator && root.navigator.mediaDevices && root.navigator.mediaDevices.getDisplayMedia); },
             raisedCount() { return this.remotes.filter((r) => r.hand).length + (this.call.hand ? 1 : 0); },
             // guests in the lobby of a call link's meeting, for those in the call to let in
-            waiting() { const v = this.known; return v ? (v.participants || []).filter((p) => p.admission === "waiting") : []; },
+            waiting() { const v = this.known; return v && this.has("admitGuest") ? (v.participants || []).filter((p) => p.admission === "waiting") : []; },
             reactions() { return ["👍", "👏", "😂", "❤️", "🎉", "🙋"]; },
             // live captions (W6): the last lines of the last ten seconds, and the notice of who hears the audio
             captionLines() { return this.call.captions.lines.filter((line) => this.now - line.at < 10000); },
@@ -4698,7 +4713,7 @@
             rec() { return this.call.recordingOf[this.callSessionId] || null; },
             recording() { return this.rec ? this.rec.recording : null; },
             recordingText() { return recordingText(this.recording); },
-            canRecord() { return !!(this.rec && this.rec.enabled && this.rec.canRecord && this.inThis); },
+            canRecord() { return !!(this.rec && this.rec.enabled && this.rec.canRecord && this.inThis) && this.has("startRecording"); },
             needsAck() { const r = this.rec; return !!(r && r.recording && r.recording.ackRequired && !(r.myConsent && r.myConsent.acknowledged)); },
             withdrawn() { const r = this.rec; return !!(r && r.recording && r.myConsent && r.myConsent.withdrawn); },
             // a phone call (V1): its phone legs are audio only, and the keypad sends tones to them
@@ -4706,7 +4721,7 @@
                 const v = this.known;
                 return new Set(v ? (v.participants || []).filter((p) => p.identity === "phone").flatMap((p) => (p.legs || []).map((leg) => leg.callLegId)) : []);
             },
-            hasPhone() { return this.phoneLegs.size > 0; },
+            hasPhone() { return this.phoneLegs.size > 0 && this.has("sendDtmf"); },
             keys() { return ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"]; },
             // W8: the call's media encryption, apart from the room's message encryption
             e2ee() { return !!(this.known && this.known.e2ee); },
@@ -4857,6 +4872,8 @@
             moveHere(leg) {
                 moqui.call.moveHere(this.callSessionId, Object.assign(this.joinOptions(), leg ? { fromLegId: leg.callLegId } : {})).then(() => this.load());
             },
+            // whether the screen this call goes through can do that (moqui.call.join's without)
+            has(name) { return moqui.call.has(name, this.callSessionId); },
             joinHereToo() {
                 this.stopPreview();
                 moqui.call.joinHereToo(this.callSessionId).then(() => this.load());
@@ -4892,7 +4909,7 @@
             },
             // Assist in calls (D39): a host switches a signed-in member on or off as one who may ask Assist
             canDirectAssist(p) {
-                return this.isHost && this.call.captions.assist && p.role === "member" && p.identity === "local" && !!p.userId &&
+                return this.isHost && this.has("setAssistDirector") && this.call.captions.assist && p.role === "member" && p.identity === "local" && !!p.userId &&
                     !p.agent && p.admission === "admitted";
             },
             toggleDirector(p) {
@@ -5010,16 +5027,16 @@
             '<q-btn v-else round unelevated :color="call.talking ? \'positive\' : \'grey-8\'" :icon="call.talking ? \'sym_o_mic\' : \'sym_o_mic_off\'" class="m-call-talk" :aria-label="t(\'Hold to talk\')" :aria-pressed="call.talking ? \'true\' : \'false\'" @pointerdown.stop="moquiCall().talkDown()" @pointerup="moquiCall().talkUp()" @pointercancel="moquiCall().talkUp()" @pointerleave="moquiCall().talkUp()" @contextmenu.prevent @click.stop><q-tooltip>{{call.talkHint ? t(\'You are speaking: hold Space or this button to talk\') : t(\'Hold to talk (Space)\')}}</q-tooltip><q-badge v-if="call.talkHint" floating color="warning" rounded class="m-call-talk-hint"></q-badge></q-btn>' +
             '<q-btn round unelevated :color="hasVideo ? \'grey-8\' : \'negative\'" :icon="hasVideo ? \'sym_o_videocam\' : \'sym_o_videocam_off\'" class="m-call-video-toggle" :aria-label="hasVideo ? t(\'Turn off video\') : t(\'Turn on video\')" @click="moquiCall().toggleVideo()"><q-tooltip>{{hasVideo ? t(\'Turn off video\') : t(\'Turn on video\')}}</q-tooltip></q-btn>' +
             '<q-btn round unelevated :color="call.hand ? \'warning\' : \'grey-8\'" icon="sym_o_back_hand" :aria-label="t(\'Raise your hand\')" @click="moquiCall().toggleHand()"><q-tooltip>{{call.hand ? t(\'Lower your hand\') : t(\'Raise your hand\')}}</q-tooltip></q-btn>' +
-            '<q-btn v-if="call.captions.allowed || call.captions.on" round unelevated :color="call.captions.on ? \'primary\' : \'grey-8\'" icon="sym_o_closed_caption" :aria-label="call.captions.on ? t(\'Turn off captions\') : t(\'Turn on captions\')" @click="moquiCall().toggleCaptions()"><q-tooltip>{{call.captions.on ? t(\'Turn off captions\') : t(\'Turn on captions\')}}</q-tooltip></q-btn>' +
-            '<q-btn v-if="isHost && (call.captions.assistAllowed || call.captions.assist)" round unelevated :color="call.captions.assist ? \'primary\' : \'grey-8\'" icon="sym_o_assistant" :aria-label="call.captions.assist ? t(\'Stop Assist listening\') : t(\'Let Assist listen\')" @click="moquiCall().toggleAssist()"><q-tooltip>{{call.captions.assist ? t(\'Stop Assist listening\') : t(\'Let Assist listen: you, and the members you choose, ask it by name\')}}</q-tooltip></q-btn>' +
-            '<q-btn v-if="isHost && call.captions.assist" round unelevated :color="call.captions.assistLook ? \'primary\' : \'grey-8\'" :icon="call.captions.assistLook ? \'sym_o_visibility\' : \'sym_o_visibility_off\'" class="m-call-assist-look" :aria-label="t(\'Let Assist look at shared screens\')" :aria-pressed="call.captions.assistLook ? \'true\' : \'false\'" @click="moquiCall().toggleAssistLook()"><q-tooltip max-width="20rem">{{call.captions.assistLook ? t(\'Stop Assist looking at shared screens\') : t(\'Let Assist look at a shared screen when someone asks it about what is shown: one picture each time, never a watch. Who shares can turn it off.\')}}</q-tooltip></q-btn>' +
+            '<q-btn v-if="has(\'startCaptions\') && (call.captions.allowed || call.captions.on)" round unelevated :color="call.captions.on ? \'primary\' : \'grey-8\'" icon="sym_o_closed_caption" :aria-label="call.captions.on ? t(\'Turn off captions\') : t(\'Turn on captions\')" @click="moquiCall().toggleCaptions()"><q-tooltip>{{call.captions.on ? t(\'Turn off captions\') : t(\'Turn on captions\')}}</q-tooltip></q-btn>' +
+            '<q-btn v-if="isHost && has(\'startCallAssist\') && (call.captions.assistAllowed || call.captions.assist)" round unelevated :color="call.captions.assist ? \'primary\' : \'grey-8\'" icon="sym_o_assistant" :aria-label="call.captions.assist ? t(\'Stop Assist listening\') : t(\'Let Assist listen\')" @click="moquiCall().toggleAssist()"><q-tooltip>{{call.captions.assist ? t(\'Stop Assist listening\') : t(\'Let Assist listen: you, and the members you choose, ask it by name\')}}</q-tooltip></q-btn>' +
+            '<q-btn v-if="isHost && has(\'setAssistLook\') && call.captions.assist" round unelevated :color="call.captions.assistLook ? \'primary\' : \'grey-8\'" :icon="call.captions.assistLook ? \'sym_o_visibility\' : \'sym_o_visibility_off\'" class="m-call-assist-look" :aria-label="t(\'Let Assist look at shared screens\')" :aria-pressed="call.captions.assistLook ? \'true\' : \'false\'" @click="moquiCall().toggleAssistLook()"><q-tooltip max-width="20rem">{{call.captions.assistLook ? t(\'Stop Assist looking at shared screens\') : t(\'Let Assist look at a shared screen when someone asks it about what is shown: one picture each time, never a watch. Who shares can turn it off.\')}}</q-tooltip></q-btn>' +
             // a kept transcript (plans/archive/Machine-Learning.md §2.9): a host keeps one, and saves it where they
             // pick
-            '<q-btn v-if="isHost && (call.captions.transcriptAllowed || call.captions.transcript)" round unelevated :color="call.captions.transcript ? \'primary\' : \'grey-8\'" icon="sym_o_description" class="m-call-transcript" :aria-label="t(\'Transcript\')"><q-tooltip>{{t(\'Transcript\')}}</q-tooltip><q-menu><div class="column q-pa-sm" style="min-width:240px">' +
+            '<q-btn v-if="isHost && has(\'startCallTranscript\') && (call.captions.transcriptAllowed || call.captions.transcript)" round unelevated :color="call.captions.transcript ? \'primary\' : \'grey-8\'" icon="sym_o_description" class="m-call-transcript" :aria-label="t(\'Transcript\')"><q-tooltip>{{t(\'Transcript\')}}</q-tooltip><q-menu><div class="column q-pa-sm" style="min-width:240px">' +
             '<q-toggle :model-value="!!call.captions.transcript" :label="t(\'Keep a transcript\')" class="m-call-transcript-keep" @update:model-value="moquiCall().toggleTranscript()"></q-toggle>' +
             '<div class="text-caption m-muted q-mb-xs">{{t(\'Everyone in the call is told the hosts keep it.\')}}</div>' +
-            '<q-btn flat no-caps align="left" icon="sym_o_save" :label="t(\'Save the transcript\')" v-close-popup @click="transcriptSave = true"></q-btn></div></q-menu></q-btn>' +
-            '<m-transcript-save v-if="isHost" v-model="transcriptSave" :source="{callSessionId: callSessionId}" :request="transcriptRequest"></m-transcript-save>' +
+            '<q-btn v-if="has(\'saveTranscript\')" flat no-caps align="left" icon="sym_o_save" :label="t(\'Save the transcript\')" v-close-popup @click="transcriptSave = true"></q-btn></div></q-menu></q-btn>' +
+            '<m-transcript-save v-if="isHost && has(\'saveTranscript\')" v-model="transcriptSave" :source="{callSessionId: callSessionId}" :request="transcriptRequest"></m-transcript-save>' +
             '<q-btn round unelevated color="grey-8" icon="sym_o_add_reaction" :aria-label="t(\'React\')"><q-menu><div class="row q-pa-xs">' +
             '<q-btn v-for="emoji in reactions" :key="emoji" flat dense size="lg" v-close-popup @click="moquiCall().sendReaction(emoji)">{{emoji}}</q-btn></div></q-menu></q-btn>' +
             '<q-btn round unelevated color="grey-8" :icon="call.layout === \'speaker\' ? \'sym_o_grid_view\' : \'sym_o_person\'" :aria-label="call.layout === \'speaker\' ? t(\'Grid view\') : t(\'Speaker view\')" @click="moquiCall().setLayout(call.layout === \'speaker\' ? \'grid\' : \'speaker\')"><q-tooltip>{{call.layout === \'speaker\' ? t(\'Grid view\') : t(\'Speaker view\')}}</q-tooltip></q-btn>' +
@@ -5033,7 +5050,7 @@
             '<div class="q-pa-sm" style="display:grid;grid-template-columns:repeat(3,48px);gap:4px"><q-btn v-for="key in keys" :key="key" outline dense size="lg" @click="dtmf(key)">{{key}}</q-btn></div></q-menu></q-btn>' +
             '<m-call-actions v-if="inThis && known && known.status !== \'ended\'" :view="known"></m-call-actions>' +
             '<q-btn round unelevated color="negative" icon="sym_o_call_end" :aria-label="t(\'Leave\')" @click="leave"><q-tooltip>{{t(\'Leave\')}}</q-tooltip></q-btn>' +
-            '<q-btn v-if="isHost && known && known.kind !== \'direct\'" flat no-caps color="negative" :label="t(\'End for everyone\')" @click="endForAll"></q-btn>' +
+            '<q-btn v-if="isHost && has(\'endCall\') && known && known.kind !== \'direct\'" flat no-caps color="negative" :label="t(\'End for everyone\')" @click="endForAll"></q-btn>' +
             '<m-ext-actions v-if="known" slot="call-actions" :item="{callSessionId: callSessionId}"></m-ext-actions></div>' +
             // the participants: who is in it, who is ringing, raised hands
             '<q-list v-if="inThis && !compactLayout && call.participantsOpen && known" bordered separator dense class="rounded-borders q-mt-sm">' +
@@ -5042,7 +5059,7 @@
             '<q-item-label caption>{{p.inCall ? t(\'In the call\') : p.ringing ? t(\'Ringing\') : t(\'Not in the call\')}}<span v-if="keyText({p, leg})" class="m-call-key-state"> · <q-icon name="sym_o_key" size="14px"></q-icon> {{keyText({p, leg})}}</span></q-item-label></q-item-section>' +
             '<q-item-section side class="row no-wrap items-center"><q-icon v-if="handOf({p, leg})" name="sym_o_back_hand" color="warning"></q-icon>' +
             '<q-btn v-if="first && canDirectAssist(p)" flat dense round size="sm" icon="sym_o_record_voice_over" :color="p.assistDirector ? \'primary\' : \'grey-6\'" :aria-pressed="p.assistDirector ? \'true\' : \'false\'" :aria-label="t(\'May ask Assist\')" @click="toggleDirector(p)"><q-tooltip>{{p.assistDirector ? t(\'May ask Assist: click to stop\') : t(\'Let them ask Assist\')}}</q-tooltip></q-btn>' +
-            '<q-btn v-if="first && isHost && p.userId !== moquiCallMe() && p.admission === \'admitted\'" flat dense round size="sm" icon="sym_o_person_remove" :aria-label="t(\'Remove from the call\')" @click="remove(p)"><q-tooltip>{{t(\'Remove from the call\')}}</q-tooltip></q-btn>' +
+            '<q-btn v-if="first && isHost && has(\'removeParticipant\') && p.userId !== moquiCallMe() && p.admission === \'admitted\'" flat dense round size="sm" icon="sym_o_person_remove" :aria-label="t(\'Remove from the call\')" @click="remove(p)"><q-tooltip>{{t(\'Remove from the call\')}}</q-tooltip></q-btn>' +
             '</q-item-section></q-item></q-list>' +
             "</div>"
     };
@@ -5100,7 +5117,7 @@
             },
             canPip() { return !!root.documentPictureInPicture; },
             // a phone call (V1): the keypad sends tones to its phone legs
-            hasPhone() { return (this.view.participants || []).some((p) => p.identity === "phone"); },
+            hasPhone() { return this.has("sendDtmf") && (this.view.participants || []).some((p) => p.identity === "phone"); },
             keys() { return ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"]; },
             captionLines() { return this.call.captions.lines.filter((line) => this.now - line.at < 10000); },
             captionNotice() { return captionNotice(this.call.captions); },
@@ -5110,6 +5127,7 @@
         beforeUnmount() { clearInterval(this.timer); },
         methods: {
             t,
+            has(name) { return moqui.call.has(name, this.view.callSessionId); },
             hearTab(tab) { moqui.call.setVolume(tab.legId, tab.heard ? 0 : 1); },
             addPeople() { const actions = this.$refs.actions; if (actions && actions.open) actions.open("add"); },
             dtmf(key) { moqui.call.request("sendDtmf", { callSessionId: this.view.callSessionId, digits: key }); },
@@ -5162,14 +5180,14 @@
             '<q-item v-for="(d, i) in call.outputs" :key="d.deviceId" clickable v-close-popup :active="(call.settings.audioOut || \'default\') === d.deviceId" @click="moquiCall().chooseOutput(d.deviceId)"><q-item-section>{{outputLabel(d, i)}}</q-item-section></q-item></q-list></q-menu></q-btn>' +
             '<q-btn round unelevated :color="hasVideo ? \'grey-8\' : \'negative\'" :icon="hasVideo ? \'sym_o_videocam\' : \'sym_o_videocam_off\'" class="m-call-video-toggle" :aria-label="hasVideo ? t(\'Turn off video\') : t(\'Turn on video\')" @click="moquiCall().toggleVideo()"><q-tooltip>{{hasVideo ? t(\'Turn off video\') : t(\'Turn on video\')}}</q-tooltip></q-btn>' +
             '<q-btn v-if="canFlip" round unelevated color="grey-8" icon="sym_o_cameraswitch" :aria-label="t(\'Switch camera\')" @click="moquiCall().flipCamera()"><q-tooltip>{{t(\'Switch camera\')}}</q-tooltip></q-btn>' +
-            '<q-btn v-if="view.status !== \'ended\'" round unelevated color="grey-8" icon="sym_o_person_add" :aria-label="t(\'Add people\')" @click="addPeople"><q-tooltip>{{t(\'Add people\')}}</q-tooltip></q-btn>' +
+            '<q-btn v-if="view.status !== \'ended\' && has(\'addParticipant\')" round unelevated color="grey-8" icon="sym_o_person_add" :aria-label="t(\'Add people\')" @click="addPeople"><q-tooltip>{{t(\'Add people\')}}</q-tooltip></q-btn>' +
             '<q-btn v-if="hasPhone" round unelevated color="grey-8" icon="sym_o_dialpad" :aria-label="t(\'Keypad\')"><q-tooltip>{{t(\'Keypad\')}}</q-tooltip><q-menu>' +
             '<div class="q-pa-sm" style="display:grid;grid-template-columns:repeat(3,48px);gap:4px"><q-btn v-for="key in keys" :key="key" outline dense size="lg" @click="dtmf(key)">{{key}}</q-btn></div></q-menu></q-btn>' +
             '<q-btn round unelevated color="grey-8" icon="sym_o_more_vert" :aria-label="t(\'More\')"><q-menu><q-list dense style="min-width:220px">' +
             '<q-item clickable v-close-popup @click="moquiCall().toggleHand()"><q-item-section avatar><q-icon name="sym_o_back_hand" :color="call.hand ? \'warning\' : undefined"></q-icon></q-item-section><q-item-section>{{call.hand ? t(\'Lower your hand\') : t(\'Raise your hand\')}}</q-item-section></q-item>' +
-            '<q-item v-if="call.captions.allowed || call.captions.on" clickable v-close-popup @click="moquiCall().toggleCaptions()"><q-item-section avatar><q-icon name="sym_o_closed_caption"></q-icon></q-item-section><q-item-section>{{call.captions.on ? t(\'Turn off captions\') : t(\'Turn on captions\')}}</q-item-section></q-item>' +
-            '<q-item v-if="isHost && (call.captions.assistAllowed || call.captions.assist)" clickable v-close-popup class="m-call-assist" @click="moquiCall().toggleAssist()"><q-item-section avatar><q-icon name="sym_o_assistant" :color="call.captions.assist ? \'primary\' : undefined"></q-icon></q-item-section><q-item-section>{{call.captions.assist ? t(\'Stop Assist listening\') : t(\'Let Assist listen\')}}</q-item-section></q-item>' +
-            '<q-item v-if="isHost && call.captions.assist" clickable v-close-popup class="m-call-assist-look" @click="moquiCall().toggleAssistLook()"><q-item-section avatar><q-icon :name="call.captions.assistLook ? \'sym_o_visibility\' : \'sym_o_visibility_off\'" :color="call.captions.assistLook ? \'primary\' : undefined"></q-icon></q-item-section><q-item-section>{{call.captions.assistLook ? t(\'Stop Assist looking at shared screens\') : t(\'Let Assist look at shared screens\')}}</q-item-section></q-item>' +
+            '<q-item v-if="has(\'startCaptions\') && (call.captions.allowed || call.captions.on)" clickable v-close-popup @click="moquiCall().toggleCaptions()"><q-item-section avatar><q-icon name="sym_o_closed_caption"></q-icon></q-item-section><q-item-section>{{call.captions.on ? t(\'Turn off captions\') : t(\'Turn on captions\')}}</q-item-section></q-item>' +
+            '<q-item v-if="isHost && has(\'startCallAssist\') && (call.captions.assistAllowed || call.captions.assist)" clickable v-close-popup class="m-call-assist" @click="moquiCall().toggleAssist()"><q-item-section avatar><q-icon name="sym_o_assistant" :color="call.captions.assist ? \'primary\' : undefined"></q-icon></q-item-section><q-item-section>{{call.captions.assist ? t(\'Stop Assist listening\') : t(\'Let Assist listen\')}}</q-item-section></q-item>' +
+            '<q-item v-if="isHost && has(\'setAssistLook\') && call.captions.assist" clickable v-close-popup class="m-call-assist-look" @click="moquiCall().toggleAssistLook()"><q-item-section avatar><q-icon :name="call.captions.assistLook ? \'sym_o_visibility\' : \'sym_o_visibility_off\'" :color="call.captions.assistLook ? \'primary\' : undefined"></q-icon></q-item-section><q-item-section>{{call.captions.assistLook ? t(\'Stop Assist looking at shared screens\') : t(\'Let Assist look at shared screens\')}}</q-item-section></q-item>' +
             '<q-item v-for="tab in ownTabs" :key="tab.legId" clickable v-close-popup class="m-call-hear-tab" @click="hearTab(tab)"><q-item-section avatar><q-icon :name="tab.heard ? \'sym_o_volume_up\' : \'sym_o_volume_off\'"></q-icon></q-item-section><q-item-section><q-item-label>{{tab.heard ? t(\'Stop hearing this tab\') : t(\'Hear this tab\')}}</q-item-label><q-item-label caption>{{tab.name}}</q-item-label></q-item-section></q-item>' +
             '<q-item v-if="!panel" clickable v-close-popup @click="moquiCall().minimize()"><q-item-section avatar><q-icon name="sym_o_close_fullscreen"></q-icon></q-item-section><q-item-section>{{t(\'Back to the app\')}}</q-item-section></q-item>' +
             '</q-list></q-menu></q-btn>' +
@@ -5212,8 +5230,13 @@
             phoneParticipants() { return (this.view.participants || []).filter((p) => p.identity === "phone" && p.inCall); },
             host() { return (this.view.participants || []).some((p) => p.userId && p.userId === moqui.call.me && p.role === "host"); },
             // a host adds the Assist presenter (plans/archive/Assist-Presenter.md §2.1): not in an encrypted call, one at a time
-            canAddPresenter() { return this.host && !this.view.e2ee && !this.state.presenter; },
+            canAddPresenter() { return this.host && !this.view.e2ee && !this.state.presenter && this.has("startPresenter"); },
             hasPhone() { return this.phoneParticipants.length > 0; },
+            canTransfer() { return this.hasPhone && !this.view.transfer && this.has("transferCall"); },
+            canMerge() { return this.otherCalls.length > 0 && !this.view.e2ee && this.has("mergeCalls"); },
+            canMeet() { return this.view.kind !== "meeting" && this.has("toMeeting"); },
+            // nothing in the menu is no menu
+            hasMore() { return this.canTransfer || this.has("addParticipant") || this.canMerge || this.canMeet || this.canAddPresenter; },
             held() { return this.phoneParticipants.some((p) => p.onHold); },
             myConsult() { const x = this.view.transfer; return x && x.mine && x.status === "consulting" ? x : null; },
             otherCalls() {
@@ -5230,6 +5253,7 @@
         },
         methods: {
             t,
+            has(name) { return moqui.call.has(name, this.view.callSessionId); },
             act(name, params) {
                 this.busy = true;
                 return moqui.call.callAction(name, Object.assign({ callSessionId: this.view.callSessionId, revision: this.view.revision }, params || {}))
@@ -5264,13 +5288,13 @@
         },
         template:
             '<span class="m-call-actions">' +
-            '<q-btn v-if="hasPhone" round unelevated :color="held ? \'warning\' : \'grey-8\'" :icon="held ? \'sym_o_play_arrow\' : \'sym_o_pause\'" :disable="busy"' +
+            '<q-btn v-if="hasPhone && has(\'holdCall\')" round unelevated :color="held ? \'warning\' : \'grey-8\'" :icon="held ? \'sym_o_play_arrow\' : \'sym_o_pause\'" :disable="busy"' +
             ' :aria-label="held ? t(\'Resume\') : t(\'Hold\')" @click="hold" class="q-ml-xs"><q-tooltip>{{held ? t(\'Take off hold\') : t(\'Put on hold\')}}</q-tooltip></q-btn>' +
-            '<q-btn round unelevated color="grey-8" icon="sym_o_more_horiz" :aria-label="t(\'More call actions\')" class="q-ml-xs"><q-menu><q-list dense style="min-width:220px">' +
-            '<q-item v-if="hasPhone && !view.transfer" clickable v-close-popup @click="open(\'transfer\')"><q-item-section avatar><q-icon name="sym_o_phone_forwarded"></q-icon></q-item-section><q-item-section>{{t(\'Transfer\')}}</q-item-section></q-item>' +
-            '<q-item clickable v-close-popup @click="open(\'add\')"><q-item-section avatar><q-icon name="sym_o_person_add"></q-icon></q-item-section><q-item-section>{{t(\'Add a participant\')}}</q-item-section></q-item>' +
-            '<q-item v-if="otherCalls.length && !view.e2ee" clickable v-close-popup @click="open(\'merge\')"><q-item-section avatar><q-icon name="sym_o_call_merge"></q-icon></q-item-section><q-item-section>{{t(\'Merge another call\')}}</q-item-section></q-item>' +
-            '<q-item v-if="view.kind !== \'meeting\'" clickable v-close-popup @click="meeting"><q-item-section avatar><q-icon name="sym_o_groups"></q-icon></q-item-section><q-item-section>{{t(\'Make it a meeting\')}}</q-item-section></q-item>' +
+            '<q-btn v-if="hasMore" round unelevated color="grey-8" icon="sym_o_more_horiz" :aria-label="t(\'More call actions\')" class="q-ml-xs"><q-menu><q-list dense style="min-width:220px">' +
+            '<q-item v-if="canTransfer" clickable v-close-popup @click="open(\'transfer\')"><q-item-section avatar><q-icon name="sym_o_phone_forwarded"></q-icon></q-item-section><q-item-section>{{t(\'Transfer\')}}</q-item-section></q-item>' +
+            '<q-item v-if="has(\'addParticipant\')" clickable v-close-popup @click="open(\'add\')"><q-item-section avatar><q-icon name="sym_o_person_add"></q-icon></q-item-section><q-item-section>{{t(\'Add a participant\')}}</q-item-section></q-item>' +
+            '<q-item v-if="canMerge" clickable v-close-popup @click="open(\'merge\')"><q-item-section avatar><q-icon name="sym_o_call_merge"></q-icon></q-item-section><q-item-section>{{t(\'Merge another call\')}}</q-item-section></q-item>' +
+            '<q-item v-if="canMeet" clickable v-close-popup @click="meeting"><q-item-section avatar><q-icon name="sym_o_groups"></q-icon></q-item-section><q-item-section>{{t(\'Make it a meeting\')}}</q-item-section></q-item>' +
             '<q-item v-if="canAddPresenter" clickable v-close-popup class="m-call-add-presenter" @click="state.presenterDialog = true"><q-item-section avatar><q-icon name="sym_o_smart_toy"></q-icon></q-item-section><q-item-section>{{t(\'Add Assist presenter\')}}</q-item-section></q-item>' +
             '</q-list></q-menu></q-btn>' +
             '<q-banner v-if="myConsult" dense rounded class="m-tonal q-mt-sm"><template v-slot:avatar><q-icon name="sym_o_phone_forwarded"></q-icon></template>' +

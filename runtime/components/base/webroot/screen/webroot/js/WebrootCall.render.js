@@ -6,7 +6,7 @@
 (function (moqui) {
     "use strict";
     moqui.qvtRenders = Object.assign(moqui.qvtRenders || {}, {
-        "m-call": { hash: "c4b77ed6", make: function (Vue) {
+        "m-call": { hash: "ccb1817c", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, normalizeClass: _normalizeClass, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, normalizeStyle: _normalizeStyle, withModifiers: _withModifiers, resolveDirective: _resolveDirective, withDirectives: _withDirectives } = Vue
 
             return function render(_ctx, _cache) {
@@ -969,7 +969,7 @@
                         ]),
                         _: 1
                       }, 8, ["color", "aria-label", "onClick"]),
-                      (_ctx.call.captions.allowed || _ctx.call.captions.on)
+                      (_ctx.has('startCaptions') && (_ctx.call.captions.allowed || _ctx.call.captions.on))
                         ? (_openBlock(), _createBlock(_component_q_btn, {
                             key: 2,
                             round: "",
@@ -990,7 +990,7 @@
                             _: 1
                           }, 8, ["color", "aria-label", "onClick"]))
                         : _createCommentVNode("", true),
-                      (_ctx.isHost && (_ctx.call.captions.assistAllowed || _ctx.call.captions.assist))
+                      (_ctx.isHost && _ctx.has('startCallAssist') && (_ctx.call.captions.assistAllowed || _ctx.call.captions.assist))
                         ? (_openBlock(), _createBlock(_component_q_btn, {
                             key: 3,
                             round: "",
@@ -1011,7 +1011,7 @@
                             _: 1
                           }, 8, ["color", "aria-label", "onClick"]))
                         : _createCommentVNode("", true),
-                      (_ctx.isHost && _ctx.call.captions.assist)
+                      (_ctx.isHost && _ctx.has('setAssistLook') && _ctx.call.captions.assist)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
                             key: 4,
                             round: "",
@@ -1034,7 +1034,7 @@
                             _: 1
                           }, 8, ["color", "icon", "aria-label", "aria-pressed", "onClick"]))
                         : _createCommentVNode("", true),
-                      (_ctx.isHost && (_ctx.call.captions.transcriptAllowed || _ctx.call.captions.transcript))
+                      (_ctx.isHost && _ctx.has('startCallTranscript') && (_ctx.call.captions.transcriptAllowed || _ctx.call.captions.transcript))
                         ? (_openBlock(), _createBlock(_component_q_btn, {
                             key: 5,
                             round: "",
@@ -1064,16 +1064,19 @@
                                       "onUpdate:modelValue": $event => (_ctx.moquiCall().toggleTranscript())
                                     }, null, 8, ["model-value", "label", "onUpdate:modelValue"]),
                                     _createElementVNode("div", { class: "text-caption m-muted q-mb-xs" }, _toDisplayString(_ctx.t('Everyone in the call is told the hosts keep it.')), 1),
-                                    _withDirectives(_createVNode(_component_q_btn, {
-                                      flat: "",
-                                      "no-caps": "",
-                                      align: "left",
-                                      icon: "sym_o_save",
-                                      label: _ctx.t('Save the transcript'),
-                                      onClick: $event => (_ctx.transcriptSave = true)
-                                    }, null, 8, ["label", "onClick"]), [
-                                      [_directive_close_popup]
-                                    ])
+                                    (_ctx.has('saveTranscript'))
+                                      ? _withDirectives((_openBlock(), _createBlock(_component_q_btn, {
+                                          key: 0,
+                                          flat: "",
+                                          "no-caps": "",
+                                          align: "left",
+                                          icon: "sym_o_save",
+                                          label: _ctx.t('Save the transcript'),
+                                          onClick: $event => (_ctx.transcriptSave = true)
+                                        }, null, 8, ["label", "onClick"])), [
+                                          [_directive_close_popup]
+                                        ])
+                                      : _createCommentVNode("", true)
                                   ])
                                 ]),
                                 _: 1
@@ -1082,7 +1085,7 @@
                             _: 1
                           }, 8, ["color", "aria-label"]))
                         : _createCommentVNode("", true),
-                      (_ctx.isHost)
+                      (_ctx.isHost && _ctx.has('saveTranscript'))
                         ? (_openBlock(), _createBlock(_component_m_transcript_save, {
                             key: 6,
                             modelValue: _ctx.transcriptSave,
@@ -1326,7 +1329,7 @@
                         ]),
                         _: 1
                       }, 8, ["aria-label", "onClick"]),
-                      (_ctx.isHost && _ctx.known && _ctx.known.kind !== 'direct')
+                      (_ctx.isHost && _ctx.has('endCall') && _ctx.known && _ctx.known.kind !== 'direct')
                         ? (_openBlock(), _createBlock(_component_q_btn, {
                             key: 11,
                             flat: "",
@@ -1439,7 +1442,7 @@
                                         _: 2
                                       }, 1032, ["color", "aria-pressed", "aria-label", "onClick"]))
                                     : _createCommentVNode("", true),
-                                  (first && _ctx.isHost && p.userId !== _ctx.moquiCallMe() && p.admission === 'admitted')
+                                  (first && _ctx.isHost && _ctx.has('removeParticipant') && p.userId !== _ctx.moquiCallMe() && p.admission === 'admitted')
                                     ? (_openBlock(), _createBlock(_component_q_btn, {
                                         key: 2,
                                         flat: "",
@@ -1475,7 +1478,7 @@
               ], 6))
             }
         } },
-        "m-call-actions": { hash: "fcd6c410", make: function (Vue) {
+        "m-call-actions": { hash: "54b6979c", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives, createElementVNode: _createElementVNode, createElementBlock: _createElementBlock } = Vue
 
             return function render(_ctx, _cache) {
@@ -1498,7 +1501,7 @@
               const _directive_close_popup = _resolveDirective("close-popup")
 
               return (_openBlock(), _createElementBlock("span", { class: "m-call-actions" }, [
-                (_ctx.hasPhone)
+                (_ctx.hasPhone && _ctx.has('holdCall'))
                   ? (_openBlock(), _createBlock(_component_q_btn, {
                       key: 0,
                       round: "",
@@ -1521,157 +1524,163 @@
                       _: 1
                     }, 8, ["color", "icon", "disable", "aria-label", "onClick"]))
                   : _createCommentVNode("", true),
-                _createVNode(_component_q_btn, {
-                  round: "",
-                  unelevated: "",
-                  color: "grey-8",
-                  icon: "sym_o_more_horiz",
-                  "aria-label": _ctx.t('More call actions'),
-                  class: "q-ml-xs"
-                }, {
-                  default: _withCtx(() => [
-                    _createVNode(_component_q_menu, null, {
+                (_ctx.hasMore)
+                  ? (_openBlock(), _createBlock(_component_q_btn, {
+                      key: 1,
+                      round: "",
+                      unelevated: "",
+                      color: "grey-8",
+                      icon: "sym_o_more_horiz",
+                      "aria-label": _ctx.t('More call actions'),
+                      class: "q-ml-xs"
+                    }, {
                       default: _withCtx(() => [
-                        _createVNode(_component_q_list, {
-                          dense: "",
-                          style: {"min-width":"220px"}
-                        }, {
+                        _createVNode(_component_q_menu, null, {
                           default: _withCtx(() => [
-                            (_ctx.hasPhone && !_ctx.view.transfer)
-                              ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                  key: 0,
-                                  clickable: "",
-                                  onClick: $event => (_ctx.open('transfer'))
-                                }, {
-                                  default: _withCtx(() => [
-                                    _createVNode(_component_q_item_section, { avatar: "" }, {
-                                      default: _withCtx(() => [
-                                        _createVNode(_component_q_icon, { name: "sym_o_phone_forwarded" })
-                                      ]),
-                                      _: 1
-                                    }),
-                                    _createVNode(_component_q_item_section, null, {
-                                      default: _withCtx(() => [
-                                        _createTextVNode(_toDisplayString(_ctx.t('Transfer')), 1)
-                                      ]),
-                                      _: 1
-                                    })
-                                  ]),
-                                  _: 1
-                                }, 8, ["onClick"])), [
-                                  [_directive_close_popup]
-                                ])
-                              : _createCommentVNode("", true),
-                            _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                              clickable: "",
-                              onClick: $event => (_ctx.open('add'))
+                            _createVNode(_component_q_list, {
+                              dense: "",
+                              style: {"min-width":"220px"}
                             }, {
                               default: _withCtx(() => [
-                                _createVNode(_component_q_item_section, { avatar: "" }, {
-                                  default: _withCtx(() => [
-                                    _createVNode(_component_q_icon, { name: "sym_o_person_add" })
-                                  ]),
-                                  _: 1
-                                }),
-                                _createVNode(_component_q_item_section, null, {
-                                  default: _withCtx(() => [
-                                    _createTextVNode(_toDisplayString(_ctx.t('Add a participant')), 1)
-                                  ]),
-                                  _: 1
-                                })
+                                (_ctx.canTransfer)
+                                  ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                      key: 0,
+                                      clickable: "",
+                                      onClick: $event => (_ctx.open('transfer'))
+                                    }, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_item_section, { avatar: "" }, {
+                                          default: _withCtx(() => [
+                                            _createVNode(_component_q_icon, { name: "sym_o_phone_forwarded" })
+                                          ]),
+                                          _: 1
+                                        }),
+                                        _createVNode(_component_q_item_section, null, {
+                                          default: _withCtx(() => [
+                                            _createTextVNode(_toDisplayString(_ctx.t('Transfer')), 1)
+                                          ]),
+                                          _: 1
+                                        })
+                                      ]),
+                                      _: 1
+                                    }, 8, ["onClick"])), [
+                                      [_directive_close_popup]
+                                    ])
+                                  : _createCommentVNode("", true),
+                                (_ctx.has('addParticipant'))
+                                  ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                      key: 1,
+                                      clickable: "",
+                                      onClick: $event => (_ctx.open('add'))
+                                    }, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_item_section, { avatar: "" }, {
+                                          default: _withCtx(() => [
+                                            _createVNode(_component_q_icon, { name: "sym_o_person_add" })
+                                          ]),
+                                          _: 1
+                                        }),
+                                        _createVNode(_component_q_item_section, null, {
+                                          default: _withCtx(() => [
+                                            _createTextVNode(_toDisplayString(_ctx.t('Add a participant')), 1)
+                                          ]),
+                                          _: 1
+                                        })
+                                      ]),
+                                      _: 1
+                                    }, 8, ["onClick"])), [
+                                      [_directive_close_popup]
+                                    ])
+                                  : _createCommentVNode("", true),
+                                (_ctx.canMerge)
+                                  ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                      key: 2,
+                                      clickable: "",
+                                      onClick: $event => (_ctx.open('merge'))
+                                    }, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_item_section, { avatar: "" }, {
+                                          default: _withCtx(() => [
+                                            _createVNode(_component_q_icon, { name: "sym_o_call_merge" })
+                                          ]),
+                                          _: 1
+                                        }),
+                                        _createVNode(_component_q_item_section, null, {
+                                          default: _withCtx(() => [
+                                            _createTextVNode(_toDisplayString(_ctx.t('Merge another call')), 1)
+                                          ]),
+                                          _: 1
+                                        })
+                                      ]),
+                                      _: 1
+                                    }, 8, ["onClick"])), [
+                                      [_directive_close_popup]
+                                    ])
+                                  : _createCommentVNode("", true),
+                                (_ctx.canMeet)
+                                  ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                      key: 3,
+                                      clickable: "",
+                                      onClick: _ctx.meeting
+                                    }, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_item_section, { avatar: "" }, {
+                                          default: _withCtx(() => [
+                                            _createVNode(_component_q_icon, { name: "sym_o_groups" })
+                                          ]),
+                                          _: 1
+                                        }),
+                                        _createVNode(_component_q_item_section, null, {
+                                          default: _withCtx(() => [
+                                            _createTextVNode(_toDisplayString(_ctx.t('Make it a meeting')), 1)
+                                          ]),
+                                          _: 1
+                                        })
+                                      ]),
+                                      _: 1
+                                    }, 8, ["onClick"])), [
+                                      [_directive_close_popup]
+                                    ])
+                                  : _createCommentVNode("", true),
+                                (_ctx.canAddPresenter)
+                                  ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                      key: 4,
+                                      clickable: "",
+                                      class: "m-call-add-presenter",
+                                      onClick: $event => (_ctx.state.presenterDialog = true)
+                                    }, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_item_section, { avatar: "" }, {
+                                          default: _withCtx(() => [
+                                            _createVNode(_component_q_icon, { name: "sym_o_smart_toy" })
+                                          ]),
+                                          _: 1
+                                        }),
+                                        _createVNode(_component_q_item_section, null, {
+                                          default: _withCtx(() => [
+                                            _createTextVNode(_toDisplayString(_ctx.t('Add Assist presenter')), 1)
+                                          ]),
+                                          _: 1
+                                        })
+                                      ]),
+                                      _: 1
+                                    }, 8, ["onClick"])), [
+                                      [_directive_close_popup]
+                                    ])
+                                  : _createCommentVNode("", true)
                               ]),
                               _: 1
-                            }, 8, ["onClick"])), [
-                              [_directive_close_popup]
-                            ]),
-                            (_ctx.otherCalls.length && !_ctx.view.e2ee)
-                              ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                  key: 1,
-                                  clickable: "",
-                                  onClick: $event => (_ctx.open('merge'))
-                                }, {
-                                  default: _withCtx(() => [
-                                    _createVNode(_component_q_item_section, { avatar: "" }, {
-                                      default: _withCtx(() => [
-                                        _createVNode(_component_q_icon, { name: "sym_o_call_merge" })
-                                      ]),
-                                      _: 1
-                                    }),
-                                    _createVNode(_component_q_item_section, null, {
-                                      default: _withCtx(() => [
-                                        _createTextVNode(_toDisplayString(_ctx.t('Merge another call')), 1)
-                                      ]),
-                                      _: 1
-                                    })
-                                  ]),
-                                  _: 1
-                                }, 8, ["onClick"])), [
-                                  [_directive_close_popup]
-                                ])
-                              : _createCommentVNode("", true),
-                            (_ctx.view.kind !== 'meeting')
-                              ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                  key: 2,
-                                  clickable: "",
-                                  onClick: _ctx.meeting
-                                }, {
-                                  default: _withCtx(() => [
-                                    _createVNode(_component_q_item_section, { avatar: "" }, {
-                                      default: _withCtx(() => [
-                                        _createVNode(_component_q_icon, { name: "sym_o_groups" })
-                                      ]),
-                                      _: 1
-                                    }),
-                                    _createVNode(_component_q_item_section, null, {
-                                      default: _withCtx(() => [
-                                        _createTextVNode(_toDisplayString(_ctx.t('Make it a meeting')), 1)
-                                      ]),
-                                      _: 1
-                                    })
-                                  ]),
-                                  _: 1
-                                }, 8, ["onClick"])), [
-                                  [_directive_close_popup]
-                                ])
-                              : _createCommentVNode("", true),
-                            (_ctx.canAddPresenter)
-                              ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                  key: 3,
-                                  clickable: "",
-                                  class: "m-call-add-presenter",
-                                  onClick: $event => (_ctx.state.presenterDialog = true)
-                                }, {
-                                  default: _withCtx(() => [
-                                    _createVNode(_component_q_item_section, { avatar: "" }, {
-                                      default: _withCtx(() => [
-                                        _createVNode(_component_q_icon, { name: "sym_o_smart_toy" })
-                                      ]),
-                                      _: 1
-                                    }),
-                                    _createVNode(_component_q_item_section, null, {
-                                      default: _withCtx(() => [
-                                        _createTextVNode(_toDisplayString(_ctx.t('Add Assist presenter')), 1)
-                                      ]),
-                                      _: 1
-                                    })
-                                  ]),
-                                  _: 1
-                                }, 8, ["onClick"])), [
-                                  [_directive_close_popup]
-                                ])
-                              : _createCommentVNode("", true)
+                            })
                           ]),
                           _: 1
                         })
                       ]),
                       _: 1
-                    })
-                  ]),
-                  _: 1
-                }, 8, ["aria-label"]),
+                    }, 8, ["aria-label"]))
+                  : _createCommentVNode("", true),
                 (_ctx.myConsult)
                   ? (_openBlock(), _createBlock(_component_q_banner, {
-                      key: 1,
+                      key: 2,
                       dense: "",
                       rounded: "",
                       class: "m-tonal q-mt-sm"
@@ -1845,7 +1854,7 @@
               }, null, 512))
             }
         } },
-        "m-call-compact": { hash: "5725e3be", make: function (Vue) {
+        "m-call-compact": { hash: "bddd6613", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createElementVNode: _createElementVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, vShow: _vShow, withDirectives: _withDirectives, normalizeClass: _normalizeClass, normalizeStyle: _normalizeStyle, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, resolveDirective: _resolveDirective } = Vue
 
             return function render(_ctx, _cache) {
@@ -2356,7 +2365,7 @@
                         _: 1
                       }, 8, ["aria-label", "onClick"]))
                     : _createCommentVNode("", true),
-                  (_ctx.view.status !== 'ended')
+                  (_ctx.view.status !== 'ended' && _ctx.has('addParticipant'))
                     ? (_openBlock(), _createBlock(_component_q_btn, {
                         key: 5,
                         round: "",
@@ -2461,7 +2470,7 @@
                               }, 8, ["onClick"])), [
                                 [_directive_close_popup]
                               ]),
-                              (_ctx.call.captions.allowed || _ctx.call.captions.on)
+                              (_ctx.has('startCaptions') && (_ctx.call.captions.allowed || _ctx.call.captions.on))
                                 ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                     key: 0,
                                     clickable: "",
@@ -2486,7 +2495,7 @@
                                     [_directive_close_popup]
                                   ])
                                 : _createCommentVNode("", true),
-                              (_ctx.isHost && (_ctx.call.captions.assistAllowed || _ctx.call.captions.assist))
+                              (_ctx.isHost && _ctx.has('startCallAssist') && (_ctx.call.captions.assistAllowed || _ctx.call.captions.assist))
                                 ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                     key: 1,
                                     clickable: "",
@@ -2515,7 +2524,7 @@
                                     [_directive_close_popup]
                                   ])
                                 : _createCommentVNode("", true),
-                              (_ctx.isHost && _ctx.call.captions.assist)
+                              (_ctx.isHost && _ctx.has('setAssistLook') && _ctx.call.captions.assist)
                                 ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                     key: 2,
                                     clickable: "",

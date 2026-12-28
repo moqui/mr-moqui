@@ -424,6 +424,73 @@ test("the bar of a call the user is in elsewhere is not shown over that call's o
     }
 });
 
+test("a call through a screen that says what it has not is offered none of that in the call's windows, also after a reload; and all else", async () => {
+    reset();
+    if (!window.Vue) await new Promise((resolve, fail) => document.head.append(Object.assign(document.createElement("script"), { src: "/libs/vue/vue.global.prod.js", onload: resolve, onerror: fail })));
+    const prior = { request: call.request, connect: call.connect, prepareKeys: call.prepareKeys, captions: state.captions, recordingOf: state.recordingOf, me: call.me };
+    const leg = (callLegId, type) => ({ callLegId, type, status: "answered", live: true });
+    const known = view("W1", { kind: "group", status: "active", participants: [
+        { callParticipantId: "P1", userId: "ann", displayName: "Ann", role: "host", identity: "local", admission: "admitted", inCall: true, legs: [leg("L1", "web")] },
+        { callParticipantId: "P2", userId: "bob", displayName: "Bob", role: "member", identity: "local", admission: "admitted", inCall: true, legs: [leg("L2", "web")] },
+        { callParticipantId: "P3", displayName: "Guest", admission: "waiting", legs: [] },
+        { callParticipantId: "P4", displayName: "Phone", identity: "phone", inCall: true, legs: [leg("L4", "pstn")] }] });
+    // which controls need which transition, by the words a person finds them by
+    const NEEDS = { addParticipant: ["Add people", "Add a participant"], transferCall: ["Transfer"], mergeCalls: ["Merge another call"], toMeeting: ["Make it a meeting"],
+        holdCall: ["Hold"], startPresenter: ["Add Assist presenter"], sendDtmf: ["Keypad"], startCallAssist: ["Stop Assist listening"], setAssistLook: ["Let Assist look at shared screens"],
+        setAssistDirector: ["May ask Assist"], startCallTranscript: ["Transcript"], saveTranscript: ["Save the transcript"], startCaptions: ["Turn off captions"], startRecording: ["Record"],
+        endCall: ["End for everyone"], removeParticipant: ["Remove from the call"], admitGuest: ["Let in"] };
+    const words = [...new Set(Object.values(NEEDS).flat())];
+    /** The words on the controls of the call's windows, each made of its own template, with what it is made of as plain boxes. */
+    const offered = () => ["m-call", "m-call-compact"].flatMap((name) => {
+        const made = ["m-call", "m-call-compact", "m-call-actions"], root = document.createElement("div");
+        const app = Vue.createApp({ ...moqui.qvtComponents[name], render: undefined }, name === "m-call" ? { callSessionId: "W1" } : { view: known, label: {} });
+        for (const tag of new Set(made.flatMap((one) => [...moqui.qvtComponents[one].template.matchAll(/<((?:q|m)-[a-z-]+)/g)].map(([, tag]) => tag))))
+            app.component(tag, tag === "m-call-actions" ? { ...moqui.qvtComponents[tag], render: undefined }
+                : { props: ["label"], render() { return Vue.h("div", [this.label, ...Object.values(this.$slots).map((slot) => slot({}))]); } });
+        app.config.globalProperties.$q = { screen: { width: 1400 } };
+        app.config.warnHandler = () => {};
+        app.mount(root);
+        const found = [...root.querySelectorAll("*")].flatMap((one) => [one.getAttribute("aria-label"), one.children.length ? null : one.textContent, [...one.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join("").trim()]);
+        app.unmount();
+        return found.filter(Boolean);
+    });
+    const missing = () => { const found = new Set(offered()); return words.filter((word) => !found.has(word)); };
+    call.request = () => Promise.resolve({ call: known });
+    Object.assign(call, { me: "ann", connect: () => Promise.resolve(null), prepareKeys: () => Promise.resolve(null) });
+    try {
+        state.calls = { W1: known, W2: view("W2") };
+        await call.join("W1", "L1", { through: "/apps/hall/R1", listenOnly: true });
+        Object.assign(state, { participantsOpen: true, captions: { allowed: true, on: true, lines: [], assistAllowed: true, assist: true, assistLook: false, transcriptAllowed: true },
+            recordingOf: { W1: { enabled: true, canRecord: true, recording: null } } });
+        assert.deepEqual(missing(), [], "a screen that says nothing has all");
+        const names = Object.keys(NEEDS);
+        for (const [name, own] of Object.entries(NEEDS)) {
+            call.keepPath("W1", "/apps/hall/R1", [name]);
+            // what is in the menu of another goes with it
+            const inside = { startCallTranscript: ["Save the transcript"] }[name] || [];
+            assert.deepEqual(missing().sort(), [...own, ...inside].sort(), name);
+        }
+        call.keepPath("W1", "/apps/hall/R1", names);
+        assert.deepEqual(missing(), words);
+        assert.ok(!offered().includes("More call actions"), "an empty menu is none");
+        assert.ok(["Leave", "Mute"].every((word) => offered().includes(word)), "what is of the media alone stays");
+        // off hold it is joined by its path alone, which says no more than was known; another page of the tab knows it too
+        call.keepPath("W1", "/apps/hall/R1");
+        assert.deepEqual([call.has("addParticipant"), call.has("joinCall"), call.has("addParticipant", "W2")], [false, true, true]);
+        state.without = {};
+        call.paths = call.keptPaths();
+        assert.deepEqual([call.paths.W1, state.without.W1], ["/apps/hall/R1", names]);
+        call.keepPath("W1", null);
+        assert.equal(call.has("addParticipant"), true);
+    } finally {
+        call.hangUp("ended");
+        sessionStorage.removeItem(moqui.scopedKey("moqui.call.paths"));
+        Object.assign(call, { request: prior.request, connect: prior.connect, prepareKeys: prior.prepareKeys, me: prior.me, paths: {} });
+        Object.assign(state, { captions: prior.captions, recordingOf: prior.recordingOf, without: {}, participantsOpen: false });
+        reset();
+    }
+});
+
 test("a call window that closed before the call's state came turns no camera or microphone on", async () => {
     reset();
     const lobby = moqui.qvtComponents["m-call"], prior = { request: call.request, media: call.getMedia };
@@ -1903,7 +1970,7 @@ test("a call taken off hold has its microphone as it was, and opens no page of a
         assert.equal(urls.pop(), "/apps/hall/R1/leaveCall");
         call.remember(view("H1", { status: "ended" }));
         assert.deepEqual(call.keptPaths(), {});
-        sessionStorage.setItem(moqui.scopedKey("moqui.call.paths"), '{"H2":"//evil.example"}');
+        sessionStorage.setItem(moqui.scopedKey("moqui.call.paths"), '{"H2":["//evil.example"]}');
         assert.deepEqual(call.keptPaths(), {}, "a path of this server only");
     } finally {
         sessionStorage.removeItem(moqui.scopedKey("moqui.call.paths"));
