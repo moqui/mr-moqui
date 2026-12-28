@@ -1245,10 +1245,10 @@ along with this software (see the LICENSE.md file). If not, see
             permission, or an upload-only share (then names never replace).
 
             With expectedDigest, for one file with conflictPolicy replace (a workbook edited here and saved back over the
-            file it came from), a file that is not as the caller read it is left as it is, and conflict (no error) says
-            so, with gone and currentDigest as save#Text answers them and nothing in uploadedList. A text or bytes that
-            are in the file already are saved, not a conflict: nothing is written. The file is not locked, as in
-            save#Text.</description>
+            file it came from), the right to edit is asked of the file itself, which may be shared without its folder, and
+            a file that is not as the caller read it is left as it is, and conflict (no error) says so, with gone
+            and currentDigest as save#Text answers them and nothing in uploadedList. A text or bytes that are in the file
+            already are saved, not a conflict: nothing is written. The file is not locked, as in save#Text.</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="path"/>
@@ -1286,15 +1286,20 @@ along with this software (see the LICENSE.md file). If not, see
             for (const {index, content} of unscanned) files[index] = content
             if (!['replace', 'keepBoth', 'skip'].includes(conflictPolicy)) { ec.message.addError(`Unknown conflict policy ${conflictPolicy}`); return }
             if (asInternal && !ec.artifactExecution.authzDisabled()) { ec.message.addError('asInternal is for internal calls'); return }
+            if (expectedDigest && (files.length !== 1 || conflictPolicy !== 'replace')) { ec.message.addError('expectedDigest is for one file that replaces the one there'); return }
+            const givenName = (upload, index) => relativePathList && relativePathList[index] ? relativePathList[index] : (upload && (upload.fileName || upload.name))
+            // a '#' made '_', as an uploaded file's own name has it (a read stops at a '#')
+            const underPath = (given) => clean(given).replace(/#/g, '_')
+            // a save over one file asks for that file, as save#Text does
+            const asked = expectedDigest ? clean(`${path}/${underPath(givenName(files[0], 0))}`) : path
             // Only a checked record path or public share arrives with the internal flag and authorization disabled.
             const lookup = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess')
-                    .parameters({driveId: driveId, path: path, internal: asInternal === true})
+                    .parameters({driveId: driveId, path: asked, internal: asInternal === true})
             const access = (asInternal === true ? lookup.disableAuthz() : lookup).call()
-            if (!access.drive || (access.level < 1 && !access.canUpload)) { ec.message.addError(ec.l10n.localize('Folder not found')); return }
-            if (!access.canUpload) { ec.message.addError(ec.l10n.localize('You may not upload to this folder')); return }
-            if (expectedDigest && (files.length !== 1 || conflictPolicy !== 'replace')) { ec.message.addError('expectedDigest is for one file that replaces the one there'); return }
+            if (!access.drive || (access.level < 1 && !access.canUpload)) { ec.message.addError(ec.l10n.localize(expectedDigest ? 'File not found' : 'Folder not found')); return }
             // an upload-only share never replaces, so a save over a file is refused, not kept beside it
             if (expectedDigest && !access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this file')); return }
+            if (!access.canUpload) { ec.message.addError(ec.l10n.localize('You may not upload to this folder')); return }
             if (!access.canWrite) conflictPolicy = 'keepBoth'
             const drive = access.drive
             const root = drive.rootLocation.replace(/\/+$/, '')
@@ -1329,9 +1334,8 @@ along with this software (see the LICENSE.md file). If not, see
             const isContent = (item) => item != null && (typeof item === 'string' || item instanceof Uint8Array
                     || typeof item.readAllBytes === 'function' || typeof item.getInputStream === 'function')
             files.forEach((upload, index) => {
-                const given = relativePathList && relativePathList[index] ? relativePathList[index] : (upload && (upload.fileName || upload.name))
-                // a '#' made '_', as an uploaded file's own name has it (a read stops at a '#')
-                const relative = clean(given).replace(/#/g, '_')
+                const given = givenName(upload, index)
+                const relative = underPath(given)
                 if (!upload || !relative || String(given).split('/').includes('..')) {
                     uploadedList.push({name: given ?? null, path: null, outcome: 'failed', error: 'no file name'})
                     return
@@ -1470,13 +1474,16 @@ along with this software (see the LICENSE.md file). If not, see
             if (!access.drive || !access.canUpload) { ec.message.addError(L('You may not upload to this folder')); return }
             // under a drive-* folder, so clean#DriveTempFiles takes what a stopped server left
             const made = `runtime://tmp/drive-image/${ec.user.randomString(16)}.png`
+            let written = null
             try {
                 let failure = null
                 ec.message.pushErrors()
                 try {
-                    ec.service.sync().name('org.moqui.impl.ImageServices.convert#Image').parameters({inputLocation: picture.location,
-                        outputImageFormat: 'png', outputResourceReferenceOriginal: made}).disableAuthz().call()
+                    written = ec.service.sync().name('org.moqui.impl.ImageServices.convert#Image').parameters({inputLocation: picture.location,
+                        outputImageFormat: 'png', outputResourceReferenceOriginal: made}).disableAuthz().call()?.contentLocationOriginal
                     if (ec.message.hasError()) failure = ec.message.errorsString
+                    // one a PNG cannot hold (32 bit colors) is written in its own format, under a name of that
+                    else if (written !== made) failure = 'a PNG cannot hold its colors'
                 } catch (e) {
                     failure = String(e)
                 } finally {
@@ -1498,8 +1505,10 @@ along with this software (see the LICENSE.md file). If not, see
                 name = row.name
                 size = Number(png.size)
             } finally {
-                const left = ec.resource.getLocationReference(made)
-                if (left.exists) left.delete()
+                for (const location of new Set([made, written || made])) {
+                    const left = ec.resource.getLocationReference(location)
+                    if (left.exists) left.delete()
+                }
             }
         ]]></script></actions>
     </service>
