@@ -76,23 +76,62 @@ pub fn clean_markdown(source: &str) -> String {
             None => return text,
         }
     }
-    markdown_edits(&text, |raw, _| raw.replace('<', "&lt;")).unwrap_or(text)
+    markdown_edits(&text, |raw, _| as_text(raw)).unwrap_or(text)
+}
+
+/// Raw HTML as the text it is written with.
+fn as_text(raw: &str) -> String {
+    raw.replace('<', "&lt;")
 }
 
 /// Whether `html` holds something the safe set takes out: it cleans to other HTML than a cleaner that keeps every
-/// tag, attribute and URL scheme in it, which writes the same HTML ammonia's parser and serializer make.
+/// tag, attribute and URL scheme in it, which writes the same HTML ammonia's parser and serializer make. A tag name
+/// longer than any there is counts as such a thing ([`tag_names`]), and so does a text that takes too long to write
+/// ([`writes`]).
 pub fn holds_unsafe(html: &str) -> bool {
+    if !writes(html) {
+        return true;
+    }
     match parsed_text(html) {
         Cow::Owned(_) => true,
-        Cow::Borrowed(html) => cleaner().clean(html).to_string() != keep_all(html),
+        Cow::Borrowed(html) => keep_all(html).is_none_or(|kept| cleaner().clean(html).to_string() != kept),
     }
+}
+
+/// How far html5ever's serializer may search in one text, in bytes: about a third of a second.
+const MAX_SEARCHED: usize = 20_000_000_000;
+
+/// Whether cleaned `html` is written in good time. For each `&`, and each character that may be a no-break space, the
+/// serializer looks for the next `<` or `>` of the same text, to its end when it has none: seconds for a megabyte of `&`.
+fn writes(html: &str) -> bool {
+    let bytes = html.as_bytes();
+    // of the text since the last `<` or `>`: how many of those characters, and the sum of where they are
+    let (mut searched, mut count, mut places) = (0usize, 0usize, 0usize);
+    for (at, byte) in bytes.iter().enumerate() {
+        match byte {
+            b'&' if !bytes[at..].starts_with(b"&lt;") && !bytes[at..].starts_with(b"&gt;") => {
+                count += 1;
+                places += at;
+            }
+            0xC2 => {
+                count += 1;
+                places += at;
+            }
+            b'<' | b'>' | b'&' => {
+                searched = searched.saturating_add(count * at - places);
+                (count, places) = (0, 0);
+            }
+            _ => {}
+        }
+    }
+    searched.saturating_add(count * bytes.len() - places) <= MAX_SEARCHED
 }
 
 /// `html` through a cleaner that keeps every tag of it, every attribute and every URL scheme it names (also through
 /// a character reference), with the safe set's link `rel` and comments taken out, so it differs from [`clean`] only by
-/// what the safe set takes out.
-fn keep_all(html: &str) -> String {
-    let mut tags = tag_names(html);
+/// what the safe set takes out. None with a name in it that is too long.
+fn keep_all(html: &str) -> Option<String> {
+    let mut tags = tag_names(html)?;
     // the parser adds these where a table needs them
     tags.extend(["tbody".to_string(), "colgroup".to_string()]);
     let schemes = url_schemes(html);
@@ -110,12 +149,16 @@ fn keep_all(html: &str) -> String {
         .url_relative(ammonia::UrlRelative::PassThrough)
         .link_rel(Some("noopener noreferrer"))
         .strip_comments(true);
-    builder.clean(html).to_string()
+    Some(builder.clean(html).to_string())
 }
 
+/// The longest name of a tag that is looked at, in characters; HTML's own have ten, and a custom element's a few dozen.
+const MAX_TAG_NAME: usize = 100;
+
 /// The element names of the tags in `html`, lower case: each `<` or `</` with a letter after it, to the next
-/// space, `/` or `>`, as the HTML tokenizer reads a tag name.
-fn tag_names(html: &str) -> std::collections::HashSet<String> {
+/// space, `/` or `>`, as the HTML tokenizer reads a tag name. None when one is longer than [`MAX_TAG_NAME`]: in a text
+/// of `<a<a<a` each `<` begins a name that goes to the end.
+fn tag_names(html: &str) -> Option<std::collections::HashSet<String>> {
     let mut names = std::collections::HashSet::new();
     for (at, _) in html.match_indices('<') {
         let rest = &html[at + 1..];
@@ -126,11 +169,15 @@ fn tag_names(html: &str) -> std::collections::HashSet<String> {
         let name: String = rest
             .chars()
             .take_while(|ch| !ch.is_whitespace() && *ch != '/' && *ch != '>')
+            .take(MAX_TAG_NAME + 1)
             .collect::<String>()
             .to_ascii_lowercase();
+        if name.chars().count() > MAX_TAG_NAME {
+            return None;
+        }
         names.insert(name);
     }
-    names
+    Some(names)
 }
 
 /// Every word before a `:` in `html`, lower case, also with character references and the tabs and line ends a
@@ -160,7 +207,8 @@ fn decode_references(text: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let end = rest.find(';').filter(|end| *end <= 12);
+        // looked for no further than a reference that is decoded here goes: a text may have a million `&` and no `;`
+        let end = rest.bytes().take(13).position(|byte| byte == b';');
         let decoded = end.and_then(|end| {
             let name = &rest[1..end];
             match name {
@@ -244,8 +292,12 @@ fn table_context(name: &str) -> Option<(&'static str, &'static str)> {
 
 /// One piece of raw HTML, kept as written when it holds nothing the safe set takes out (in the table context a table
 /// part needs), else cleaned: a block as HTML; an inline comment or declaration taken out, a closing tag kept when its
-/// element is on the list, an opening tag cleaned without the end tag the cleaner adds.
+/// element is on the list, an opening tag cleaned without the end tag the cleaner adds. One that takes too long to write
+/// ([`writes`]) becomes text.
 fn clean_raw_html(raw: &str, inline: bool) -> String {
+    if !writes(raw) {
+        return as_text(raw);
+    }
     let element = |text: &str| -> String {
         text.chars()
             .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '-')
@@ -516,5 +568,30 @@ mod tests {
         ] {
             assert_eq!(clean_markdown(kept), kept);
         }
+    }
+
+    /// The work grows with the text and not with its square: each of these took from 10 seconds to many minutes.
+    #[test]
+    fn a_megabyte_made_to_be_slow_is_cleaned_in_good_time() {
+        let million = "&".repeat(1_000_000);
+        let started = std::time::Instant::now();
+        assert_eq!(clean_markdown(&million), million);
+        assert_eq!(
+            clean_markdown(&format!("{million} <b onclick=x()>b</b>")),
+            format!("{million} <b>b</b>")
+        );
+        // raw HTML that would take too long to write is text
+        assert_eq!(
+            clean_markdown(&format!("<p onclick=x()>{million}")),
+            format!("&lt;p onclick=x()>{million}")
+        );
+        let names = format!("<p>\n{}", "<a".repeat(500_000));
+        assert!(!holds_unsafe(&crate::markdown::to_html(&clean_markdown(&names))));
+        assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+        // the longest reference that is decoded, and one longer
+        assert_eq!(
+            decode_references("a&#x00000003a;b&#x000000003a;&colon;&"),
+            "a:b&#x000000003a;:&"
+        );
     }
 }
