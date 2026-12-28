@@ -2426,7 +2426,8 @@ along with this software (see the LICENSE.md file). If not, see
                         const heading = text.match(/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/m)
                         item.title = heading ? heading[1] : (item.path ? item.name : (wikiSpace.description || wikiSpaceId))
                         const body = heading ? text.slice(text.indexOf(heading[0]) + heading[0].length) : text
-                        item.snippet = body.replace(/[#>*_`~\[\]()!|-]+/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 200)
+                        // a picture's words, without its address
+                        item.snippet = body.slice(0, 20000).replace(/!\[([^\[\]\n]{0,300})\]\([^()\n]{0,2000}\)/g, ' $1 ').replace(/[#>*_`~\[\]()!|-]+/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 200)
                         const members = page ? Array.from(ec.entity.find('moqui.resource.wiki.WikiPageCategoryMember')
                                 .condition('wikiPageId', page.wikiPageId).condition(dateFilter).list()) : []
                         item.categoryIdList = members.map((member) => member.wikiPageCategoryId)
