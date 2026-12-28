@@ -3638,6 +3638,7 @@
             const done = formFocus.submitted;
             if (done && done.again && !done.navigated && at - done.at <= formFocus.MS) { done.navigated = true; formFocus.reloaded = at; focusBack.reload(); return; }
             focusBack.now = null;
+            formFocus.lent = null;
             formFocus.submitted = null;
             formFocus.reloaded = 0;
         },
@@ -3666,20 +3667,72 @@
             return found.find((one) => !one.readOnly && (!one.getClientRects || one.getClientRects().length)) || null;
         },
         // The text field a focus-field put the cursor in as the page was drawn (not in a dialog, not after its own submit),
-        // while it is untouched: no input, click or leaving it since. While it is also empty the screen's keys act in it
-        // (moqui.keymap.handle), since a record screen opens with the cursor there.
+        // while it is untouched: no input, click or leaving it since, but for a dialog or menu (lend). While it is also empty the
+        // screen's keys act in it (moqui.keymap.handle), since a record screen opens with the cursor there. vm: its m-form.
         placedEl: null,
-        place(el) {
+        place(el, vm) {
             if (formFocus.placedEl === el) return;
             formFocus.placedEl = el;
+            formFocus.lent = null;
             if (!el || !el.addEventListener) return;
-            const leave = () => {
-                if (formFocus.placedEl === el) formFocus.placedEl = null;
+            const leave = (event) => {
+                if (formFocus.placedEl === el) {
+                    formFocus.placedEl = null;
+                    if (event.type === "blur" && formFocus.empty(el)) formFocus.lend(el, vm);
+                }
                 ["input", "mousedown", "blur"].forEach((name) => el.removeEventListener(name, leave));
             };
             ["input", "mousedown", "blur"].forEach((name) => el.addEventListener(name, leave));
         },
-        placed(el) { return !!el && el === formFocus.placedEl && !String(el.value || "").length; },
+        // Nothing in it: no text, and no choice of a drop-down, whose own input is empty beside it.
+        empty(el) {
+            const shown = el.closest && el.closest(".q-select") && el.closest(".q-field__native");
+            return !String(el.value || "").length && !(shown && Array.from(shown.children).some((one) => !one.matches("input, select") && one.textContent.trim()));
+        },
+        // The cursor left the placed field. When a dialog or menu has it next and gives it back, the field is placed as before, so a
+        // record's keys act one after another (h Hold, r Release). A click or the focus anywhere else ends that.
+        // {el, vm, over: whether a dialog or menu has had the cursor}
+        lent: null,
+        // the dialogs and menus that gave it back: they are in the page while they close, and no layer of the keys any more
+        closing: null,
+        lend(el, vm) {
+            const doc = el.ownerDocument;
+            const lent = formFocus.lent = { el, vm, over: false };
+            const LAYER = ".q-dialog, .q-menu";
+            const inLayer = (at) => !!(at && at.closest && at.closest(LAYER));
+            const end = () => {
+                ["focusin", "mousedown"].forEach((name) => doc.removeEventListener(name, went, true));
+                if (formFocus.lent === lent) formFocus.lent = null;
+            };
+            const went = (event) => {
+                const to = event.target;
+                if (formFocus.lent !== lent) return end();
+                if (inLayer(to)) { lent.over = true; return; }
+                // Shift+Tab goes past the first control of an open dialog, which takes the cursor back at once
+                if (event.type === "focusin" && to !== lent.el && lent.over) { setTimeout(() => { if (!inLayer(doc.activeElement)) end(); }); return; }
+                end();
+                if (event.type === "focusin" && to === lent.el && lent.over) formFocus.back(to, lent.vm);
+            };
+            ["focusin", "mousedown"].forEach((name) => doc.addEventListener(name, went, true));
+            formFocus.closing = null;
+        },
+        // the field has the cursor back
+        back(el, vm) {
+            if (!formFocus.empty(el)) return;
+            formFocus.place(el, vm);
+            formFocus.closing = Array.from(el.ownerDocument.querySelectorAll(".q-dialog, .q-menu"));
+            if (vm) formFocus.quiet(vm, el);
+        },
+        // The page was drawn again, under the dialog or as it closed (placed: the field had the cursor back by then): the field now
+        // in the place of from goes on for it, when it is the same one. True when it is to be placed once it has the cursor.
+        relend(from, to, placed) {
+            if (!from.id || from.id !== to.id) return false;
+            const { lent } = formFocus;
+            if (lent && lent.el === from) { lent.el = to; lent.vm = formFocus.formOf(to); }
+            return placed;
+        },
+        formOf(el) { return moqui.watch ? moqui.watch.forms().find((form) => form.$refs.qForm && form.$refs.qForm.$el.contains(el)) : null; },
+        placed(el) { return !!el && el === formFocus.placedEl && formFocus.empty(el); },
         // A field the form focused itself, left without input, shows no error as the cursor leaves it: Quasar validates a field
         // as it loses the focus, so a required one the user never typed in said Required (a screen key, a click elsewhere).
         // Quasar's order: its focus-out timeout (set at the DOM focusout, after this blur listener) sets the field unfocused,
@@ -3801,8 +3854,15 @@
                     gone = gone || Date.now();
                     const found = focusBack.find(place, Date.now() - gone > focusBack.LATE);
                     // the page scrolls to an add row only, which is a line further down than it was
-                    if (found) { found.focus({ preventScroll: found !== focusBack.added(place.form, place.label) }); control = found; gone = 0; }
+                    if (found) {
+                        const placed = formFocus.relend(control, found, mine.placed);
+                        found.focus({ preventScroll: found !== focusBack.added(place.form, place.label) });
+                        if (placed) formFocus.back(found, formFocus.formOf(found));
+                        control = found;
+                        gone = 0;
+                    }
                 }
+                if (control.isConnected) mine.placed = formFocus.placedEl === control;
                 setTimeout(look, focusBack.LOOK);
             };
             setTimeout(look, focusBack.LOOK);
@@ -4168,7 +4228,7 @@
                     formFocus.quiet(this, target);
                     // put there as the page was drawn: the screen's keys act in it while it is empty and untouched
                     // a form-single's field only: not a list's row or add row (an entry list's add row types its first letter)
-                    if (inPage && !(el.closest && el.closest(".table, .tbody")) && keymap.isText(target)) formFocus.place(target);
+                    if (inPage && !(el.closest && el.closest(".table, .tbody")) && keymap.isText(target)) formFocus.place(target, this);
                 }
             } else if (this.refocusField && formFocus.again(this, undefined, true)) {
                 const again = formFocus.target(el, this.refocusField) || formFocus.firstControl(el);
@@ -14201,7 +14261,7 @@
             const doc = keymap.screenDoc;
             if (!doc || !doc.querySelectorAll) return [];
             const layer = menus === false ? ".q-dialog" : ".q-dialog, .q-menu";
-            const layers = doc.querySelectorAll(layer);
+            const layers = Array.from(doc.querySelectorAll(layer)).filter((el) => !formFocus.closing || !formFocus.placedEl || !formFocus.closing.includes(el));
             const top = layers.length ? layers[layers.length - 1] : null;
             const seen = {};
             const out = [];
@@ -14212,7 +14272,7 @@
                 const key = el.getAttribute("data-shortcut");
                 if (!key || Array.from(key).length !== 1 || seen[key]) return;
                 seen[key] = true;
-                out.push({ keys: keymap.shortcutKeys(key), label: keymap.shortcutLabel(el), run: () => { el.click(); return true; } });
+                out.push({ keys: keymap.shortcutKeys(key), label: keymap.shortcutLabel(el), run: () => { formFocus.closing = null; el.click(); return true; } });
             });
             return out;
         },

@@ -315,7 +315,8 @@ path is another screen. A field a form focused itself and the cursor leaves unto
 validation is reset as the blur comes, before Quasar's first-blur check runs); a submit, or an error already shown, ends that,
 so the submit's Required stays. A form-single's text field a `focus-field` put the cursor in as a screen was drawn (not after its own submit, not in a
 dialog, not a list's row or add row, where the first letter is the entry's) lets
-the screen's keys act while it is empty and untouched (`formFocus.placed`; see Keys).
+the screen's keys act while it is empty and untouched (`formFocus.placed`; see Keys), also when it has the cursor back from a dialog or
+menu (`formFocus.lend`).
 
 **A form-list's `focus-field`** (plans/archive/MR-Upgrade-Framework.md, Round 2): the first row that takes input in the field has it,
 a first or second row with a transition of its own (`transition-first-row`), else the first data row (its row form's
@@ -706,7 +707,9 @@ element, so a confirmation, a disabled state and the dialog's opening are the el
 the element's `accesskey` (a link, a submit, a dialog's button, a status-bar's button), and does nothing else. A record
 screen whose form has a `focus-field` starts with the focus in that field: while it is empty and untouched (no character
 typed, no click in it, not left and come back to) the screen's keys act there too (`formFocus.placed`), so its first
-character, when it is a screen key, presses the key; once the user has typed or clicked in it, it types. A field the cursor
+character, when it is a screen key, presses the key; once the user has typed or clicked in it, it types. A dialog or menu that had the
+cursor and gives it straight back does not count as leaving it, also when the page was drawn again under the dialog, so an order is held
+and released by keys alone; a click or the focus anywhere else on the page does. A field the cursor
 came back to after its own submit (an entry row) and a dialog's field type as always.
 
 **Next and previous record** (`moqui.recordWalk`; plans/archive/MR-Upgrade-Framework.md F5). A click on a link in a list row (a
