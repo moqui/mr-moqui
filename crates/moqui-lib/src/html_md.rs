@@ -25,7 +25,8 @@
 //!
 //! [`convert`] is for a captured page: links absolute and only of `http`, `https` and `mailto`, images only of `http` and
 //! `https`, and the page's header, footer and aside dropped as its chrome. With [`Options::document`] those are kept, what
-//! the document hides is dropped, and an image that is not kept leaves its alternative text.
+//! the document hides is dropped, an image that is not kept leaves its alternative text, and of a drawing (`<svg>`) the
+//! pictures in it are kept, as a book's cover often is one.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -131,8 +132,7 @@ pub fn convert(html: &str, base: &Url, pick: Pick, most: usize) -> Option<Conver
             Target::Link => &["http", "https", "mailto"],
             Target::Image => &["http", "https"],
         };
-        let url = base.join(given.trim()).ok()?;
-        schemes.contains(&url.scheme()).then(|| url.to_string())
+        of_scheme(base.join(given.trim()).ok()?, schemes)
     };
     convert_with(
         html,
@@ -145,11 +145,22 @@ pub fn convert(html: &str, base: &Url, pick: Pick, most: usize) -> Option<Conver
     )
 }
 
+fn of_scheme(url: Url, schemes: &[&str]) -> Option<String> {
+    schemes.contains(&url.scheme()).then(|| url.to_string())
+}
+
+/// `given` as it is written in a page, when it is an address of its own with one of `schemes`.
+pub fn absolute(given: &str, schemes: &[&str]) -> Option<String> {
+    of_scheme(Url::parse(given.trim()).ok()?, schemes)
+}
+
 /// Convert `html` as `options` say; `None` once its markdown is longer than [`Options::most`].
 pub fn convert_with(html: &str, options: Options<'_>) -> Option<Converted> {
     let scope = match options.pick {
         Pick::All => None,
-        Pick::Article => ["article", "main"].into_iter().find(|name| has_element(html, name)),
+        Pick::Article => ["article", "main"]
+            .into_iter()
+            .find(|name| count_elements(html, name) > 0),
     };
     let sink = Sink {
         state: RefCell::new(State::new(options, scope)),
@@ -174,16 +185,17 @@ pub fn convert_with(html: &str, options: Options<'_>) -> Option<Converted> {
     })
 }
 
-/// Whether `html` has a `name` element (a quick scan, before the conversion picks its scope).
-fn has_element(html: &str, name: &str) -> bool {
+/// How many `name` elements `html` begins (a quick scan, before a conversion picks its scope).
+pub fn count_elements(html: &str, name: &str) -> usize {
     let lower = html.to_ascii_lowercase();
     let open = format!("<{name}");
-    lower.match_indices(&open).any(|(at, _)| {
-        lower[at + open.len()..]
-            .chars()
-            .next()
-            .is_some_and(|next| next == '>' || next.is_ascii_whitespace() || next == '/')
-    })
+    lower
+        .match_indices(&open)
+        .filter(|(at, _)| {
+            let next = lower[at + open.len()..].chars().next();
+            next.is_some_and(|next| next == '>' || next.is_ascii_whitespace() || next == '/')
+        })
+        .count()
 }
 
 struct Sink<'a> {
@@ -343,6 +355,8 @@ struct Skipping {
     count: HashMap<LocalName, usize>,
     /// The place in `open` of what is skipped.
     from: Option<usize>,
+    /// Whether that is a drawing (`<svg>`) with nothing hidden begun in it, whose pictures are kept.
+    drawing: bool,
     /// The lists and tables open within it.
     nested: usize,
 }
@@ -369,11 +383,12 @@ impl Skipping {
         if self.from.is_some_and(|from| self.open.len() <= from) {
             self.from = None;
             self.nested = 0;
+            self.drawing = false;
         }
     }
 
-    /// An element starts; `skip` when its content is dropped.
-    fn start(&mut self, name: &LocalName, has_content: bool, skip: bool) {
+    /// An element starts; `hidden` as it says, and `skip` when its content is dropped, for that or for what it is.
+    fn start(&mut self, name: &LocalName, has_content: bool, hidden: bool, skip: bool) {
         if let Some(from) = self.from {
             if self.nested == 0 && ends_before(&self.open[from], name) {
                 self.truncate(from);
@@ -384,8 +399,10 @@ impl Skipping {
         }
         if self.is_on() {
             self.nested += usize::from(Self::is_nest(name));
+            self.drawing &= !hidden;
         } else if skip {
             self.from = Some(self.open.len());
+            self.drawing = &**name == "svg" && !hidden;
         }
         self.open.push(name.clone());
         *self.count.entry(name.clone()).or_default() += 1;
@@ -716,8 +733,12 @@ impl<'a> State<'a> {
             // an empty element of XHTML has no content, whatever HTML makes of it
             let has_content = !tag.self_closing && !VOID.contains(&name);
             if start {
-                let skip = drops || is_hidden(tag);
-                self.skipping.start(&tag.name, has_content, skip);
+                let hidden = is_hidden(tag);
+                let skip = drops || hidden;
+                self.skipping.start(&tag.name, has_content, hidden, skip);
+                if name == "image" && self.skipping.drawing && !hidden && self.in_scope && self.pre == 0 {
+                    self.image(tag, attr(tag, "href").or_else(|| attr(tag, "xlink:href")));
+                }
                 if drops && has_content {
                     return Err(content());
                 }
@@ -801,7 +822,7 @@ impl<'a> State<'a> {
             ("code" | "kbd" | "samp" | "tt", _) => count(&mut self.inline.code),
             ("a", true) => self.begin_link(tag),
             ("a", false) => self.end_link(),
-            ("img", true) => self.image(tag),
+            ("img", true) => self.image(tag, attr(tag, "src")),
             ("br", _) => self.line_break(),
             ("pre", true) => {
                 if self.pre == 0 {
@@ -931,9 +952,9 @@ impl<'a> State<'a> {
         self.inline.link = None;
     }
 
-    fn image(&mut self, tag: &Tag) {
+    fn image(&mut self, tag: &Tag, src: Option<&str>) {
         let alt = clean(attr(tag, "alt").unwrap_or_default());
-        let src = attr(tag, "src").and_then(|src| (self.options.resolve)(src, Target::Image));
+        let src = src.and_then(|src| (self.options.resolve)(src, Target::Image));
         let Some(src) = src.filter(|src| !src.is_empty()) else {
             if self.options.document && !alt.is_empty() {
                 self.push_text(&alt);

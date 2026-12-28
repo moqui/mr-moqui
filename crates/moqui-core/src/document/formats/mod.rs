@@ -19,6 +19,7 @@ use super::Document;
 use serde_json::{json, Value};
 
 mod archive;
+pub(super) mod markup;
 mod office;
 mod personal;
 mod rtf;
@@ -27,6 +28,8 @@ type Result<T = ()> = std::result::Result<T, &'static str>;
 const EXPANDED: usize = 64 * 1024 * 1024;
 const MEMBER_BYTES: usize = 16 * 1024 * 1024;
 const MEMBERS: usize = 1_000;
+/// The name of a file that was compressed alone without saying its name.
+pub(super) const UNNAMED: &str = "content.txt";
 
 /// Apply the same container checks before delegating to the workbook reader.
 #[cfg(feature = "xlsx")]

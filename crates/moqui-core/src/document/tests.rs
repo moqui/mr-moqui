@@ -67,10 +67,9 @@ fn row_boundaries_and_visible_text() {
         Err("invalidRange")
     );
     assert_eq!(ask("old.xls", b"OLE", json!({})), Err("unsupportedFormat"));
-    assert_eq!(
-        read("x", "", "".as_bytes(), &json!({}), Arc::new(|| true)).unwrap_err(),
-        "canceled"
-    );
+    // below the places for readers, which the tests beside this one take
+    let stopped = decode("x", "", b"", &json!({}), Arc::new(|| true));
+    assert_eq!(stopped.err(), Some("canceled"));
 }
 
 /// Every name a person may edit as text is read as text, but for those with a reader of their own.

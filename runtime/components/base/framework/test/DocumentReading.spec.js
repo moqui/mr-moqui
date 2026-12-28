@@ -26,7 +26,7 @@ spec({
     setup() { ec.user.internalLoginUser("john.doe"); ec.artifactExecution.enableAuthz() },
     cleanupSpec() {
         system(() => {
-            for (const path of ["prices.csv", "terms.rtf", "long.txt"]) if (file(path).exists) file(path).delete()
+            for (const path of ["prices.csv", "terms.rtf", "long.txt", "made/picture.png"]) if (file(path).exists) file(path).delete()
             // Files preview records an open. The linked reader must leave no such marker.
             ec.entity.find("moqui.resource.ResourceRecent").condition("driveId", driveId).deleteAll()
             ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", driveId).deleteAll()
@@ -74,9 +74,49 @@ feature("Files previews RTF text and the asynchronous extraction uses its own ca
     then({preview, smaller, indexed, found}) {
         preview.kind == "text"
         preview.text == "Net 30 days"
-        smaller.kind == "none" && smaller.text == null
+        smaller.kind == "none" && smaller.text == null && smaller.reasonCode == "limit"
+        !preview.reasonCode
         indexed.extractedCount == 1
         found.result.parts[0].text == "Net 30 days"
+    }
+})
+
+feature("a file is made the Markdown of a page, its pictures as streams, and one that cannot be says why", {
+    when() {
+        const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        const html = `<h1>Terms</h1><p>Net 30</p><img alt="Seal" src="data:image/png;base64,${png}"><a href="#x">note</a>`
+        // as the import that calls it has the right to
+        const convert = params => system(() => get("DocumentServices.convert#Document", params))
+        const made = convert({fileName: "terms.html", content: uploadedFile("terms.html", html, "text/html")})
+        const image = made.imageList[0]
+        const target = file("made/" + image.filename)
+        system(() => target.putStream(image.content))
+        const kept = system(() => StringUtilities.base64Encode(target.openStream().readAllBytes()))
+        const again = convert({fileName: "terms.html", content: image.content})
+        const text = convert({fileName: "prices.txt", location: file("prices.csv").location})
+        return {
+            made, image, kept, again, text,
+            scanned: system(() => get("MalwareServices.scan#File", {content: image.content, fileName: image.filename})),
+            old: convert({fileName: "terms.doc", location: file("terms.rtf").location}),
+            none: convert({fileName: "none.md", location: root + "/none.md"}),
+            small: withConf("resource-facade/document-reader@max-bytes", "8", () => convert({fileName: "a.md", location: file("prices.csv").location})),
+            png
+        }
+    },
+    then({made, image, kept, again, text, scanned, old, none, small, png}) {
+        made.title == "Terms" && made.format == "html" && !made.reasonCode
+        made.sectionList.length == 1 && made.sectionList[0].title == "Terms"
+        made.sectionList[0].markdown == "# Terms\n\nNet 30\n\n![Seal](_attachments/picture.png)note\n"
+        made.sectionList[0].filenameList[0] == "picture.png"
+        made.noteList.length == 1 && made.noteList[0].endsWith(": 1")
+        image.contentType == "image/png" && image.size == 70
+        kept == png
+        again.reasonCode == "unsupportedFormat"
+        text.title == "prices" && text.sectionList[0].markdown.startsWith("item,price  \n")
+        scanned.message == null
+        old.reasonCode == "unsupportedFormat" && old.message == "Save it as DOCX or ODT to read or import it here" && !old.sectionList
+        none.reasonCode == "unavailable"
+        small.reasonCode == "limit"
     }
 })
 

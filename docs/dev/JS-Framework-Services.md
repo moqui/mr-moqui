@@ -452,9 +452,9 @@ half-open interval from zero. Use `limit` for fewer parts and `maxChars` for les
 | PDF, PNG, JPEG, WebP, GIF, BMP, TIFF, HEIC and HEIF | `pages:[2,3]` for PDF. PDF requires the server's PDF engine, pictures require image support and HEIC/HEIF require `heic`. First frame or image only. |
 | XLSX, XLSM, XLSB, ODS | `sheet:"Prices"` or visible `sheetIndex:1`, `cells:"A2:E10"`. Saved values, no recalculation. Requires `xlsx`. |
 | DOCX, ODT, RTF, EPUB, PPTX, ODP | `section` and `paragraphs` for body text (paragraphs only for RTF), `slides` for slide text. Slide notes and hidden slides require `includeNotes` and `includeHidden` respectively. Layout, embedded graphics, headers, footers and notes can be omitted. A protected file gives `encrypted`; a book that only obscures its fonts is read. |
-| EML, MBOX, ZIP, TAR, GZIP, TGZ | Select `message` or one listed `member` ID, then pass `childRange` for the member. No extraction to disk. |
+| EML, MBOX, ZIP, TAR, GZIP, TGZ | Select `message` or one listed `member` ID, then pass `childRange` for the member. No extraction to disk. `get#DocumentInfo` lists the first 1,000 entries of a ZIP or TAR, and the first messages of an MBOX with the count of all, also where a read is refused for its size or their number. |
 | ICS, VCF, transcript text, EDI | `section` for an event or contact, `timeMs` for timestamped text, `segments` for X12, EDIFACT and iTrade. No imports or transcription. |
-| SQLite | With `sqlite`, select an ordinary `table` by name from the outline and optionally `rows`. The preview omits blobs and inspects at most 10,000 rows. |
+| SQLite | With `sqlite`, select an ordinary `table` by name from the outline and optionally `rows`. `get#DocumentInfo` with a `table` gives its `columns` in their order. The preview omits blobs and inspects at most 10,000 rows. |
 | DOC, PPT, XLS, MSG | Export a copy as DOCX, PPTX, XLSX or EML respectively. See the [decision](../../plans/archive/Document-Legacy-Review.md). |
 
 #### A user's file in another screen
@@ -486,6 +486,61 @@ The default `resource-facade/document-reader` settings allow 16 MiB, 30 seconds,
 user and four per server. Results have at most 12,000 characters, 100 parts or 20 hits, 26 columns per tabular part and five
 images. The reader bounds work at two million decoded characters or 200 PDF pages, and containers at
 1,000 members and 64 MiB expanded across the parent and child. Source and model limits may be smaller.
+
+#### A file shown to a person
+
+`FileServices.get#Preview` shows a file of a drive. For an archive, a message, a mailbox and a SQLite file it calls
+`preview#Document` (`location*`, `fileName*`, `table`, `maxRows`, `maxChars`), which does not check who asks: a service that
+calls it by location has checked that the user may have the file.
+
+| Input | Answer |
+| --- | --- |
+| ZIP, TAR, TGZ, GZ | `kind` `archive`, `rows` of `[name, size]`, at most 1,000 |
+| EML | `kind` `text`: who wrote it to whom, date, subject, the names of its attachments, and its text, also of a message that has only HTML |
+| MBOX | `kind` `text`: how many messages, and the first 200 subjects |
+| SQLite | `kind` `spreadsheet`: the tables as `sheetNames`, and the first rows of `table`, else of the first one, under its columns; blobs are left out |
+
+`truncated` says that there is more. A file with no preview gives `reasonCode` (`busy`, `timeout`, `canceled`, `limit`,
+`malformed`, `encrypted`, `unsupportedFormat`, `featureOff`, `unavailable`) alone. Do not keep the answer `busy`, `timeout`, `canceled` or
+`unavailable`: the next one may be another.
+
+#### A file as a page
+
+`convert#Document` gives a file as Markdown and its pictures, for a page of a wiki space. It writes nothing, and the caller
+has checked that the user may have the file.
+
+```js
+const made = ec.service.sync().name("org.moqui.resource.DocumentServices.convert#Document")
+    .parameters({fileName: file.fileName, contentType: file.contentType, location: file.location}).call()
+if (made.reasonCode) { ec.message.addError(made.message); return }
+const [page] = made.sectionList // {title, markdown, filenameList}
+for (const {filename, content} of made.imageList) ec.resource.getLocationReference(folder + "/" + filename).putStream(content)
+```
+
+`content` (an uploaded file, a stream or bytes) is given in place of `location`. `sectionList` has one section, or with
+`split` one for each chapter of an EPUB, whose `filenameList` names the pictures it uses. The Markdown has them as
+`![alt](_attachments/<filename>)`. Each `content` of `imageList` is a stream, so a script holds none of the bytes.
+Call it with no transaction in place, and have `MalwareScan.js` look at the pictures before they are kept.
+
+| Input | Kept | Left out |
+| --- | --- | --- |
+| HTML | Headings, bold, italic, strike, code, links, lists, tables, quotes. The article alone when the page has exactly one, else the only `<main>`, else all of it | Navigation, forms, scripts, what the page hides |
+| MD, MARKDOWN | The text as it is, raw HTML too, so clean it (`StringUtilities.cleanMarkdown`) where its writer is not trusted. YAML front matter becomes a block of code, and its `title` the title | |
+| TXT | Paragraphs and line breaks. A sign that Markdown would read is escaped | Indents and runs of spaces |
+| EPUB | As HTML, in the order of reading. With `split`, a file that neither the contents nor a heading of its own names goes on with the chapter before it | The contents (`<nav>`), and the page of contents when only a heading is left of it |
+| DOCX | Headings by style or outline level, the title, bold, italic, strike, lists with their numbers, links, tables, quotes, code by its style, pictures with their alternative text, text boxes after their paragraph, text added in tracked changes, foot- and endnotes as `[1]` with a list at the end, the words of an equation | The table of contents, underline and colors, and with a note to the user: headers and footers, comments, deleted and hidden text, charts, SmartArt and embedded objects, EMF and WMF pictures, numbers such as `1.1` or `(a)` and those of headings |
+| ODT | As DOCX, an equation as it was typed | As DOCX |
+| RTF | As DOCX. The number or sign written beside a paragraph makes it an item of a list where the file has no table of lists | As DOCX |
+| PPTX, ODP | Each slide under its title or `Slide 3`, its text as nested lists, other boxes as paragraphs, tables, pictures | Dates, footers and numbers of slides, and with a note to the user: hidden slides, speaker notes, comments, and objects as of DOCX |
+
+PNG, JPEG, GIF and WebP pictures are kept as they came, BMP and TIFF as PNG or JPEG, and never an SVG. A picture on a website stays
+there under its address. A link is kept with `http`, `https`, `mailto` or `tel`, in a Markdown file also a relative one; of any
+other the words stay. `noteList` tells the user what was left out, as localized texts.
+
+A file past a limit is refused, never cut: `document-reader@max-bytes` of input, 64 MiB and 1,000 members expanded, 1 MiB of
+Markdown a section and 8 MiB in all. A picture past 200, 10 MiB or 32 MiB in all leaves its alternative text, and is counted
+in `noteList`. A refusal has a `reasonCode` (`busy`, `timeout`, `canceled`, `limit`, `malformed`, `encrypted`,
+`unsupportedFormat`, `featureOff`, `unavailable`) and a localized `message`.
 
 ### FileServices
 
@@ -554,7 +609,7 @@ The trash of `dbresource://` deletes a user asks for ([Revision-Management, Tras
 | `SpreadsheetServices.calculate#Spreadsheet` | `location` or `contentBytes` (an xlsx with formulas), `cellValues` (cell to value: `B2`, `Inputs!B2`; a text is set as typed, so `=B2*2` is a formula), `readCells` (cells and ranges), `outputLocation`, `returnBytes` → `sheetNameList`, `valueMap`, `textMap` (as formatted), `contentBytes`. Sets the cells, evaluates the workbook on the IronCalc engine and reads; xlsx only, and a workbook given back keeps no charts, images or pivot tables |
 | `SpreadsheetServices.load#SpreadsheetEntity` | `entityName*`, `location` or `contentBytes`, `fieldMap`, `loadMode` → `recordCount` |
 | `ResourceServices.upload#RichTextImage`, `get#RichTextImage` | `contentFile*` → `url`; `imageId*` → `location` |
-| `MalwareServices.scan#File` | `location` or `content` (bytes or text), `fileName`, `mimeType`, `place` (the way the file came in, for the log), or a `fileList` of such maps, which have one time limit together (once the scanner does not answer, the rest are not sent) → `clean`; `content`, the bytes to keep in place of those given (a picture without its metadata, `resource-facade/uploads@remove-image-metadata`); `message`, when the file is refused (by the scanner, or by the rules of `resource-facade/uploads`); `tryAgain`, when the scanner did not answer; `unscannedReason`, when nobody looked at it (`OFF`: `resource-facade/malware-scan@address` is empty; `OVER_SIZE`: it is over `max-bytes` and `over-size` is `allow`); for a `fileList` a `resultList` of these. A file not scanned is not `clean`: the caller decides. `component://framework/service/org/moqui/resource/MalwareScan.js` has `check(files, place)`, which throws for a refused file and lets one through that was not scanned, `refused(files, place)`, which answers the first refused one, and `answers(files, place)`, each file's; all of them put the bytes to keep in the file's `content`, so keep that. For bytes that come in Base64 or in parts; an uploaded file has been through it ([The malware scan](../security/Attack-Surface-Files.md#the-malware-scan)). Call it before the transaction's first use of the database |
+| `MalwareServices.scan#File` | `location` or `content` (bytes, text or a stream), `fileName`, `mimeType`, `place` (the way the file came in, for the log), or a `fileList` of such maps, which have one time limit together (once the scanner does not answer, the rest are not sent) → `clean`; `content`, the bytes to keep in place of those given (a picture without its metadata, `resource-facade/uploads@remove-image-metadata`); `message`, when the file is refused (by the scanner, or by the rules of `resource-facade/uploads`); `tryAgain`, when the scanner did not answer; `unscannedReason`, when nobody looked at it (`OFF`: `resource-facade/malware-scan@address` is empty; `OVER_SIZE`: it is over `max-bytes` and `over-size` is `allow`); for a `fileList` a `resultList` of these. A file not scanned is not `clean`: the caller decides. `component://framework/service/org/moqui/resource/MalwareScan.js` has `check(files, place)`, which throws for a refused file and lets one through that was not scanned, `refused(files, place)`, which answers the first refused one, and `answers(files, place)`, each file's; all of them put the bytes to keep in the file's `content`, so keep that. For bytes that come in Base64 or in parts; an uploaded file has been through it ([The malware scan](../security/Attack-Surface-Files.md#the-malware-scan)). Call it before the transaction's first use of the database |
 | `ResourceServices.gc#ContentBlobs` | `dryRun` → `deletedCount`, `deletedBytes`: the job that removes unreferenced blobs |
 | `CollabServices.get#CollabDocument`, `save#CollabDocument` | `documentKey*`, `versionNote` → `snapshotText`, `isOpen`, `versionName`. The `collab` feature |
 | `DavServices.get#SyncAddresses` | `driveId` → `enabled`, `davUrl`, `filesUrl`, `calendarsUrl`, `addressBooksUrl`, `sftpUrl` ([Sync](../interfaces/Sync.md)). The `dav` feature |

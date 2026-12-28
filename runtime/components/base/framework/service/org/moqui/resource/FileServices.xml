@@ -2953,12 +2953,15 @@ along with this software (see the LICENSE.md file). If not, see
             height; kind none for a file that is no image, or past the image services' 64 megapixels or 183 MiB); a PDF's page 1 drawn by the PDF engine (the same, with pages, the page count; no image and no error
             when there is no engine); a spreadsheet's first 100 rows and 26 columns of sheetName, else the first sheet
             (rows, sheetNames, sheetName, truncated); a text file (one to edit as text, by its name; none when it is no
-            text after all) its first 4000 characters (text); for an older format that is not read here (doc, ppt, xls,
+            text after all) its first 4000 characters (text); of an archive (zip, tar, tgz, gz) what it holds (kind archive,
+            rows of name and size), of a message (eml) its text, of a mailbox (mbox) its subjects (text), and of a SQLite
+            file a table as a sheet (spreadsheet, sheetName the table), by DocumentServices preview#Document, where the preview of
+            a message or mailbox is kept for each language; for an older format that is not read here (doc, ppt, xls,
             msg) kind none with advice, what to save it as; a video's poster frame
             (previewLocation, a JPEG of at least 320 px a side by MediaServices make#Thumbnail) with durationMs and its width
             and height; an audio file's durationMs and 200 waveform peaks (0 to 255, get#MediaPeaks). Video and audio need
             the media helper (plans/archive/Media.md §2.5): without one, or when its job fails, they are kind none as before, with no
-            error, and only what was got whole is kept. kind is image, pdf, spreadsheet, text, video, audio or none. Records
+            error, and only what was got whole is kept. kind is image, pdf, spreadsheet, archive, text, video, audio or none. Records
             the open in the user's recent files. View permission. No transaction, so no connection is held while the PDF
             engine or the media helper works.</description>
         <in-parameters>
@@ -2982,12 +2985,15 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="durationMs" type="Long"/>
             <parameter name="peaks" type="List"/>
             <parameter name="advice"><description>What the user can do with a file of a format that is not read here</description></parameter>
+            <parameter name="reasonCode"><description>With kind none, why a file of a kind that is read here has no preview, as
+                preview#Document gives it (limit, malformed, encrypted, busy, ...); empty when there is no more to say</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
             const clean = (value) => String(value == null ? '' : value).split('/').filter((part) => part && part !== '.').join('/')
             const askedSheet = sheetName == null ? '' : String(sheetName)
             kind = 'none'; previewLocation = null; contentType = null; width = null; height = null; pages = null; text = null
             rows = null; sheetNames = null; sheetName = null; truncated = null; durationMs = null; peaks = null; advice = null
+            reasonCode = null
             if (String(path).split('/').includes('..') || !clean(path)) { ec.message.addError(ec.l10n.localize('File not found')); return }
             path = clean(path)
             const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: driveId, path: path}).call()
@@ -3092,11 +3098,36 @@ along with this software (see the LICENSE.md file). If not, see
                 peaks = info?.peaks ?? null
                 if (poster?.thumbnailLocation) { previewLocation = poster.thumbnailLocation; contentType = poster.contentType || 'image/jpeg' }
                 else contentType = fileType
+            } else if (['zip', 'tar', 'tgz', 'gz', 'eml', 'mbox', 'sqlite', 'sqlite3', 'db'].includes(ext)) {
+                const limit = ec.factory.getConfValue('resource-facade/document-reader@max-bytes')
+                // the text of a message or mailbox has words in the language of who asks
+                const language = ['eml', 'mbox'].includes(ext) ? String(ec.user.locale || '') : ''
+                const ref = ec.resource.getLocationReference(`runtime://tmp/preview/${keyOf(`document-v1\n${limit}\n${language}\n${askedSheet}`)}.json`)
+                let made = readJson(ref)
+                if (made == null) {
+                    // by location, as an internal caller: the right to the file is checked above
+                    const out = ec.service.sync().name('org.moqui.resource.DocumentServices.preview#Document')
+                        .parameters({location: location, fileName: name, table: askedSheet || null}).disableAuthz().call()
+                    if (ec.message.hasError() || out == null) return
+                    const list = (value) => value == null ? null : Array.from(value)
+                    made = {kind: out.kind ?? null, text: out.text ?? null, rows: list(out.rows)?.map(list) ?? null, sheetNames: list(out.sheetNames),
+                        sheetName: out.sheetName ?? null, truncated: out.truncated === true, reasonCode: out.reasonCode ?? null}
+                    // only what is so of this file each time: a busy server is not
+                    if (!made.reasonCode || ['limit', 'malformed', 'encrypted', 'unsupportedFormat'].includes(made.reasonCode)) ref.putText(JSON.stringify(made))
+                }
+                reasonCode = made.reasonCode
+                if (reasonCode) return
+                kind = made.kind; text = made.text; rows = made.rows; truncated = made.truncated
+                sheetNames = made.sheetNames; sheetName = made.sheetName
+                contentType = kind === 'text' ? 'text/plain' : fileType || null
             } else if (['docx', 'odt', 'pptx', 'odp', 'epub', 'rtf'].includes(ext)) {
                 try {
                     text = ec.resource.extractText(location, keyOf('document-v2-preview-4000'), 4000, false)
                 } catch (e) {
                     ec.logger.warn(`Preview of drive ${driveId} file ${path} unavailable: ${e}`)
+                    // extractText gives as an error what may be otherwise the next time, and a file that is too large
+                    const most = Number(ec.factory.getConfValue('resource-facade/document-reader@max-bytes'))
+                    reasonCode = most && Number(change.size) > most ? 'limit' : /not read now: (busy|timeout|limit)\b/.exec(String(e))?.[1] ?? null
                     return
                 }
                 if (text) { kind = 'text'; contentType = 'text/plain' }
