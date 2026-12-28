@@ -1857,11 +1857,21 @@
         // ---- how loud each person is heard ----
         // setVolume(legId, 0 to 1): of all audio of that person, for the call's length. It holds for the leg it was set for,
         // and once that is gone for the person's others (they moved to another device, or joined again); while two of theirs
-        // are there each has its own. The user's own other tabs are not heard until they are turned up. It is the audio element's volume, or, where a page cannot set that (an iPhone), a gain between the stream and the speakers.
+        // are there each has its own. The user's own other tabs are not heard until they are turned up, each for itself: only one
+        // that moved to another device is heard there too. It is the audio element's volume, or, where a page cannot set that
+        // (an iPhone), a gain between the stream and the speakers.
         legsBefore(legId) {
             const { person, leg: mine } = call.legAndPerson(legId);
+            if (!person) return [];
+            if (call.isOwnLeg(legId)) {
+                const moved = [];
+                for (let leg = mine; leg && leg.movedFromLegId && !moved.includes(leg.movedFromLegId); leg = person.legs.find((one) => one.callLegId === leg.movedFromLegId)) {
+                    moved.push(leg.movedFromLegId);
+                }
+                return moved;
+            }
             const gone = (leg) => leg.status !== "answered" || leg.callLegId === mine.movedFromLegId;
-            return person ? person.legs.filter((leg) => leg.callLegId !== legId && gone(leg)).map((leg) => leg.callLegId).reverse() : [];
+            return person.legs.filter((leg) => leg.callLegId !== legId && gone(leg)).map((leg) => leg.callLegId).reverse();
         },
         setVolume(legId, volume) {
             const wanted = Number(volume);

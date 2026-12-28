@@ -219,6 +219,17 @@ test("a person in a call with two tabs has the tab with their name; the user's o
         one.participants[1].legs = [{ callLegId: "L3", status: "left", type: "web" }, { callLegId: "L4", status: "answered", type: "web" }];
         call.remember(one);
         assert.deepEqual([call.nameOf("L4"), call.volumeOf("L4")], ["Bob", 0.3]);
+        // the own other tab was turned up and is gone: another one is not heard for that, but where the first moved to it is
+        call.setVolume("L7", 1);
+        const next = tabs("T1");
+        Object.assign(next.participants[0].legs[1], { status: "left", tab: undefined });
+        next.participants[0].legs.push({ callLegId: "L8", status: "answered", type: "web", live: true, tab: "c0de" });
+        call.remember(next);
+        assert.equal(call.volumeOf("L8"), 0, "a new tab");
+        Object.assign(next.participants[0].legs[2], { status: "left", movedFromLegId: "L7" });
+        next.participants[0].legs.push({ callLegId: "L9", status: "answered", type: "web", live: true, tab: "beef", movedFromLegId: "L8" });
+        assert.equal(call.volumeOf("L9"), 1, "the same one, moved twice");
+        call.setVolume("L9", 0);
         // what is said in a tab is captioned with it
         call.remember(tabs("T1"));
         call.onCaption({ rtc: "caption", leg: "L2", seq: 1, name: "Bob", text: "Hello" });
