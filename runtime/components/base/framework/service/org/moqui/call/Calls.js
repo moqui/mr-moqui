@@ -302,15 +302,20 @@ function directPath(session, legs, participants) {
   return !(captions && captions.captionsOn === 'Y')
 }
 
+/** Whether a room is of a record, of which an external user has nothing, though they have a member row (ChatServices.xml get#RoomAccess). */
+const isRecordRoom = (room) => room.roomTypeEnumId === 'CrtRecord' || room.visibilityEnumId === 'CrvRecord' || !!room.recordEntityName
+
 /**
  * What a call is called: its room's name, for who is in that room now; null for a direct call and a phone's, whose name is that of the
- * people in it, and for someone added to the call by hand, who is not told the name of a room they are not in.
+ * people in it, for someone added to the call by hand, who is not told the name of a room they are not in, and for an external user in a
+ * record's room, which is not theirs to read.
  */
 function roomNameOf(session, userId) {
   if (!session.chatRoomId || !userId || ['CskDirect', 'CskPhone'].includes(session.kindEnumId)) return null
   const room = one('moqui.chat.ChatRoom', { chatRoomId: session.chatRoomId })
   if (!room?.roomName || room.roomTypeEnumId === 'CrtDirect') return null
-  return find('moqui.chat.ChatRoomMember').condition({ chatRoomId: session.chatRoomId, userId }).condition('leftDate', null).count() > 0 ? room.roomName : null
+  if (!find('moqui.chat.ChatRoomMember').condition({ chatRoomId: session.chatRoomId, userId }).condition('leftDate', null).count()) return null
+  return isRecordRoom(room) && isExternal(userId) ? null : room.roomName
 }
 
 /** The call as a client sees it. */
@@ -2404,7 +2409,7 @@ function sendRoomCall(p) {
     const membersJoin = !room.archivedDate && !['CskDirect', 'CskPhone'].includes(session.kindEnumId)
     userIds = userIds.filter((userId) => !removed.has(userId) && (membersJoin || inIt.has(userId)))
   }
-  if (userIds.length && (room.roomTypeEnumId === 'CrtRecord' || room.visibilityEnumId === 'CrvRecord' || room.recordEntityName)) {
+  if (userIds.length && isRecordRoom(room)) {
     const external = new Set(ec.service.sync().name('org.moqui.chat.ChatServices.get#ExternalUsers')
       .parameter('userIdList', userIds).disableAuthz().call()?.externalUserIdList || [])
     userIds = userIds.filter((userId) => !external.has(userId))
