@@ -513,10 +513,11 @@ Not in a list's add row, where a word typed would press its first letter's key, 
 A form whose submit is answered with the screen shown (the entry row: a transition with `url="."`) puts the cursor back in
 its `focus-field` when the screen comes (the form node's `focusField`); another form's save on the same screen, and any
 other reload, leaves the cursor where it was. A screen gone to with `_openDialog=<dialog id>` (a transition's answer, a
-"Review" step handing back what to review, or a link) opens that dialog as it comes, as the browser does; its reloads,
-which keep the parameter, do not open it again. A box opens as the user left it when its screen comes again in the session,
-over its `initial`: by the screen that holds it (the box node's `memory`, a hash of that screen's location, so a record
-header's box is remembered on each of the record's subscreens) and the box's id, else by the screen's path.
+"Review" step handing back what to review, or a link) opens that dialog as it comes, as the browser does, one of the
+record's header too, which comes after the page; its reloads, which keep the parameter, do not open it again. A box
+opens as the user left it when its screen comes again in the session, over its `initial`: by the screen that holds it
+(the box node's `memory`, a hash of that screen's location, so a record header's box is remembered on each of the
+record's subscreens) and the box's id, else by the screen's path.
 
 A screen with a record (its `context`) is posted once for each record and screen to `/apps/recentRecord`, as the browser's
 shell posts it, so an app home's `recent-records` lists what the user opened in either client; `saved-find-pins` and

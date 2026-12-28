@@ -263,7 +263,8 @@ says that it is compared in the browser.
 
 A blog post of Marketing is reviewed as its wiki page, in Knowledge under Marketing's Content or under Commons. A landing page has
 **See the change** at its top for an approver: what the version asked about changes against the one on the site, with **Approve** and
-**Refuse** under it. Its approval publishes nothing, and is refused when the text was saved again since.
+**Refuse** under it, which its notification opens. Its approval publishes nothing. A text saved again ends the request, which leaves
+the lists and is asked for again.
 
 ### Between the tab and the server
 
