@@ -208,7 +208,9 @@ function openFile() {
     if (file.reasonCode) return {errors: file.message}
     const source = sourceOf(given, file)
     const bytes = ec.resource.getLocationReference(file.location).openStream().readAllBytes()
-    const room = ask(CALC + ".open#CalcDocument", {profileId: profileId(), workbookBytes: bytes, workbookName: file.fileName})
+    // no agent is given the sheet of a file that Assist may not open itself (one of a records drive, a mirror, a hidden room)
+    const keptFromAgents = fileFor(given, {infoOnly: true, assistRules: true}).reasonCode === "unavailable"
+    const room = ask(CALC + ".open#CalcDocument", {profileId: profileId(), workbookBytes: bytes, workbookName: file.fileName, keptFromAgents})
     if (room.errors || !room.roomId) return room
     const leftOut = Array.from(room.leftOut || [])
     return Object.assign(room, {

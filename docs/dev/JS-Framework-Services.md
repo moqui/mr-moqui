@@ -475,7 +475,10 @@ It answers `fileName`, `contentType`, `size`, `location` and `versionName`, and 
 `document-reader@max-bytes` when not given. `infoOnly` leaves `location` out, to show what would be opened. Its rules are
 those of a download, and those of Assist's reads as well for an agent, in its run or over `agent-apps`
 ([Attack surface](../security/Attack-Surface-Files.md#a-file-opened-or-imported-in-another-screen)). Call it in the screen's own
-request, never in an async service or a job: a worker does not know of `agent-apps`. Never send the
+request, never in an async service or a job: a worker does not know of `agent-apps`. With `assistRules` a person's request is
+answered as an agent's: `unavailable` for a file they have says that Assist may not open it (`limit` only that it is too
+large), which a screen asks that keeps the file open where an agent could read it, as CalcGrid does. Assist's server
+asks the same (`DocumentSourceServices.check#AssistFile`) before the page's `fileSource` reaches a model. Never send the
 location to a client, and write nothing when the screen is only opened. A `file-opener` puts the screen in the menus of files
 ([Qvt-Client](../ui/Qvt-Client.md#openers-of-a-file)).
 

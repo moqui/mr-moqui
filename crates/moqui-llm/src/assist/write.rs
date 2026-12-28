@@ -115,8 +115,22 @@ pub(super) fn decider_ticket(caller: &Caller, params: &Params) -> Answer {
     }
 }
 
-/// The state of the `state` parameter, if any, with the conf's secret keys dropped.
+/// The parameter of a page that names the file it was opened with (docs/ui/Qvt-Client.md, "Openers of a file").
+pub(super) const FILE_SOURCE: &str = "fileSource";
+
+/// The state of the `state` parameter, if any, with the conf's secret keys dropped, and without the file the page was opened
+/// with when Assist may not open that: its keys name it, and the page's address goes to the model.
 pub(super) fn state_of(caller: &Caller, params: &Params) -> Option<DrawerState> {
+    let mut state = page_of(caller, params)?;
+    if (state.parameters.get(FILE_SOURCE)).is_some_and(|source| !moqui_core::document::assist_may_open(source)) {
+        state.parameters.remove(FILE_SOURCE);
+    }
+    Some(state)
+}
+
+/// [`state_of`] for what the page shows alone, told each time that changes: its parameters are not looked at, so they are
+/// for nothing else.
+fn page_of(caller: &Caller, params: &Params) -> Option<DrawerState> {
     let extra = crate::facade(&caller.factory).conf().content_log.redact_keys.clone();
     params.json("state").map(|value| {
         let mut state = DrawerState::of(&value, &extra);
@@ -920,12 +934,12 @@ pub(super) fn context(caller: &Caller, params: &Params) -> Answer {
             "follow": {"clientId": owner, "contextVersion": stored},
         }));
     }
-    if let Some(state) = state_of(caller, params) {
-        if params.flag("stateOnly") == Some(true) {
+    if params.flag("stateOnly") == Some(true) {
+        if let Some(state) = page_of(caller, params) {
             keep_shown(caller, &conversation_id, &state);
-        } else {
-            sync(caller, &conversation_id, &state);
         }
+    } else if let Some(state) = state_of(caller, params) {
+        sync(caller, &conversation_id, &state);
     }
     Ok(json!({
         "conversationId": conversation_id,

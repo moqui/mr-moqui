@@ -24,6 +24,21 @@ const refusedAs = (file, reasonCode = "unavailable") =>
     file.reasonCode === reasonCode && !!file.message && Object.keys(file).sort().join() === "message,reasonCode"
 const make = (entity, fields) => ec.entity.makeValue(entity).setFields(fields, true, null, null).create()
 const ref = () => ec.resource.getLocationReference(ROOT + "/" + key.path)
+// the parameters of the page that Assist keeps for its own screen and tells the model, as the drawer or the terminal sends it
+const toldPage = (...sources) => admin(() => {
+    make("moqui.agent.AgentConversation", {conversationId: DRIVE, userId: ec.user.userId, statusId: "AgcActive"})
+    const conversation = () => ec.entity.find("moqui.agent.AgentConversation").condition("conversationId", DRIVE).disableAuthz()
+    try {
+        return sources.map(fileSource => {
+            const state = JSON.stringify({path: "/qapps/specFileFor", parameters: {fresh: "Y", fileSource}})
+            const out = ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml")
+                .render("assist/context", {conversationId: DRIVE, clientId: "spec", contextVersion: "1", state}, "post")
+            // an error left in the request would keep the turn's other services from running
+            if (out.errorMessages.length) throw new Error(out.errorMessages.join("; "))
+            return JSON.parse(conversation().one().screenStateJson).parameters
+        })
+    } finally { conversation().deleteAll() }
+})
 function admin(run) {
     const off = ec.artifactExecution.disableAuthz()
     try { return run() } finally { if (!off) ec.artifactExecution.enableAuthz() }
@@ -100,7 +115,9 @@ feature("fileFor places a file for the person who may download it, with no Assis
                 {kind: "location", location: ROOT + "/quote.txt"}, {kind: "constructor"}, {kind: "statement", driveId: DRIVE, path: key.path},
                 {kind: "mail", store: "email", attachmentId: "NONE"}, {kind: "wiki", wikiPageId: "NONE", attachment: "a.txt"},
                 {kind: "wiki", wikiPageId: "NONE"}, "{", "[]", "null", "", null)
-            const mine = {person: personFiles(records), assist: read(records), agent: agentFiles(records, key), program: programFiles(records, key)}
+            const rules = personFiles([records, {assistRules: true}], [key, {assistRules: true, infoOnly: true}], [key, {assistRules: true, maxBytes: 4}])
+            const pages = toldPage(JSON.stringify(key), JSON.stringify(records), "{", JSON.stringify({...key, path: "a<b.txt"}))
+            const mine = {rules, pages, person: personFiles(records), assist: read(records), agent: agentFiles(records, key), program: programFiles(records, key)}
             ec.user.internalLoginUser(PLAIN)
             const plain = {person: personFiles(key, records), assist: read(key), agent: agentFiles(key), program: programFiles(key)}
             ec.user.logoutUser()
@@ -130,6 +147,11 @@ feature("fileFor places a file for the person who may download it, with no Assis
         refusedAs(mine.agent[0]) && mine.agent[0].message == GONE
         mine.agent[1].location == ROOT + "/quote.txt"
         mine.program == mine.agent
+        // a person's screen may ask what Assist would be told: refused, had, and only too large
+        refusedAs(mine.rules[0]) && mine.rules[1].fileName == "quote.txt" && refusedAs(mine.rules[2], "limit")
+        // so the page they are on names the file to Assist only when it may open it
+        mine.pages[0] == {fresh: "Y", fileSource: JSON.stringify(key)}
+        mine.pages[1] == {fresh: "Y"} && mine.pages[2] == {fresh: "Y"} && mine.pages[3] == {fresh: "Y"}
         // a person without AgentUse has the shared file, which their agent run and Assist have not; the records drive is not theirs
         plain.person[0].fileName == "quote.txt" && !plain.person[0].canWrite
         plain.assist.reasonCode == "unavailable" && refusedAs(plain.agent[0]) && refusedAs(plain.program[0])

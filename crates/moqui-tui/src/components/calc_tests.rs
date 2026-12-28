@@ -215,6 +215,28 @@ fn an_edit_is_posted_a_data_sheet_is_not_typed_into_and_a_reader_does_not_edit()
         .unwrap();
     assert!(acts.is_empty());
     assert!(View::of(&props, &state).message.contains("read only"));
+
+    // one who authors here and may not change this document reads why in the sheet's line, and types nothing
+    let mut state = ComponentState::default();
+    let mut props = self::props(true);
+    props["room"]["canChange"] = json!(false);
+    props["room"]["whyReadOnly"] = json!("This document belongs to someone else");
+    CalcGrid.key(&props, &mut state, &KeyPress::plain(Key::Char(']')), false);
+    let why = |state: &ComponentState| {
+        let lines = texts(&props, state, 120).join("\n");
+        lines
+            .matches("Read only. This document belongs to someone else")
+            .count()
+    };
+    assert_eq!(why(&state), 1);
+    let acts = CalcGrid.key(&props, &mut state, &KeyPress::plain(Key::Char('=')), false);
+    assert_eq!(acts, Some(Vec::new()));
+    let view = View::of(&props, &state);
+    assert!(view.editing.is_none() && view.message.contains("read only"));
+    assert_eq!(why(&state), 1);
+    let items: Vec<&str> = menu_items(&view, &props).into_iter().map(|item| MENU[item]).collect();
+    assert!(!items.contains(&"Save the document") && !items.contains(&"Merge the cells selected"));
+    assert!(items.contains(&"Export as XLSX"));
 }
 
 #[test]

@@ -29,6 +29,29 @@ pub struct Source {
     pub bytes: Vec<u8>,
 }
 
+/// Whether Assist may open the file that a page of the current user was opened with (its `fileSource` parameter, typed keys
+/// as JSON), by the rules of `DocumentSources.js` `fileFor` for an agent. No when that cannot be told, which is logged and
+/// leaves no error in the caller's messages: one there would keep the turn's other services from running.
+pub fn assist_may_open(file_source: &str) -> bool {
+    let _authz = crate::context::ExecutionContext::with_current(crate::context::ExecutionContext::require_authz);
+    let input = BTreeMap::from([("fileSource".into(), Value::string(file_source))]);
+    let asked = crate::screen::agent_tools::within_agent("assist", || {
+        crate::service::call::sync_apart(
+            "org.moqui.resource.DocumentSourceServices.check#AssistFile",
+            input,
+            &Default::default(),
+        )
+    });
+    match asked {
+        Ok(out) => matches!(out.get("mayOpen"), Some(Value::Bool(true))),
+        Err(error) => {
+            // without the keys, which name the file
+            tracing::error!("whether Assist may open the file of a page could not be told: {error}");
+            false
+        }
+    }
+}
+
 /// Dispatch through the source service under the current caller's grants.
 ///
 /// # Errors

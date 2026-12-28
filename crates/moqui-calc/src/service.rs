@@ -150,8 +150,8 @@ pub const FUNCTIONS: &[&str] = &[
 ];
 
 /// What a view gets when it opens a room: the room ([`room_out`]) and the function names it completes.
-fn opened_out(facade: &EntityFacade, room: &Room, user_id: &str) -> BTreeMap<String, Value> {
-    let mut out = room_out(facade, room, user_id);
+fn opened_out(facade: &EntityFacade, access: &Access, room: &Room, user_id: &str) -> BTreeMap<String, Value> {
+    let mut out = room_out(facade, access, room, user_id);
     out.insert(
         "functions".to_string(),
         Value::List(FUNCTIONS.iter().map(|name| Value::string(*name)).collect()),
@@ -315,21 +315,31 @@ impl Access {
     /// would otherwise edit any document shared with them by opening it under that profile. A sheet that is no document
     /// yet is its one person's.
     fn may_change(&self, facade: &EntityFacade, room: &SharedRoom) -> Result<(), &'static str> {
+        let (sheets, definition_id) = {
+            let room = moqui_lib::sync::lock(room);
+            (room.data_sheets.clone(), room.definition_id.clone())
+        };
+        self.may_change_document(facade, &sheets, definition_id.as_deref())
+    }
+
+    /// [`Access::may_change`] of what is open: its data sheets, and the saved document it is when it is one.
+    fn may_change_document(
+        &self,
+        facade: &EntityFacade,
+        sheets: &[DataSheet],
+        definition_id: Option<&str>,
+    ) -> Result<(), &'static str> {
         let Self::Profile(profile) = self else {
             return Ok(());
         };
         if profile::may_author(None) {
             return Ok(());
         }
-        let (sheets, definition_id) = {
-            let room = moqui_lib::sync::lock(room);
-            (room.data_sheets.clone(), room.definition_id.clone())
-        };
         if !sheets.iter().all(|sheet| offers_sheet(facade, profile, sheet)) {
             return Err(OTHER_ACCESS);
         }
         match definition_id {
-            Some(id) if sheets.is_empty() && !owns_definition(facade, &id) => Err(OTHERS_DOCUMENT),
+            Some(id) if sheets.is_empty() && !owns_definition(facade, id) => Err(OTHERS_DOCUMENT),
             _ => Ok(()),
         }
     }
@@ -699,6 +709,23 @@ fn data_sheets(body: &Json) -> Vec<DataSheet> {
 const OTHER_ACCESS: &str = "This document is over data that this access does not offer: only its authors change it";
 const OTHERS_DOCUMENT: &str = "This document belongs to someone else: under this access you change only your own";
 
+/// The refusal to an agent of a sheet opened from a file that Assist may not open.
+const KEPT_FILE: &str = "This sheet is not shared with AI: it was opened from a file that Assist may not open";
+
+/// Whether an agent makes this call: with a tool, in a screen open for it (`agent-apps` too), or in its run.
+fn agent_asks() -> bool {
+    moqui_core::screen::agent_render() || moqui_core::user::withhold::agent_at_work().is_some()
+}
+
+/// The room `id` that `user_id` has open, None when they have none: how every service here finds a room by its id. To an
+/// agent one that is kept from them ([`Room::kept_from_agents`]) is refused, whatever tool, transition or service asks.
+fn open_room(rooms: &Rooms, user_id: &str, id: &str) -> Result<Option<SharedRoom>, &'static str> {
+    match rooms.get(user_id, id) {
+        Some(room) if agent_asks() && moqui_lib::sync::lock(&room).kept_from_agents => Err(KEPT_FILE),
+        found => Ok(found),
+    }
+}
+
 const ROOM_GONE: &str = "ROOM_GONE: this document is no longer open on the server; open it again";
 
 /// The room of the call's `roomId`: one the caller has open, opened the way the call is made (the same profile, or
@@ -711,7 +738,14 @@ fn room_of(parameters: &BTreeMap<String, Value>, access: &Access, facade: &Entit
     let for_agent = for_agent();
     let rooms = ExecutionContext::with_current(|ec| Rooms::of(ec.factory()))?;
     let id = text(parameters, "roomId");
-    let room = rooms.get(&user_id, &id).and_then(|room| {
+    let found = match open_room(&rooms, &user_id, &id) {
+        Ok(found) => found,
+        Err(reason) => {
+            add_error(reason);
+            return None;
+        }
+    };
+    let room = found.and_then(|room| {
         if let Err(err) = crate::room::mend(&room) {
             tracing::error!(room = %id, error = %err, "A CalcGrid room is closed: its workbook does not load");
             rooms.drop_room(&id);
@@ -887,9 +921,18 @@ fn user_id() -> String {
     moqui_core::user::current_user_id().ok().flatten().unwrap_or_default()
 }
 
-/// What a view gets of an open room, for `user_id`: its sheets and charts, and their own undo and redo.
-fn room_out(facade: &EntityFacade, room: &Room, user_id: &str) -> BTreeMap<String, Value> {
+/// What a view gets of an open room, for `user_id` under `access`: its sheets and charts, their own undo and redo, and
+/// whether they may change it (`canChange`), with why not when they author here and still may not change this one
+/// (`whyReadOnly`, [`Access::may_change`]).
+fn room_out(facade: &EntityFacade, access: &Access, room: &Room, user_id: &str) -> BTreeMap<String, Value> {
     let mut out = BTreeMap::new();
+    let authors = access.authors();
+    let changes = access.may_change_document(facade, &room.data_sheets, room.definition_id.as_deref());
+    out.insert("canChange".to_string(), Value::Bool(authors && changes.is_ok()));
+    if let (true, Err(refusal)) = (authors, changes) {
+        let told = moqui_core::l10n::localize(refusal).unwrap_or_else(|_| refusal.to_string());
+        out.insert("whyReadOnly".to_string(), Value::String(told));
+    }
     out.insert("roomId".to_string(), Value::string(&room.id));
     out.insert("shared".to_string(), Value::Bool(room.shared));
     out.insert("seq".to_string(), Value::I64(room.seq));
@@ -898,6 +941,8 @@ fn room_out(facade: &EntityFacade, room: &Room, user_id: &str) -> BTreeMap<Strin
         "members".to_string(),
         Value::I64(i64::try_from(room.member_ids().len()).unwrap_or(0)),
     );
+    // the page then tells Assist nothing of the sheet
+    out.insert("keptFromAgents".to_string(), Value::Bool(room.kept_from_agents));
     out.insert("title".to_string(), Value::string(&room.title));
     out.insert(
         "definitionId".to_string(),
@@ -1100,7 +1145,7 @@ fn open_document_with(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         if let Some(room) = rooms.join(&user_id, &id) {
             let caught = together::catch_up(facade, &mut moqui_lib::sync::lock(&room));
             if caught.is_ok() {
-                return Ok(opened_out(facade, &moqui_lib::sync::lock(&room), &user_id));
+                return Ok(opened_out(facade, &access, &moqui_lib::sync::lock(&room), &user_id));
             }
             rooms.drop_room(&id);
         }
@@ -1138,6 +1183,8 @@ fn open_document_with(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         user_id: user_id.clone(),
         shared,
         profile_id: access.profile_id(),
+        // a saved document is under its own readers
+        kept_from_agents: definition_id.is_empty() && text(parameters, "keptFromAgents") == "true",
         definition_id: Some(definition_id).filter(|id| !id.is_empty()),
         version,
         title,
@@ -1157,7 +1204,7 @@ fn open_document_with(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         rooms.drop_room(&id);
         return refused(err.message());
     }
-    let mut out = opened_out(facade, &held, &user_id);
+    let mut out = opened_out(facade, &access, &held, &user_id);
     out.append(&mut file_out);
     Ok(out)
 }
@@ -1266,7 +1313,7 @@ fn refresh_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFa
             if let Some(definition_id) = room.definition_id.as_deref().filter(|_| room.shared) {
                 crate::log::announce(facade, definition_id, room.seq, &user, "refresh");
             }
-            Ok(room_out(facade, &room, &user))
+            Ok(room_out(facade, &access, &room, &user))
         }
         Err(err) => refused(err.message()),
     }
@@ -1333,7 +1380,9 @@ fn write_document(
 /// `save#CalcDocument`: the room's document saved as a report definition of type `calcgrid`. A saved document's room
 /// saves that document, under its edit log's lock, at the version the log last saved. A scratch room saves a new one
 /// under `definitionId` (or an id made from the title), and becomes the new document's room for the saver's scope
-/// (`roomId` is its new id). It is shared as it is stored, unless a `userGroupId` or `makePrivate` says otherwise.
+/// (`roomId` is its new id, `seq` the edit of the document's log it is at, which does not go on from the scratch room's
+/// own: a view that kept that number would pass over the others' first edits). It is shared as it is stored, unless a
+/// `userGroupId` or `makePrivate` says otherwise.
 fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     let Some(access) = Access::of(parameters, facade) else {
         return Ok(BTreeMap::new());
@@ -1364,12 +1413,13 @@ fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     let title = Some(text(parameters, "title"))
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| room.title.clone());
-    let out = |id: &str, version: Option<i64>, title: &str, room_id: &str| {
+    let out = |id: &str, version: Option<i64>, title: &str, room_id: &str, seq: i64| {
         let mut out = BTreeMap::new();
         out.insert("definitionId".to_string(), Value::string(id));
         out.insert("version".to_string(), version.map_or(Value::Null, Value::I64));
         out.insert("title".to_string(), Value::string(title));
         out.insert("roomId".to_string(), Value::string(room_id));
+        out.insert("seq".to_string(), Value::I64(seq));
         out
     };
     if room.shared {
@@ -1384,7 +1434,7 @@ fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         return match saved {
             Ok(version) => {
                 room.title = title.clone();
-                Ok(out(&id, version, &title, &room.id))
+                Ok(out(&id, version, &title, &room.id, room.seq))
             }
             Err(err) => {
                 if err.message().contains(REOPEN) {
@@ -1418,8 +1468,10 @@ fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     };
     room.definition_id = Some(id.clone());
     room.version = version;
+    // what its person put in the document is its readers' from now on, as a file written from the sheet is
+    room.kept_from_agents = false;
     room.title = title.clone();
-    let (scratch_id, sheets) = (room.id.clone(), room.data_sheets.clone());
+    let (scratch_id, scratch_seq, sheets) = (room.id.clone(), room.seq, room.data_sheets.clone());
     drop(room);
     rooms.set_document(&scratch_id, &id);
     // the room is now the document's for the saver's scope, at the start of its log (one of a document saved over
@@ -1428,7 +1480,7 @@ fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         Ok(seq) => seq,
         Err(err) => {
             tracing::warn!(document = %id, error = %err, "A saved CalcGrid document's log did not begin; its room stays its saver's");
-            return Ok(out(&id, version, &title, &scratch_id));
+            return Ok(out(&id, version, &title, &scratch_id, scratch_seq));
         }
     };
     // its rows, read when it was opened, are read again in that scope first, so the readers of the scope who join it
@@ -1438,12 +1490,12 @@ fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         .and_then(|rows| moqui_lib::sync::lock(&shared_room).refresh(rows));
     if let Err(err) = refreshed {
         tracing::warn!(document = %id, error = %err, "A saved CalcGrid document's rows were not read again; its room stays its saver's");
-        return Ok(out(&id, version, &title, &scratch_id));
+        return Ok(out(&id, version, &title, &scratch_id, scratch_seq));
     }
     let scope = crate::scope::fingerprint(facade, &sheets, &access);
     let shared_id = crate::room::document_room_id(&id, access.profile_id().as_deref(), &scope);
     rooms.make_shared(&scratch_id, &shared_id, seq);
-    Ok(out(&id, version, &title, &shared_id))
+    Ok(out(&id, version, &title, &shared_id, seq))
 }
 
 /// `get#CalcState`: the room's state as `open#CalcDocument` answers it, brought up to its document's log: what a view
@@ -1456,7 +1508,7 @@ fn get_calc_state(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -
         return Ok(BTreeMap::new());
     };
     let held = moqui_lib::sync::lock(&room);
-    Ok(room_out(facade, &held, &user_id()))
+    Ok(room_out(facade, &access, &held, &user_id()))
 }
 
 /// `revert#CalcDocument`: discard the edits of a saved document since it was saved, everyone's: its log begins again
@@ -1566,6 +1618,9 @@ fn close_calc_document(parameters: &BTreeMap<String, Value>, _facade: &EntityFac
     // a scratch room's edits are lost with it, so a tool that changes the document does not close it either
     fence::check_effect(fence::Effect::Live, &format!("roomId {room_id}"))?;
     if let Some(rooms) = ExecutionContext::with_current(|ec| Rooms::of(ec.factory())) {
+        if let Err(reason) = open_room(&rooms, &user_id, &room_id) {
+            return refused(reason);
+        }
         rooms.close(&user_id, &room_id);
     }
     Ok(BTreeMap::new())
@@ -1741,7 +1796,7 @@ fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         );
         ExecutionContext::with_current(|ec| ec.message().add_message(message));
     }
-    let mut out = room_out(facade, &held, &user);
+    let mut out = room_out(facade, &access, &held, &user);
     out.insert(
         "rulesPassed".to_string(),
         Value::I64(i64::try_from(passed).unwrap_or(0)),
@@ -1900,7 +1955,11 @@ fn get_calc_room(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -
     let room_id = text(parameters, "roomId");
     let found = ExecutionContext::with_current(|ec| Rooms::of(ec.factory()))
         .filter(|rooms| rooms.has_member(&user_id(), &room_id))
-        .and_then(|rooms| rooms.get(&user_id(), &room_id));
+        .map_or(Ok(None), |rooms| open_room(&rooms, &user_id(), &room_id));
+    let found = match found {
+        Ok(found) => found,
+        Err(reason) => return refused(reason),
+    };
     let mut out = BTreeMap::new();
     out.insert("isOpen".to_string(), Value::Bool(false));
     let Some(room) = found else {
@@ -2038,7 +2097,7 @@ fn get_calc_frame(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -
             let Some(room) = opened
                 .get("roomId")
                 .and_then(Value::as_str)
-                .and_then(|id| rooms.get(&user_id, id))
+                .and_then(|id| open_room(&rooms, &user_id, id).ok().flatten())
             else {
                 return Ok(BTreeMap::new());
             };

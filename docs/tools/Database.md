@@ -320,6 +320,9 @@ their own and deleted. Its sources are entities and views, and search datasets: 
 app shows the screen under its own root ([Mounting the report screens](Monitoring.md#mounting-the-report-screens));
 BOSS shows it under Insights.
 
+The page, its sheet and the terminal's page are in the viewer's language, with the description of an access profile where
+it has a translation. The engine's own errors and notes, and the terminal's menu and status line, are English.
+
 What a person reads there is set in the authorization data, not in a document. A call is made one of two ways:
 
 - **The Tools app's own access** (no profile): every source of the data grid, no filter, for a holder of `TOOLS_APP`.
@@ -372,7 +375,8 @@ What a person reads there is set in the authorization data, not in a document. A
   documents shared with them, refreshes and exports, and sees the authors' edits as they are made. An author edits a
   document they read, with the others who have it open; it is its owner's to save and delete. An author under one
   profile alone changes only a document whose data that profile offers, or one over no data that is their own, so opening
-  a shared document under another profile gives its reader no edit of it. Whether they may save a document is the report
+  a shared document under another profile gives its reader no edit of it: each state of the room says `canChange`, and
+  `whyReadOnly` to such an author, and the page and the terminal then show the document read only, with that reason. Whether they may save a document is the report
   engine's to say (`calcAccess` `canSave`: whether `save#Definition` is permitted to them on this screen, which its grant opens and an
   app's deny closes): where they may not, the page offers Save to Files alone.
 - **A blank spreadsheet** (Blank spreadsheet, or New with no data chosen; `open#CalcDocument` `blank`) is one empty
@@ -406,7 +410,9 @@ What a person reads there is set in the authorization data, not in a document. A
   page as a new document over no data: `calcOpenFile` takes it as `fileSource`, resolved as the viewer
   (`DocumentSources.js` `fileFor`), under the same bounds as an upload, and writes nothing. It opens under the current
   access when the viewer authors under that, else under the first they author under (`calcAccess` `fileAccess`). The opener
-  is offered to one who authors under any (`offer#FileOpener`).
+  is offered to one who authors under any (`offer#FileOpener`). The sheet of a file that Assist may not open itself (one of a
+  records drive, say) is refused to agents until its user saves it as a document, and the page tells Assist nothing of it
+  (`keptFromAgents`; [Attack surface](../security/Attack-Surface-Tools.md#monitor-dashboards-and-calcgrid-grants)).
 - **Save to Files** (`calcSaveFile`) writes any open sheet as an XLSX to a drive: a copy, beside the file it was opened from
   or in My files where the viewer may not write there, or a new version of that file. A new version is offered only for
   an XLSX read whole (nothing in `leftOut`, not `asValues`), on a drive that keeps versions, that the viewer may write;

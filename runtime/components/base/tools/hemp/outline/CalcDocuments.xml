@@ -30,7 +30,8 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the file opened from a drive, a mail message or a page, what the sheet does not have of it, and
                 whether its changes are saved</shows>
             <response>the sheet is over no data, and nothing is written until the user saves it. Left for another
-                screen with changes that are not saved, it is offered here again for 20 minutes</response>
+                screen with changes that are not saved, it is offered here again for 20 minutes. The sheet of a file
+                that Assist may not open is kept from agents until the user saves it as a document</response>
             <link type="designs" ref="framework:story/FilesAndPages#akf7q" pin="c6b128e7"/>
             <link type="implements" artifact="transition:component://tools/screen/Dashboards/CalcGrid.xml#calcOpenFile:post"/>
         </element>
@@ -39,7 +40,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="et3yz" kind="table" label="Sheet">
             <shows>the data sheets, which can only be read, the sheets for formulas and charts, and who else is at
                 work in it</shows>
-            <interaction>cells changed, undone and redone; Refresh</interaction>
+            <interaction>cells changed, undone and redone; Refresh. A document its reader may not change is shown read
+                only, with the reason where they are an author of others</interaction>
             <response>each change shows to everyone who has the document open</response>
             <link type="designs" ref="story/AnalyseFigures#au8mi" pin="93953337"/>
             <link type="designs" ref="framework:story/PrintAndConvert#a9g2v" pin="ec1c9ae5"/>
