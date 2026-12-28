@@ -2755,6 +2755,30 @@ if have ssh-keygen; then
     check "release-archives --sign" 0 'Signed: ' -- rel999 --sign "$FIX/release-key" --dir "$A"
     check "the sums name every file" 0 '^8$' -- sh -c "wc -l <'$A/SHA256SUMS' | tr -d ' '"
     check "release-archives --check takes the signature" 0 'signed    SHA256SUMS' -- rel999 --check "$A"
+    # the published release at its homes, here directories: whole, then each thing that can be wrong at one of them
+    if have curl; then
+        homes=$FIX/homes
+        for name in one two; do mkdir -p "$homes/$name/v9.9.9" && cp "$A"/* "$homes/$name/v9.9.9/"; done
+        printf '# the homes\nfile://%s/v<version>\n\nfile://%s/v<version>/\n' "$homes/one" "$homes/two" >"$R/docs/release-homes"
+        check "release-archives --check-homes" 0 'release-archives 9.9.9: all files at 2 homes' -- rel999 --check-homes
+        lacks "with nothing wrong" 'missing|mismatch|unsigned|no parts' -- rel999 --check-homes
+        rm -f "$homes/two/v9.9.9/SHA256SUMS.sig"
+        check "a home with no signature, after one with it" 1 'unsigned  SHA256SUMS .no SHA256SUMS.sig' -- rel999 --check-homes
+        cp "$A/SHA256SUMS.sig" "$homes/two/v9.9.9/"
+        echo tampered >"$homes/one/v9.9.9/mr-moqui-9.9.9.cdx.json"
+        check "a changed file at a home" 1 'mismatch  mr-moqui-9.9.9.cdx.json' -- rel999 --check-homes
+        check "is of one home of the two" 1 '1 of 2 homes' -- rel999 --check-homes
+        rm -f "$homes/one/v9.9.9/mr-moqui-9.9.9.cdx.json"
+        check "a missing file at a home" 1 'missing   mr-moqui-9.9.9.cdx.json' -- rel999 --check-homes
+        check "goes on with the files after it" 1 'ok        mr-moqui-9.9.9-linux-x86_64.tar.gz' -- rel999 --check-homes
+        rm -rf "$homes/one"
+        check "a home without the release" 1 'missing   SHA256SUMS$' -- rel999 --check-homes
+        echo '# none' >"$R/docs/release-homes"
+        check "no home listed" 1 'docs/release-homes lists no home' -- rel999 --check-homes
+        rm -f "$R/docs/release-homes"
+    else
+        skipped="$skipped release-homes"
+    fi
     # a file replaced with its own .sha256 beside it: only the signed list tells
     echo tampered >"$A/mr-moqui-mobile-9.9.9-android.apk"
     (cd "$A" && { sha256sum mr-moqui-mobile-9.9.9-android.apk 2>/dev/null || shasum -a 256 mr-moqui-mobile-9.9.9-android.apk; } \

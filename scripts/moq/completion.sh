@@ -406,9 +406,10 @@ complete_task() {
         release-archives)
             case $prev in
                 --dir | --check) echo @dirs; return ;;
+                --sign) echo @files; return ;;
                 --skip) filter_prefix "$cur" $RELEASE_ARCHIVE_PARTS; return ;;
             esac
-            filter_prefix "$cur" --version --dir --skip --untagged --check
+            filter_prefix "$cur" --version --dir --skip --untagged --check --check-homes --sign
             ;;
         compat-check)
             case $prev in

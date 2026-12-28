@@ -1059,8 +1059,96 @@ release_archives_check() {
     printf 'release-archives %s: all %d files, in %s\n' "$version" "$(release_archive_files "$version" | wc -l | tr -d ' ')" "$(rel "$dir")"
 }
 
+# release_homes <version>: the addresses with the files of a release (docs/release-homes), in the order to try them, one a
+# line with no slash at its end.
+release_homes() {
+    sed -n '/^[^#[:space:]]/{s/<version>/'"$1"'/g;s|[/[:space:]]*$||;p;}' "$ROOT/docs/release-homes" 2>/dev/null
+}
+
+# release_home_get <curl's options> <url>: a file of a home. It fails when nothing comes for a minute, and is not tried
+# again, as what came of it may have gone down a pipe.
+release_home_get() {
+    curl -fsSL --connect-timeout 20 --speed-limit 1 --speed-time 60 "$@"
+}
+
+# release_home_sum <url>: the SHA-256 of a file of a home, read as it comes and kept nowhere.
+release_home_sum() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        release_home_get "$1" | sha256sum | awk '{print $1}'
+    else
+        release_home_get "$1" | shasum -a 256 | awk '{print $1}'
+    fi
+}
+
+# release_home_file <home> <name> <sum>: one file there, against its sum in the list, and whether it is served by parts,
+# which a resumed download and a torrent's web seed need. One line; it starts with ok when nothing is wrong.
+release_home_file() {
+    local url=$1/$2 got
+    if ! got=$(release_home_sum "$url"); then
+        printf 'missing   %s\n' "$2"
+    elif [ "$got" != "$3" ]; then
+        printf 'mismatch  %s (another sum than in SHA256SUMS)\n' "$2"
+    elif [ "$(release_home_get -r 0-0 --max-filesize 1 -o /dev/null -w '%{size_download}' "$url")" != 1 ]; then
+        printf 'no parts  %s (a Range request is not answered with that range)\n' "$2"
+    else
+        printf 'ok        %s\n' "$2"
+    fi
+}
+
+# release_home_check <home> <version> <dir>: SHA256SUMS there, its signature by the release's key, a line in it for every
+# file of the release, and each file it names, read whole, all at the same time. <dir> is empty, and this home's alone:
+# a signature another home left there would be taken for this one's. Non-zero when anything is wrong.
+release_home_check() {
+    local home=$1 version=$2 dir=$3 name sum said bad=0
+    printf '%s\n' "$home"
+    if ! release_home_get -o "$dir/SHA256SUMS" "$home/SHA256SUMS"; then
+        printf '  missing   SHA256SUMS\n'
+        return 1
+    fi
+    release_home_get -o "$dir/SHA256SUMS.sig" "$home/SHA256SUMS.sig" || rm -f "$dir/SHA256SUMS.sig"
+    if said=$(release_archives_verify "$dir"); then
+        printf '  signed    SHA256SUMS\n'
+    else
+        printf '  unsigned  SHA256SUMS (%s)\n' "${said:-not by the release key}"
+        bad=1
+    fi
+    while IFS= read -r name; do
+        awk -v name="$name" '$2 == name { found = 1 } END { exit !found }' "$dir/SHA256SUMS" && continue
+        printf '  missing   %s (not in SHA256SUMS)\n' "$name"
+        bad=1
+    done < <(release_archive_files "$version")
+    while read -r sum name; do
+        release_home_file "$home" "$name" "$sum" >"$dir/$name.said" &
+    done <"$dir/SHA256SUMS"
+    wait
+    while read -r sum name; do
+        said=$(cat "$dir/$name.said")
+        printf '  %s\n' "$said"
+        case $said in ok*) ;; *) bad=1 ;; esac
+    done <"$dir/SHA256SUMS"
+    return $bad
+}
+
+# release_homes_check <version>: release_home_check for each home; exit 1 when one has anything missing or wrong.
+release_homes_check() {
+    local version=$1 home dir homes=0 wrong=0
+    need_tool curl ssh-keygen
+    while IFS= read -r home; do
+        homes=$((homes + 1))
+        dir=$(mktemp -d "${TMPDIR:-/tmp}/moq-release-home.XXXXXX") || die "could not make a temp directory"
+        release_home_check "$home" "$version" "$dir" || wrong=$((wrong + 1))
+        rm -rf "${dir:?}"
+    done < <(release_homes "$version")
+    [ "$homes" -gt 0 ] || die "docs/release-homes lists no home"
+    if [ "$wrong" -gt 0 ]; then
+        printf 'release-archives %s: %d of %d homes have something missing or wrong\n' "$version" "$wrong" "$homes"
+        exit 1
+    fi
+    printf 'release-archives %s: all files at %d homes\n' "$version" "$homes"
+}
+
 task_release_archives() {
-    local version='' dir='' check='' sign='' untagged='' system part
+    local version='' dir='' check='' check_homes='' sign='' untagged='' system part
     RELEASE_SKIP=
     while [ $# -gt 0 ]; do
         case $1 in
@@ -1072,6 +1160,7 @@ task_release_archives() {
             --skip=*) RELEASE_SKIP=${1#--skip=} ;;
             --check) check=${2:-} && shift ;;
             --check=*) check=${1#--check=} ;;
+            --check-homes) check_homes=1 ;;
             --sign) sign=${2:-} && shift ;;
             --sign=*) sign=${1#--sign=} ;;
             --untagged) untagged=1 ;;
@@ -1083,6 +1172,10 @@ task_release_archives() {
     [ -n "$version" ] || die "no version: --version X, or the workspace's in Cargo.toml"
     if [ -n "$check" ]; then
         release_archives_check "$check" "$version"
+        return
+    fi
+    if [ -n "$check_homes" ]; then
+        release_homes_check "$version"
         return
     fi
     if [ -n "$sign" ]; then
@@ -1164,6 +1257,10 @@ Options:
       --check DIR      Check that DIR has all the release's files and each matches its .sha256 (after
                        copying the other system's files beside these), and that a SHA256SUMS.sig there is
                        the release key's; exit 1 naming what is missing or wrong
+      --check-homes    Check the published release at each address of docs/release-homes, with no local files:
+                       SHA256SUMS and its signature, and every file it names, each read whole and kept
+                       nowhere; exit 1 naming what is missing or wrong. A release published before a home
+                       was added is missing there
       --sign KEY       With every file in the release's directory (--dir): check them, write SHA256SUMS of
                        them all and sign it with the SSH key file KEY (ssh-keygen -Y sign), as
                        SHA256SUMS.sig. Makes nothing else. The public key is in docs/release-signers
@@ -1171,6 +1268,7 @@ Options:
 Examples:
   ./moq release-archives --untagged --skip android
   ./moq release-archives --check target/release-archives/0.1.0
+  ./moq release-archives --check-homes --version 0.1.0
   ./moq release-archives --sign ~/.ssh/mr-moqui-release --dir target/release-archives/0.1.0
 HELP
 }

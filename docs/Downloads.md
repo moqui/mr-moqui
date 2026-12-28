@@ -19,6 +19,12 @@ every other system, package or option is built from the source archive or a clon
 | `moqui-ml-helper-<version>-linux-x86_64-vulkan.tar.gz` | The ML helper alone, for a Linux machine with a GPU that serves local models to a server elsewhere ([Ml-Helper, Standalone](interfaces/Ml-Helper.md#standalone)). The server archives already carry it |
 | `SHA256SUMS`, `<file>.sha256`, `SHA256SUMS.sig` | The files' SHA-256, and the project's signature of the list ([below](#check-what-you-downloaded)) |
 
+## Where to download
+
+[release-homes](https://github.com/moqui/mr-moqui/blob/master/docs/release-homes) lists the addresses that have a
+release's files, in the order to try them; a file's address is the release's and then the file's name. Each has the same
+files, and a file from any of them is checked the same way ([below](#check-what-you-downloaded)).
+
 ## Check what you downloaded
 
 In the directory of the download, with `SHA256SUMS` and `SHA256SUMS.sig` beside it:
