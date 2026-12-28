@@ -28,8 +28,8 @@
 //! Nothing here changes the runtime. The QuickJS host does not read these files.
 
 mod entities;
-mod screens;
-mod services;
+pub(crate) mod screens;
+pub(crate) mod services;
 mod ts;
 
 use std::path::{Path, PathBuf};
@@ -212,7 +212,7 @@ fn location_of(factory: &ExecutionContextFactory, path: &Path) -> String {
 }
 
 /// What the screen emitter reads of each loaded screen: the assembled forms, and whether qvt is static for it.
-fn screen_sources<'a>(
+pub(crate) fn screen_sources<'a>(
     facade: &ScreenFacade,
     factory: &ExecutionContextFactory,
     defs: &'a [(String, Arc<ScreenDef>)],

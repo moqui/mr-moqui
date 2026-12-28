@@ -177,7 +177,7 @@ mod built_in {
         let mut out = format!(
             "Models in {} (ml@download {})\n",
             models.store.location().display(),
-            models.settings.download_name()
+            models.settings.download_text()
         );
         if models.catalog.models.is_empty() {
             out.push_str("No catalog model: no component of this runtime has an ml/catalog.json that reads.\n");
@@ -302,6 +302,9 @@ mod built_in {
                 )))
             }
         };
+        if let Some(why) = &models.settings.download_refusal {
+            return Err(Error::new(format!("nothing is downloaded: {why}")));
+        }
         if models.settings.download == DownloadPolicy::Never {
             return Err(Error::new(format!(
                 "ml@download is never on this runtime (air-gapped): copy the files of {id} into {}, then `moqui models \
@@ -321,7 +324,9 @@ mod built_in {
             let _ = writeln!(err, "Notice: {notice}");
         }
         if let (Some(repository), Some(revision)) = (&entry.repository, &entry.revision) {
-            let _ = writeln!(err, "From: {repository} at {revision}");
+            let mirror = models.settings.download_mirror();
+            let by = mirror.map(|mirror| format!(", by {mirror}")).unwrap_or_default();
+            let _ = writeln!(err, "From: {repository} at {revision}{by}");
         }
         let mut shown: Option<(String, u64)> = None;
         let mut progress = |progress: &Progress| {

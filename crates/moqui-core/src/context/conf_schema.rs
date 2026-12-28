@@ -209,6 +209,13 @@ pub static CATALOG: &[Unit] = &[
         single("operations", TELEMETRY).children(&[keyed("operation", &["service"], TELEMETRY)]),
         // read on each post (moqui-report browser.rs)
         single("browser", Class::Live),
+        // client telemetry (telemetry/client.rs): the level on each batch and each page's settings, the declared events
+        // built again from the conf on the first batch after a reload
+        single("client", Class::Live).children(&[keyed("event", &["name"], Class::Live)]),
+        // read by each detection pass (moqui-report regression/mod.rs)
+        single("regressions", Class::Live),
+        // the cases dataset's entities, read by each index of it (moqui-report business.rs)
+        single("cases", Class::Live).children(&[keyed("case", &["entity"], Class::Live)]),
         // the OTLP receiver's switches, read on each request over HTTP and gRPC, which the gRPC listener's entry also
         // reads to open its own port while a service is on (plans/archive/Runtime-Config.md §3.8, RC9); its shedding
         // settings are read on each 1s tick; the rest is read once
@@ -341,6 +348,9 @@ pub static CATALOG: &[Unit] = &[
             single("uploads", Class::Live),
             // whether a stranger's file is read by a process of its own (moqui_core::apart)
             single("parsers", Class::Live),
+            // server-side object storage profiles (org.moqui.storage.ObjectStoreServices)
+            keyed("object-store", &["name"], Class::Live)
+                .secrets(&[("access-key", Secret::Kept), ("secret-key", Secret::Kept)]),
         ]),
     single("screen-facade", SCREENS)
         // read at each list's draw (sri::forms warn_unpaged_rows)
@@ -437,7 +447,8 @@ pub static CATALOG: &[Unit] = &[
             ("security-address", Class::Live),
         ]),
         single("constitution", LLM).attrs(&[("compact-below-tokens", Class::Live)]),
-        single("gateway", LLM).attrs(&[("enabled", ROUTES)]),
+        // client-url: read by ModelGateway.js at each call
+        single("gateway", LLM).attrs(&[("enabled", ROUTES), ("client-url", Class::Live)]),
     ]),
     // the built-in engine, started with the agent runtime from these settings (plans/archive/Machine-Learning.md
     // §2.1.4), in its helper process (ml@helper, ml@helper-idle-exit-minutes; plans/archive/ML-Helper.md §2.1)

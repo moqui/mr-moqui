@@ -607,9 +607,10 @@ naming a screen there overwrites that screen. With no file the report goes to st
 | `<text template="true">` bodies | Must compile as a fancy template |
 | Widget elements | An element no macro names is reported: it would render as a placeholder |
 | Attributes | An attribute the XSD does not define on its element (`<container condition>`, `<display align>`) is listed as a warning: the renderers ignore it, or the XSD has not caught up with one they read. It does not change the exit code, as `moqui check`'s schema warnings do not |
+| Declared actions and panels | An `ext-action` or `ext-panel` the load would leave out (no `name` or `slot`, not exactly one target, a screen by location, a `condition` or `parameter` that is not of its form, an `app-root` that is not a list of names) is an error |
 | `plain-screen-link` | A `link`, `image` or transition response (`default-response`, `conditional-response`, `error-response`) with `url-type="plain"` whose `url` is a screen path: a literal `//Name...` (not a host: its first name has no `.` or `:` and is not `localhost`) or a `${}` expression that reads `sharedLinks`, `appLinks` or `linkBase`. A plain url is written as it is, so the browser takes `//People/Person` for the host `People` (a response redirects there); leave out `url-type` or use `screen`. Listed under its name as a warning, with its count (zero when none), and it does not change the exit code. Only what the XML decides is checked: a url from another variable is not |
 
-A parse failure, an unknown element or a template that does not compile is printed and makes the command exit 1.
+A parse failure, an unknown element, a declared action or panel that would be left out, or a template that does not compile is printed and makes the command exit 1.
 
 The report also has, as information:
 

@@ -745,6 +745,8 @@ EOF
 # The release's downloads (docs/Downloads.md, docs/Build-Test.md "Release archives"): the files, by the parts that make
 # them and the system each is made on. Every other system, package or option is built from the source archive.
 RELEASE_ARCHIVE_PARTS='source server desktop android'
+# A Firebase project's file, with which the Android app is built with Firebase (gen/android/app/build.gradle.kts).
+RELEASE_FIREBASE=crates/moqui-mobile/gen/android/app/google-services.json
 
 # The newest glibc symbol version a Linux binary of the release may need: Ubuntu 24.04's. The build image (Debian 13)
 # makes binaries that need 2.39 at most; one built on a newer host (Ubuntu 26.04: 2.43) does not start there.
@@ -955,7 +957,37 @@ release_archives_macos() {
     esac
 }
 
-# release_archives_sums <dir> <version>: <file>.sha256 for each file of the release there, and SHA256SUMS of them all.
+# release_torrent_files <version>: the files of a release that get a torrent: all but the inventory, which is small.
+release_torrent_files() {
+    release_archive_files "$1" | grep -v '\.cdx\.json$'
+}
+
+# release_archives_torrents <dir> <version>: <file>.torrent beside each file of the release, with the release's homes as
+# its web seeds (docs/release-homes). None while there is one home: such a torrent adds no address to the download it
+# names, and a slow one from GitHub alone can stop for good in some clients, once GitHub's link to the file has expired
+# (plans/Distribution.md).
+release_archives_torrents() {
+    local dir=$1 version=$2 name home
+    local -a seeds files
+    seeds=() files=()
+    # none of an earlier run stays
+    while IFS= read -r name; do
+        rm -f "$dir/$name.torrent"
+        files+=("$dir/$name")
+    done < <(release_torrent_files "$version")
+    while IFS= read -r home; do seeds+=(--web-seed "$home"); done < <(release_homes "$version")
+    if [ ${#seeds[@]} -le 2 ]; then
+        info "No torrents: docs/release-homes lists one home, and they are made once it lists another"
+        return 0
+    fi
+    release_tool torrent "${seeds[@]}" "${files[@]}" || die "not signed: the torrents could not be made"
+    for name in "${files[@]}"; do
+        [ -s "$name.torrent" ] || die "not signed: no $(rel "$name.torrent") was made"
+    done
+}
+
+# release_archives_sums <dir> <version>: <file>.sha256 for each file of the release there, and SHA256SUMS of them all, with
+# the torrents that are there.
 release_archives_sums() {
     local dir=$1 version=$2 name
     : >"$dir/SHA256SUMS"
@@ -964,6 +996,9 @@ release_archives_sums() {
         sha256_line "$dir/$name" >"$dir/$name.sha256"
         cat "$dir/$name.sha256" >>"$dir/SHA256SUMS"
     done < <(release_archive_files "$version")
+    while IFS= read -r name; do
+        [ ! -f "$dir/$name.torrent" ] || sha256_line "$dir/$name.torrent" >>"$dir/SHA256SUMS"
+    done < <(release_torrent_files "$version")
 }
 
 # The name the release's key signs under and the use it signs for (ssh-keygen -Y), as docs/release-signers has them.
@@ -986,15 +1021,21 @@ release_archives_verify() {
         <"$dir/SHA256SUMS" 2>&1 >/dev/null
 }
 
-# release_archives_sign <dir> <version> <key>: once all the release's files are there and match, SHA256SUMS of them all
-# and its signature by the SSH key <key> (a private key file, or the public key of one an agent holds), SHA256SUMS.sig
-# (SEC-SUP-203).
+# release_archives_sign <dir> <version> <key>: once all the release's files are there and match, their torrents, SHA256SUMS
+# of them all and its signature by the SSH key <key> (a private key file, or the public key of one an agent holds),
+# SHA256SUMS.sig (SEC-SUP-203).
 release_archives_sign() {
     local dir=$1 version=$2 key=$3 said
     command -v ssh-keygen >/dev/null 2>&1 || die "ssh-keygen (OpenSSH 8.0 or later) signs the release"
     [ -f "$key" ] || die "--sign: no key file $key"
+    need_cargo # for the torrents: said before the signature that is there goes
+    if dry_run; then
+        info "Would check the release in $(rel "$dir"), make its torrents and SHA256SUMS, and sign that with $key"
+        return 0
+    fi
     rm -f "$dir/SHA256SUMS.sig"
     (release_archives_check "$dir" "$version") || die "not signed: every file of the release must be there and match"
+    release_archives_torrents "$dir" "$version"
     release_archives_sums "$dir" "$version"
     ssh-keygen -Y sign -f "$key" -n "$RELEASE_NAMESPACE" "$dir/SHA256SUMS" || die "ssh-keygen could not sign SHA256SUMS"
     if said=$(release_archives_verify "$dir"); then
@@ -1050,6 +1091,18 @@ release_archives_check() {
             printf '  mismatch  SHA256SUMS (signed without %s as it is here)\n' "$name"
             bad=$((bad + 1))
         done < <(release_archive_files "$version")
+        while read -r sum name; do
+            case $name in *.torrent) ;; *) continue ;; esac
+            if [ ! -f "$dir/$name" ]; then
+                printf '  missing   %s\n' "$name"
+                missing=$((missing + 1))
+            elif [ "$(sha256_line "$dir/$name")" = "$sum  $name" ]; then
+                printf '  ok        %s\n' "$name"
+            else
+                printf '  mismatch  %s (another sum than the one signed)\n' "$name"
+                bad=$((bad + 1))
+            fi
+        done <"$dir/SHA256SUMS"
         printf '  signed    SHA256SUMS\n'
     fi
     if [ "$missing" -gt 0 ] || [ "$bad" -gt 0 ]; then
@@ -1059,8 +1112,125 @@ release_archives_check() {
     printf 'release-archives %s: all %d files, in %s\n' "$version" "$(release_archive_files "$version" | wc -l | tr -d ' ')" "$(rel "$dir")"
 }
 
+# release_homes <version>: the addresses with the files of a release (docs/release-homes), in the order to try them, one a
+# line with no slash at its end. runtime/conf/demo-server/build.sh reads the list the same way.
+release_homes() {
+    awk -v version="$1" '/^[^#[:space:]]/ { gsub(/<version>/, version); sub(/[\/[:space:]]*$/, ""); print }' \
+        "$ROOT/docs/release-homes" 2>/dev/null
+}
+
+# release_home_get <curl's options> <url>: a file of a home. It fails when nothing comes for a minute, and is not tried
+# again, as what came of it may have gone down a pipe.
+release_home_get() {
+    curl -fsSL --connect-timeout 20 --speed-limit 1 --speed-time 60 "$@"
+}
+
+# release_home_sum <url>: the SHA-256 of a file of a home, read as it comes and kept nowhere.
+release_home_sum() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        release_home_get "$1" | sha256sum | awk '{print $1}'
+    else
+        release_home_get "$1" | shasum -a 256 | awk '{print $1}'
+    fi
+}
+
+# release_home_file <home> <name> <sum>: one file there, against its sum in the list; whether it is served by parts, which
+# a resumed download and a torrent's web seed need; and its .sha256, which a torrent has none of. One line; it starts with
+# ok when nothing is wrong. Needs pipefail.
+release_home_file() {
+    local url=$1/$2 got
+    if ! got=$(release_home_sum "$url"); then
+        printf 'missing   %s\n' "$2"
+    elif [ "$got" != "$3" ]; then
+        printf 'mismatch  %s (another sum than in SHA256SUMS)\n' "$2"
+    # a server that ignores the range sends more than the one byte, which stops curl with an error
+    elif ! got=$(release_home_get -r 0-0 --max-filesize 1 -o /dev/null -w '%{size_download}' "$url") || [ "$got" != 1 ]; then
+        printf 'no parts  %s (a Range request is not answered with that range)\n' "$2"
+    elif [ "${2%.torrent}" != "$2" ]; then
+        printf 'ok        %s\n' "$2"
+    elif ! got=$(release_home_get --max-filesize 1000 "$url.sha256"); then
+        printf 'missing   %s.sha256\n' "$2"
+    elif [ "$got" != "$3  $2" ]; then
+        printf 'mismatch  %s.sha256 (another sum than in SHA256SUMS)\n' "$2"
+    else
+        printf 'ok        %s\n' "$2"
+    fi
+}
+
+# release_home_check <home> <version> <dir>: SHA256SUMS there, its signature by the release's key, a line in it for every
+# file of the release and none for another, and each of those files, read whole, several at a time. <dir> is empty, and
+# this home's alone: a signature another home left there would be taken for this one's. Non-zero when anything is wrong.
+release_home_check() {
+    local home=$1 version=$2 dir=$3 name sum said bad=0
+    printf '%s\n' "$home"
+    if ! release_home_get -o "$dir/SHA256SUMS" "$home/SHA256SUMS"; then
+        printf '  missing   SHA256SUMS\n'
+        return 1
+    fi
+    release_home_get -o "$dir/SHA256SUMS.sig" "$home/SHA256SUMS.sig" || rm -f "$dir/SHA256SUMS.sig"
+    if said=$(release_archives_verify "$dir"); then
+        printf '  signed    SHA256SUMS\n'
+    else
+        printf '  unsigned  SHA256SUMS (%s)\n' "${said:-not by the release key}"
+        bad=1
+    fi
+    if ! release_home_get -o /dev/null "$home/DOWNLOADS.md"; then
+        printf '  missing   DOWNLOADS.md\n'
+        bad=1
+    fi
+    while IFS= read -r name; do
+        awk -v name="$name" '$2 == name { found = 1 } END { exit !found }' "$dir/SHA256SUMS" && continue
+        printf '  missing   %s (not in SHA256SUMS)\n' "$name"
+        bad=1
+    done < <(release_archive_files "$version")
+    # only the names a release has are asked for: a list no one signed can say anything
+    { release_archive_files "$version"; release_torrent_files "$version" | sed 's/$/.torrent/'; } >"$dir/names"
+    awk 'NR == FNR { known[$1] = 1; next } NF == 2 && known[$2] && !seen[$2]++' "$dir/names" "$dir/SHA256SUMS" >"$dir/listed"
+    if ! cmp -s "$dir/listed" "$dir/SHA256SUMS"; then
+        printf '  mismatch  SHA256SUMS (it has lines that are not of the files of %s)\n' "$version"
+        bad=1
+    fi
+    # by xargs and not as jobs of this shell, which a Ctrl-C would leave running
+    export -f release_home_file release_home_get release_home_sum
+    xargs -P 16 -n 2 "$BASH" -o pipefail -c 'release_home_file "$0" "$3" "$2" >"$1/$3.said"' "$home" "$dir" <"$dir/listed"
+    while read -r sum name; do
+        said=$(cat "$dir/$name.said" 2>/dev/null)
+        printf '  %s\n' "${said:-missing   $name (it could not be checked)}"
+        case $said in ok*) ;; *) bad=1 ;; esac
+    done <"$dir/listed"
+    return $bad
+}
+
+# release_homes_check <version>: release_home_check for each home, and the same SHA256SUMS at all of them: each could be a
+# whole signed release, and not the same one. Exit 1 when one has anything missing or wrong.
+release_homes_check() (
+    version=$1 homes=0 wrong=0 first=
+    need_tool curl ssh-keygen
+    work=$(mktemp -d "${TMPDIR:-/tmp}/moq-release-homes.XXXXXX") || die "could not make a temp directory"
+    trap 'rm -rf "${work:?}"' EXIT
+    while IFS= read -r home; do
+        homes=$((homes + 1)) bad=0
+        dir=$work/$homes
+        mkdir "$dir"
+        release_home_check "$home" "$version" "$dir" || bad=1
+        if [ -z "$first" ]; then
+            [ ! -f "$dir/SHA256SUMS" ] || first=$home sums=$dir/SHA256SUMS
+        elif [ -f "$dir/SHA256SUMS" ] && ! cmp -s "$sums" "$dir/SHA256SUMS"; then
+            printf '  mismatch  SHA256SUMS (another list than at %s)\n' "$first"
+            bad=1
+        fi
+        wrong=$((wrong + bad))
+    done < <(release_homes "$version")
+    [ "$homes" -gt 0 ] || die "docs/release-homes lists no home"
+    if [ "$wrong" -gt 0 ]; then
+        printf 'release-archives %s: %d of %d homes have something missing or wrong\n' "$version" "$wrong" "$homes"
+        exit 1
+    fi
+    printf 'release-archives %s: all files at %d homes\n' "$version" "$homes"
+)
+
 task_release_archives() {
-    local version='' dir='' check='' sign='' untagged='' system part
+    local version='' dir='' check='' check_homes='' sign='' untagged='' system part
     RELEASE_SKIP=
     while [ $# -gt 0 ]; do
         case $1 in
@@ -1072,6 +1242,7 @@ task_release_archives() {
             --skip=*) RELEASE_SKIP=${1#--skip=} ;;
             --check) check=${2:-} && shift ;;
             --check=*) check=${1#--check=} ;;
+            --check-homes) check_homes=1 ;;
             --sign) sign=${2:-} && shift ;;
             --sign=*) sign=${1#--sign=} ;;
             --untagged) untagged=1 ;;
@@ -1083,6 +1254,10 @@ task_release_archives() {
     [ -n "$version" ] || die "no version: --version X, or the workspace's in Cargo.toml"
     if [ -n "$check" ]; then
         release_archives_check "$check" "$version"
+        return
+    fi
+    if [ -n "$check_homes" ]; then
+        release_homes_check "$version"
         return
     fi
     if [ -n "$sign" ]; then
@@ -1101,6 +1276,10 @@ task_release_archives() {
     esac
     dir=${dir:-$ROOT/target/release-archives/$version}
     release_archives_ready "$version" "$untagged"
+    # git ignores the file, so a clean clone can have one, and the build takes it without a word
+    if [ "$system" = linux ] && ! release_skipped android && [ -f "$ROOT/$RELEASE_FIREBASE" ]; then
+        die "$RELEASE_FIREBASE is here, and a release's APK has no Firebase, which is for custom builds (docs/Build-Test.md, Release builds and Google Play): move it away, or --skip android"
+    fi
     # now, while someone is there to answer, not after the server's build
     [ "$system" != macos ] || release_skipped desktop || ask_finder_for_dmg dmg
     run_cmd mkdir -p "$dir" || die "could not make $(rel "$dir")"
@@ -1153,7 +1332,7 @@ runtime/components and no file git ignores there or in runtime/conf but the buil
 would be packed too, so make a release from fresh clones), unless --untagged. The Linux binaries are built in
 localhost/moqui-build (podman/build.sh --build-image --desktop), whose target directory is
 target/build-image, and each must need glibc 2.39 (Ubuntu 24.04) or older; the APK needs the Android SDK
-and the signing variables of ./moq help android.
+and the signing variables of ./moq help android, and is made without Firebase (no google-services.json).
 
 Options:
       --version X      The release's version (default: the workspace's, Cargo.toml)
@@ -1164,13 +1343,20 @@ Options:
       --check DIR      Check that DIR has all the release's files and each matches its .sha256 (after
                        copying the other system's files beside these), and that a SHA256SUMS.sig there is
                        the release key's; exit 1 naming what is missing or wrong
-      --sign KEY       With every file in the release's directory (--dir): check them, write SHA256SUMS of
-                       them all and sign it with the SSH key file KEY (ssh-keygen -Y sign), as
-                       SHA256SUMS.sig. Makes nothing else. The public key is in docs/release-signers
+      --check-homes    Check the published release at each address of docs/release-homes, with no local files:
+                       SHA256SUMS and its signature, and every file it names, each read whole and kept
+                       nowhere; exit 1 naming what is missing or wrong. A release published before a home
+                       was added is missing there
+      --sign KEY       With every file in the release's directory (--dir): check them, make <file>.torrent
+                       of each but the inventory (once docs/release-homes lists two addresses, which are
+                       its web seeds; it builds crates/moqui-release, so it needs cargo), write SHA256SUMS
+                       of them all and sign it with the SSH key file KEY (ssh-keygen -Y sign), as
+                       SHA256SUMS.sig. The public key is in docs/release-signers
 
 Examples:
   ./moq release-archives --untagged --skip android
   ./moq release-archives --check target/release-archives/0.1.0
+  ./moq release-archives --check-homes --version 0.1.0
   ./moq release-archives --sign ~/.ssh/mr-moqui-release --dir target/release-archives/0.1.0
 HELP
 }

@@ -107,6 +107,12 @@ pub fn telemetry_mapping(name: &str) -> Option<DocumentMapping> {
             ("moqui.operation.name", Keyword),
             ("moqui.operation.outcome", Keyword),
             ("moqui.operation.ref", Keyword),
+            // a client's attempt at a task (telemetry/client.rs, C3.3), which the client datasets group by
+            ("moqui.attempt.task", Keyword),
+            ("moqui.attempt.outcome", Keyword),
+            ("moqui.attempt.reason", Keyword),
+            // what a client deletion request deletes by (telemetry/client.rs)
+            ("moqui.deletion.id", Keyword),
         ],
         LOGS => &[
             ("timestamp", Date),
@@ -123,6 +129,16 @@ pub fn telemetry_mapping(name: &str) -> Option<DocumentMapping> {
             ("exception.type", Keyword),
             ("exception.message", Text),
             ("exception.stacktrace", Text),
+            // the OTel event name of a client event (telemetry/client.rs)
+            ("event_name", Keyword),
+            ("moqui.deletion.id", Keyword),
+            // what the client regressions and the experience datasets group searches and frustration by
+            // (moqui-report regression/client.rs, tools/report/experience-*.json)
+            ("moqui.search.scope", Keyword),
+            ("moqui.search.results", Keyword),
+            ("moqui.frustration.type", Keyword),
+            ("moqui.ui.control", Keyword),
+            ("moqui.screen.path", Keyword),
         ],
         METRICS => &[
             ("name", Keyword),
@@ -150,6 +166,11 @@ pub fn telemetry_mapping(name: &str) -> Option<DocumentMapping> {
             ("moqui.operation.name", Keyword),
             // the filesystem gauges' series (plans/archive/Tools-Fancy.md B3), so a chart or an alert rule splits by it
             ("system.filesystem.mountpoint", Keyword),
+            // the client rollups' series (telemetry/maintenance.rs rollup_client)
+            ("event_name", Keyword),
+            ("moqui.attempt.task", Keyword),
+            ("moqui.attempt.outcome", Keyword),
+            ("moqui.attempt.reason", Keyword),
         ],
         ERRORS => &[
             ("fingerprint", Keyword),

@@ -115,7 +115,7 @@ along with this software (see the LICENSE.md file). If not, see
             <div v-if="loaded && !rooms.length" class="column items-center q-pa-lg text-center">
                 <q-icon name="sym_o_forum" size="40px" class="m-muted"></q-icon>
                 <div class="text-subtitle2 q-mt-sm">{{t('No conversations yet')}}</div>
-                <div class="text-caption m-muted q-mb-sm">{{t('Message a colleague: one person, or several for a group.')}}</div>
+                <div class="text-caption m-muted q-mb-sm">{{words.chatPanelStart || t('Message a colleague: one person, or several for a group.')}}</div>
                 <q-btn v-if="!home" unelevated no-caps color="primary" icon="sym_o_person_add" :label="t('New message')" @click="openNew"></q-btn>
             </div>
             <div v-if="loaded && !home && rooms.length > shownRooms.length" class="text-center q-py-sm">
@@ -188,7 +188,7 @@ module.exports = {
     emits: ['room'],
     inject: { mScreen: { default: null } },
     data() {
-        return { loaded: !!memo.rooms, rooms: memo.rooms || [], me: memo.me || {}, prefs: memo.prefs || {}, roomId: null, componentVersion: 0,
+        return { loaded: !!memo.rooms, rooms: memo.rooms || [], me: memo.me || {}, words: memo.words || {}, prefs: memo.prefs || {}, roomId: null, componentVersion: 0,
             height: 520, newOpen: false, newUserIds: [], newName: '', fromNumber: '', numbers: [], busy: false, filter: '', archivedView: false,
             roomSheet: { open: false, room: null }, mailLines: memo.mailLines || {}, phoneOnly: false };
     },
@@ -328,6 +328,8 @@ module.exports = {
                 if (settings !== this.settingRevision) return this.refresh();
                 const json = result.json || {};
                 this.me = memo.me = json.me || {};
+                // the words of the app that mounts the panel
+                this.words = memo.words = (json.mount && json.mount.words) || {};
                 this.prefs = memo.prefs = json.prefs || {};
                 const previous = new Map(this.rooms.map((room) => [room.chatRoomId, room]));
                 this.rooms = memo.rooms = json.roomList || [];

@@ -216,7 +216,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="parameters" type="Map"/>
             <parameter name="sourceId"/>
             <parameter name="everySuite" type="Boolean" default="false"><description>Ask the providers of every suite of the user's
-                apps, for what is of no suite itself. It counts for no hook that refuses users (chat-target, call-target)</description></parameter>
+                apps, for what is of no suite itself. It counts for no hook that refuses users (chat-target, call-target), and not
+                with mutation</description></parameter>
             <parameter name="mutation" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>

@@ -100,6 +100,13 @@ along with this software (see the LICENSE.md file). If not, see
         else if (accountKindEnumId === 'EakShared') kindKey = 'EakShared'
         address = {emailAccountId: emailAccountId || '', emailAddress: emailAddress || '', displayName: displayName || userName,
             accountKindEnumId: kindKey}
+        // an account of several people is not offered where the app that mounts the settings has none (ScreenMount.js)
+        const L = (text) => ec.l10n.localize(text)
+        const {hide} = ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').state()
+        kindOptions = [{key: 'EakExternal', text: L('Just mine: my own address')},
+            ...(hide.mailShared ? [] : [{key: 'EakShared', text: L('Shared: a team address such as sales@ or support@, read from another mail server')},
+                {key: 'EakSharedHere', text: L('Shared, delivered here: a team address the mail gateway delivers, with no mail-server password')}]),
+            {key: 'EakHosted', text: L('Hosted here: an address at a domain this business hosts')}]
     ]]></script></actions>
     <widgets>
         <container-box><box-header title="Your email address"/><box-body>
@@ -110,10 +117,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="emailAddress"><default-field title="Email address"><text-line size="40" input-type="email"/></default-field></field>
                 <field name="displayName"><default-field title="Your name" tooltip="As people see it on the mail you send"><text-line size="40"/></default-field></field>
                 <field name="accountKindEnumId"><default-field title="Whose mail is it?"><radio no-current-selected-key="EakExternal">
-                    <option key="EakExternal" text="Just mine: my own address"/>
-                    <option key="EakShared" text="Shared: a team address such as sales@ or support@, read from another mail server"/>
-                    <option key="EakSharedHere" text="Shared, delivered here: a team address the mail gateway delivers, with no mail-server password"/>
-                    <option key="EakHosted" text="Hosted here: an address at a domain this business hosts"/>
+                    <list-options list="kindOptions" key="${key}" text="${text}"/>
                 </radio></default-field></field>
             </form-single>
             <label type="p" text="Next looks up the server settings, or goes on without a mail server when the gateway delivers the mail. Nothing is sent or changed yet." style="text-caption m-muted q-mb-none q-mt-sm"/>

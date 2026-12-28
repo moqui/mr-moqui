@@ -226,7 +226,8 @@ impl<T: Transport> Fetch for Download<T> {
                 what
             }
         };
-        for _ in 0..=MAX_REDIRECTS + 1 {
+        let mut redirects = 0;
+        loop {
             if !at.starts_with("https://") {
                 return Err(format!("{} is not https", transport.redacted(&at)));
             }
@@ -245,7 +246,13 @@ impl<T: Transport> Fetch for Download<T> {
                 .map_err(why)?;
             match answer.status {
                 206 if range_start(&answer.headers) != Some(offset) => {
-                    // a range other than the one asked for: ask again for the whole file
+                    // a range other than the one asked for: ask again for the whole file, once
+                    if offset == 0 {
+                        return Err(format!(
+                            "{} answered with a part that is not the file's start",
+                            transport.redacted(&at)
+                        ));
+                    }
                     offset = 0;
                 }
                 200 | 206 => {
@@ -274,6 +281,13 @@ impl<T: Transport> Fetch for Download<T> {
                         .find(|(name, _)| name.eq_ignore_ascii_case("location"))
                         .map(|(_, value)| value.trim().to_string())
                         .ok_or_else(|| format!("{} redirected with no Location", transport.redacted(&at)))?;
+                    redirects += 1;
+                    if redirects > MAX_REDIRECTS {
+                        return Err(format!(
+                            "{} redirected more than {MAX_REDIRECTS} times",
+                            transport.redacted(url)
+                        ));
+                    }
                     at = joined(&at, &location)?;
                 }
                 status => {
@@ -285,10 +299,6 @@ impl<T: Transport> Fetch for Download<T> {
                 }
             }
         }
-        Err(format!(
-            "{} redirected more than {MAX_REDIRECTS} times",
-            transport.redacted(url)
-        ))
     }
 }
 

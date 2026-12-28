@@ -165,6 +165,7 @@ other, and one with a `required` parameter is in neither.
   a root that declares the name, and only where the request does not say it itself; then it is a parameter of the request as any
   other. What a response saved in the session for the next request (`save-parameters`) never counts: that one may be another tab's.
   What the browser fetches by itself (a download link, an image) has no header: `moqui.withPageParameters(url)` puts it in the URL.
+  `m-avatar` does so for its picture.
 - **What the page is of.** The menu data's answer says the values the root settled on, in the same header, with a name that has
   none left blank. The first is the page's (`moqui.pageParameters`) until it loads anew, and it is put in the address when that said
   none, so a bookmark, a reload and Back open the same page. `$root.setUrl`, `m-link` and the other links of the shell add it to a URL of
@@ -673,7 +674,7 @@ The shell of a page is that of the suite of its app. An app root says which it i
 them, of `/shellSearch`, of `/apps/recentRecords` (`get#OtherSuiteApps`), and of the providers `call#Providers` and `get#Providers` find, before what two apps register is taken once. `/shellData`
 itself lists every app with its `suite`, for the client that goes from one to the other. `sms-consent` asks every suite: what the owner of a number
 agreed to is the same in each. So does `call#Providers` with `everySuite` true, for what is of no suite itself, as the events a meeting is for; not for
-`chat-target` and `call-target`.
+`chat-target` and `call-target`. Where every suite is asked, what apps of two suites register under one name is asked once in each.
 A notification topic that only apps of the other shell register is neither listed, counted nor marked read on a page of this one
 (`get#OtherSuiteTopics`), nor set up there; one of both, or of no app, is in both. So a user whose other suite has no shell of its own finds its topics here. `/shellCounts` and the `shellCounts` push have the theme's counts as ever, and
 each suite's own under `suites`.
@@ -2138,6 +2139,9 @@ carries the same lists as `extActions` and `extPanels`:
   one with a `permission` (a user permission) for a user without it, so an action most users of the screen would be refused
   is not offered to them. The target checks access again when it is called; a `condition` or `permission` only hides an
   item, it is never the authorization rule.
+- `app-root="Comms,BasicComms"` names the app roots an item is for, by their names under the apps root, where several apps
+  mount the same screen: under another app's mount it is left out. Without it the item shows under every mount, so an
+  action that belongs to one app (its own records, a page only its users open) names its roots. It too only hides.
 - Where the item's fields do not tell whether an action leads somewhere, the script of the app that adds it says so:
   `moqui.ext.offer(name, test)`, with `test(item)` true or false. It is read in a computed value, so a reactive object that is filled
   later shows the item then. An action no script speaks for goes by its `condition` alone.
@@ -2152,6 +2156,35 @@ carries the same lists as `extActions` and `extPanels`:
   still render.
 - The terminal client lists the page screen's `screen` actions in its drawer under Actions, their parameters taken from the
   page's own.
+
+## Parts and words of a mounted screen
+
+An app may show a screen of basic-comms, or of another app, under a root of its own, with less of it and in its own words. Its
+root sets one map in its `always-actions`, so that the transitions of its screens have it too:
+
+```js
+mountPolicy = {hide: ["publicRooms", "mailInside"], words: {chatStart: "Message somebody, or make a room for some of you."}}
+```
+
+- `hide` names the parts it leaves out, `words` its own words, English as every text of a screen is and shown in the user's
+  language. A status's word is under its `statusId`.
+- A screen reads the map only through `component://framework/service/org/moqui/ui/ScreenMount.js`, never from the context:
+  `state()` answers `{mounted, hide, words}`, with `hide` as `{part: true}`, so a condition is `!mount.hide.publicRooms`; `word(key, own)` is
+  the mount's word or the screen's own; `named(rows, keyName, textName)` puts the words into the rows of a list.
+- A `.qvue` file is the same for every mount, so the transition that gives it its data sends what it needs of the map
+  (Chat's `chatData` answers `mount`). A part the map may leave out shows once that answer is there, so that it does not come and go.
+- The names belong to the screen that asks for them: grep `mount.hide` and `ScreenMount.js`. basic-comms has `publicRooms` (Browse rooms,
+  the choice Public of a new room and of a room's settings), `mailInside` (the automatic reply for people inside the organization),
+  `mailRequests` (a request made from a message), `mailboxes` (an app's mailboxes that several people read), `mailShared` (a mail account of
+  several people, though one that is shared already shows it), `mailFiling` (mail put on the records of an app's contacts), and
+  the words `chatStart` and `chatPanelStart`.
+- The map is data, never authority. It hides and renames, and the service of a hidden part answers whoever may call it: what a
+  person must not do or read is the service's to refuse. The root of an app whose screens are all its own sets the map to null, so that a
+  request parameter of the name is no policy, as does a screen that an app puts under another's root; a value that is not a map leaves
+  nothing out.
+- A status said in a message, a history or a card is in the words too: the service answers its `statusId`, and the transition asks `word`.
+
+`app-root` ([above](#declared-actions-and-panels)) is for what an app adds to another's screen, `mountPolicy` for what is in the screen.
 
 ## Openers of a file
 

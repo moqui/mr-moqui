@@ -233,7 +233,9 @@ fn call_providers(
     // caller that disabled authorization, so a provider never reaches past the user.
     let _authz = ExecutionContext::with_current(ExecutionContext::require_authz);
     let factory = factory_now()?;
-    let declared: Vec<_> = crate::screen::shell::declared_providers(&factory, &hook, is_true("everySuite"))
+    // a change goes to the provider of the page's own suite, whatever the caller asked to read of all
+    let every_suite = is_true("everySuite") && !mutation;
+    let declared: Vec<_> = crate::screen::shell::declared_providers(&factory, &hook, every_suite)
         .into_iter()
         .filter(|declared| only.as_deref().is_none_or(|only| declared.provider.name == only))
         .collect();

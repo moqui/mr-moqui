@@ -123,7 +123,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <q-item-section>{{t('New direct message')}}</q-item-section></q-item>
                         <q-item clickable v-close-popup @click="openNewRoom()"><q-item-section avatar><q-icon name="sym_o_group_add"></q-icon></q-item-section>
                             <q-item-section>{{t('New room')}}</q-item-section></q-item>
-                        <q-item clickable v-close-popup @click="openBrowse()"><q-item-section avatar><q-icon name="sym_o_travel_explore"></q-icon></q-item-section>
+                        <q-item v-if="loaded && !mount.hide.publicRooms" clickable v-close-popup @click="openBrowse()"><q-item-section avatar><q-icon name="sym_o_travel_explore"></q-icon></q-item-section>
                             <q-item-section>{{t('Browse rooms')}}</q-item-section></q-item>
                         <q-item v-if="me.nodeCommands" clickable v-close-popup class="m-chat-node-room" @click="openNodeRoom()"><q-item-section avatar><q-icon name="sym_o_terminal"></q-icon></q-item-section>
                             <q-item-section>{{t('Server commands')}}</q-item-section></q-item>
@@ -247,9 +247,9 @@ along with this software (see the LICENSE.md file). If not, see
             <div v-if="loaded && !rooms.length" class="column items-center q-pa-lg text-center">
                 <q-icon name="sym_o_forum" size="48px" class="m-muted"></q-icon>
                 <div class="text-subtitle2 q-mt-sm">{{t('Start a conversation')}}</div>
-                <div class="text-caption m-muted q-mb-md">{{t('Message a colleague, or make a room for a team or a topic.')}}</div>
+                <div class="text-caption m-muted q-mb-md">{{mount.words.chatStart || t('Message a colleague, or make a room for a team or a topic.')}}</div>
                 <q-btn unelevated no-caps color="primary" icon="sym_o_person_add" :label="t('New direct message')" @click="openNewDirect()"></q-btn>
-                <q-btn flat no-caps color="primary" icon="sym_o_travel_explore" :label="t('Browse rooms')" class="q-mt-xs" @click="openBrowse()"></q-btn>
+                <q-btn v-if="!mount.hide.publicRooms" flat no-caps color="primary" icon="sym_o_travel_explore" :label="t('Browse rooms')" class="q-mt-xs" @click="openBrowse()"></q-btn>
             </div>
             <div v-else-if="loaded && !shownRooms.length" class="q-pa-md text-caption m-muted text-center">
                 {{t('No rooms match')}} <a href="#" class="text-primary" @click.prevent="clearFilters">{{t('Clear filters')}}</a>
@@ -334,7 +334,7 @@ along with this software (see the LICENSE.md file). If not, see
     </m-dialog>
     <!-- NewRoom: name, topic, private or public, members -->
     <m-dialog v-model="newRoom.open" :title="t('New room')" width="560">
-        <q-btn-toggle v-model="newRoom.type" spread dense no-caps unelevated toggle-color="primary" class="q-mb-xs"
+        <q-btn-toggle v-if="!mount.hide.publicRooms" v-model="newRoom.type" spread dense no-caps unelevated toggle-color="primary" class="q-mb-xs"
                 :options="[{label: t('Private'), value: 'private', icon: 'sym_o_groups'}, {label: t('Public'), value: 'public', icon: 'sym_o_tag'}]"></q-btn-toggle>
         <div class="text-caption m-muted q-mb-sm">{{newRoom.type === 'public' ? t('Anyone can find this room, read it and join.') : t('Only the people in it see it; members add others.')}}</div>
         <template v-if="newRoom.type !== 'public'">
@@ -3214,7 +3214,7 @@ const chatRoom = {
     data() {
         roomCount += 1;
         return {
-            uid: roomCount, state: 'loading', room: null, member: null, access: {}, members: [], removedMembers: [], invitingBack: '', names: {}, block: null,
+            uid: roomCount, state: 'loading', hide: {}, room: null, member: null, access: {}, members: [], removedMembers: [], invitingBack: '', names: {}, block: null,
             joinUi: { links: false, requests: false, count: 0 },
             composerSuggests: [],
             menuLinks: [],
@@ -3503,7 +3503,10 @@ const chatRoom = {
         visibilityOptions() {
             if (this.room && this.room.roomTypeEnumId === 'CrtRecord')
                 return [{ value: 'CrvRecord', label: t('Anyone who can see the record') }, { value: 'CrvMembers', label: t('Members only: added by a member') }];
-            return [{ value: 'CrvMembers', label: t('Members only: added by a member (private)') }, { value: 'CrvUsers', label: t('Anyone in the organization (public)') }];
+            const options = [{ value: 'CrvMembers', label: t('Members only: added by a member (private)') }];
+            // a room that is public already keeps its choice where the app that mounts Chat makes none
+            if (!this.hide.publicRooms || (this.room && this.room.visibilityEnumId === 'CrvUsers')) options.push({ value: 'CrvUsers', label: t('Anyone in the organization (public)') });
+            return options;
         },
         readersBySeq() {
             const out = {};
@@ -3966,6 +3969,8 @@ const chatRoom = {
             return this.get('roomView', { chatRoomId: roomId, aroundSeq: aroundSeq || '', limit: 50 }).then((json) => {
                 if (this.roomId !== roomId || (json.room && json.room.chatRoomId !== roomId)) return;
                 if (!json.room) { this.state = 'missing'; return; }
+                // what the app that mounts Chat leaves out of a room
+                this.hide = json.hide || {};
                 this.applyMeta(json, settings);
                 const page = json.timeline || {};
                 this.mergeNames(page.userNames);
@@ -6595,7 +6600,7 @@ module.exports = {
             simLoaded: false, simNew: null, simDraft: null, simSpam: [],
             // a share into a room (shareText): the text, and the room picked, whose draft it becomes
             share: { open: false, text: '', roomId: null },
-            loaded: false, height: 600, me: {}, prefs: {}, rooms: [], spamRooms: [], filteredCount: 0, filter: 'all', search: '', drafts: {}, roomId: null, seq: null, thread: null,
+            loaded: false, height: 600, me: {}, mount: { hide: {}, words: {} }, prefs: {}, rooms: [], spamRooms: [], filteredCount: 0, filter: 'all', search: '', drafts: {}, roomId: null, seq: null, thread: null,
             newDirect: { open: false, userIds: [], busy: false, name: '', fromNumber: '', numbers: [] }, newRoom: { open: false, type: 'private', name: '', topic: '', userIds: [], busy: false },
             browse: { open: false, search: '', list: [], loading: false, listed: [] },
             // the folded groups of the rail, by key (kept per user: foldKey), the Activity or Threads feed and each direct
@@ -7114,6 +7119,8 @@ module.exports = {
         loadRooms() {
             return this.get('chatData').then((json) => {
                 this.me = json.me || {};
+                // what the app that mounts Chat leaves out of it, and its words
+                this.mount = json.mount || { hide: {}, words: {} };
                 this.prefs = json.prefs || {};
                 // the whole app's screen security, as the account has it now (phase 21)
                 if (moqui.chat && moqui.chat.screen) moqui.chat.screen.applyApp(this.prefs.screenSecurity || 'off');

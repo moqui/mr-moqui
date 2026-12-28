@@ -2,9 +2,9 @@
 
 What the MR Moqui desktop and mobile apps keep, and what they send where. The apps are clients of an MR Moqui server
 that you, or your organization, choose and sign in to: what that server keeps and does is its operator's, under their
-own policy. The apps send nothing about you to the project that makes them, and they have no analytics or crash
-reporting of their own; the one request they make of the project's side is the release check below, which carries
-nothing of you.
+own policy. The apps send nothing about you to the project that makes them; the one request they make of the project's
+side is the release check below, which carries nothing of you. The Android app has no crash or use reporting unless who
+built it gave it a key for that ([Reports of crashes and use](#reports-of-crashes-and-use)).
 
 ## Both apps
 
@@ -121,10 +121,10 @@ nothing of you.
   contacts, puts the contacts of your server's books on the phone under your MR Moqui account, and sends what you, or
   an app you let write contacts, add, change or delete under that account back to your server. Your other contacts stay
   on the phone. Turning it off, or signing out, takes that account's contacts off the phone.
-- **Push.** A build with Firebase gets a token from Google's Firebase Cloud Messaging once an account is signed in, and
-  sends it to your server; with a UnifiedPush distributor app (such as ntfy), that app gets an endpoint for each
-  account under a random name. Either way the messages are sealed to the account's own keys on this phone, so neither
-  Google nor the distributor can read them.
+- **Push.** A build with Firebase (a custom build: the project's own have none) gets a token from Google's Firebase
+  Cloud Messaging once an account is signed in, and sends it to your server; with a UnifiedPush distributor app (such as
+  ntfy), that app gets an endpoint for each account under a random name. Either way the messages are sealed to the
+  account's own keys on this phone, so neither Google nor the distributor can read them.
 - **The picture of a sender from outside** (a message from another system, such as an XMPP or fediverse contact) is
   fetched for its notification from the address the message names, so that host sees the phone's network address; it gets
   no cookie and nothing about you. It is kept for a day, and goes when you sign the account out.
@@ -133,6 +133,19 @@ nothing of you.
 - **No backup.** The app's data is not in Android's cloud backup. A phone with no screen lock lets whoever holds it
   open your accounts in the app, which tells you so, and a shared-device sign-in needs one. The passphrases of your
   chats' offline store open only while the phone is unlocked.
+
+### Reports of crashes and use
+
+An Android app built with a key for it can report its crashes, the times it stopped answering and its slow frames, and at the
+highest level the repeated or unanswered taps on its own (native) buttons, each named by the button's identifier in the app. A
+build with no such key reports nothing. Your server's operator sets the level (off, crashes, errors, or use too), and you can
+lower yours or turn it off where they let you; the app takes a change up when it next comes to the front. A report has the
+app's version, Android's major version, the time and the technical trace of the fault. It has no name or account, nothing you
+typed, no text of a screen and not the phone's model. It goes to your server, or to a receiver whoever built the app chose,
+which keep it for a time their operator sets. The app keeps no copy of what was not sent once reporting is off.
+
+The pages your server shows in the app are your server's own: whether they report their errors and how they are used to it is your
+server's setting, as in any browser.
 
 ## The desktop app
 

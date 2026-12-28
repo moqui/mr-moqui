@@ -18,6 +18,23 @@ every other system, package or option is built from the source archive or a clon
 | `mr-moqui-mobile-<version>-android.apk` | The Android app (Android 8.0 or later), signed by the project. Install it after allowing your browser or file manager to install unknown apps |
 | `moqui-ml-helper-<version>-linux-x86_64-vulkan.tar.gz` | The ML helper alone, for a Linux machine with a GPU that serves local models to a server elsewhere ([Ml-Helper, Standalone](interfaces/Ml-Helper.md#standalone)). The server archives already carry it |
 | `SHA256SUMS`, `<file>.sha256`, `SHA256SUMS.sig` | The files' SHA-256, and the project's signature of the list ([below](#check-what-you-downloaded)) |
+| `<file>.torrent` | The same file by BitTorrent ([below](#where-to-download)), in the releases that have them |
+
+## Where to download
+
+[release-homes](https://github.com/moqui/mr-moqui/blob/master/docs/release-homes) lists the addresses that have a
+release's files, in the order to try them; a file's address is the release's and then the file's name. Each has the same
+files, and a file from any of them, or from a torrent, is checked the same way ([below](#check-what-you-downloaded)).
+
+**By BitTorrent**, in a release that has `.torrent` files: open the file's `.torrent` in a
+client. The addresses above are its web seeds, so it downloads whether or not anyone else is sharing it, and the client
+checks each piece. It was tried with aria2, Transmission and libtorrent, which qBittorrent and Deluge are built on.
+
+- **To help serve a release**, leave the file in the client once it is there; that is all a seeder is.
+- **Others see your address.** A torrent client looks for other computers with the same file, and those it finds see your
+  network address and which file you want. A download from one of the addresses shows it to that host alone.
+- With Transmission, leave its own download speed limit off: with one, version 4.1.0 beta 2 stopped short of the end of a
+  download from web seeds alone.
 
 ## Check what you downloaded
 
@@ -52,6 +69,9 @@ Android checks at each update.
   open it at first: open it once, then choose Open Anyway in System Settings › Privacy & Security. For the server
   archive, clear the download mark from the unpacked directory before running it:
   `xattr -dr com.apple.quarantine mr-moqui-<version>-macos-aarch64`.
+- **Notifications of the Android app.** The app has no Firebase, Google's push service. For calls and messages while it is
+  closed, the phone needs a UnifiedPush app such as ntfy: install it and open it once, and the app uses it. A build of
+  your own can have Firebase ([Android app](Build-Test.md#android-app)).
 - **Enterprise and other trusted deployments.** For now we generally recommend building the server and client binaries
   yourself, from the source archive or a clone at the release's tag: you choose the package (`./moq build
   --enterprise` for external databases, [Packages](Build-Test.md#packages)), sign the apps with your own keys, and

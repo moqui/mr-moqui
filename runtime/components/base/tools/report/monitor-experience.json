@@ -1,0 +1,610 @@
+{
+  "id": "monitor-experience",
+  "type": "dashboard",
+  "title": "Client experience",
+  "body": {
+    "folder": "Monitor",
+    "description": "How people get on with the apps and pages: completion and time per task, completion by release, what failed, frustration, searches with no result, and crashes per release (docs/tools/Monitoring.md, Client events). Each panel reads an experience dataset, whose groups of fewer than 5 records are suppressed.",
+    "panels": {
+      "completion": {
+        "title": "Completion by task: ok attempts over attempts",
+        "visualization": "table",
+        "queries": [
+          {
+            "datasetId": "experience-attempts",
+            "aggregations": [
+              {
+                "id": "task",
+                "type": "terms",
+                "role": "split-rows",
+                "params": {
+                  "field": "moqui.attempt.task",
+                  "size": 50
+                }
+              },
+              {
+                "id": "attempts",
+                "type": "value_count",
+                "role": "metric",
+                "params": {
+                  "field": "span_id"
+                }
+              }
+            ],
+            "transformations": [
+              {
+                "type": "organize",
+                "hide": [
+                  "count"
+                ]
+              }
+            ]
+          },
+          {
+            "datasetId": "experience-attempts",
+            "aggregations": [
+              {
+                "id": "task",
+                "type": "terms",
+                "role": "split-rows",
+                "params": {
+                  "field": "moqui.attempt.task",
+                  "size": 50
+                }
+              },
+              {
+                "id": "ok",
+                "type": "value_count",
+                "role": "metric",
+                "params": {
+                  "field": "span_id"
+                }
+              }
+            ],
+            "filters": [
+              {
+                "field": {
+                  "name": "moqui.attempt.outcome",
+                  "op": "eq",
+                  "value": "ok"
+                }
+              }
+            ],
+            "transformations": [
+              {
+                "type": "organize",
+                "hide": [
+                  "count"
+                ]
+              }
+            ]
+          }
+        ],
+        "transformations": [
+          {
+            "type": "join",
+            "fields": [
+              "task"
+            ]
+          },
+          {
+            "type": "calculate",
+            "left": "ok",
+            "right": "attempts",
+            "operator": "/",
+            "name": "completion"
+          },
+          {
+            "type": "organize",
+            "hide": [
+              "count",
+              "count.2"
+            ]
+          }
+        ],
+        "fieldConfig": {
+          "overrides": [
+            {
+              "match": {
+                "name": "completion"
+              },
+              "config": {
+                "unit": "percentunit",
+                "decimals": 1
+              }
+            }
+          ]
+        }
+      },
+      "releases": {
+        "title": "Completion by release: compare a version with the one before",
+        "visualization": "table",
+        "queries": [
+          {
+            "datasetId": "experience-attempts",
+            "aggregations": [
+              {
+                "id": "service",
+                "type": "terms",
+                "role": "split-rows",
+                "params": {
+                  "field": "service.name",
+                  "size": 10
+                }
+              },
+              {
+                "id": "version",
+                "type": "terms",
+                "role": "split-rows",
+                "params": {
+                  "field": "service.version",
+                  "size": 10
+                }
+              },
+              {
+                "id": "attempts",
+                "type": "value_count",
+                "role": "metric",
+                "params": {
+                  "field": "span_id"
+                }
+              }
+            ],
+            "transformations": [
+              {
+                "type": "organize",
+                "hide": [
+                  "count"
+                ]
+              }
+            ]
+          },
+          {
+            "datasetId": "experience-attempts",
+            "aggregations": [
+              {
+                "id": "service",
+                "type": "terms",
+                "role": "split-rows",
+                "params": {
+                  "field": "service.name",
+                  "size": 10
+                }
+              },
+              {
+                "id": "version",
+                "type": "terms",
+                "role": "split-rows",
+                "params": {
+                  "field": "service.version",
+                  "size": 10
+                }
+              },
+              {
+                "id": "ok",
+                "type": "value_count",
+                "role": "metric",
+                "params": {
+                  "field": "span_id"
+                }
+              }
+            ],
+            "filters": [
+              {
+                "field": {
+                  "name": "moqui.attempt.outcome",
+                  "op": "eq",
+                  "value": "ok"
+                }
+              }
+            ],
+            "transformations": [
+              {
+                "type": "organize",
+                "hide": [
+                  "count"
+                ]
+              }
+            ]
+          }
+        ],
+        "transformations": [
+          {
+            "type": "join",
+            "fields": [
+              "service",
+              "version"
+            ]
+          },
+          {
+            "type": "calculate",
+            "left": "ok",
+            "right": "attempts",
+            "operator": "/",
+            "name": "completion"
+          },
+          {
+            "type": "organize",
+            "hide": [
+              "count",
+              "count.2"
+            ]
+          }
+        ],
+        "fieldConfig": {
+          "overrides": [
+            {
+              "match": {
+                "name": "completion"
+              },
+              "config": {
+                "unit": "percentunit",
+                "decimals": 1
+              }
+            }
+          ]
+        }
+      },
+      "cost": {
+        "title": "Median time of ok attempts by task",
+        "visualization": "table",
+        "queries": [
+          {
+            "datasetId": "experience-attempts",
+            "filters": [
+              {
+                "field": {
+                  "name": "moqui.attempt.outcome",
+                  "op": "eq",
+                  "value": "ok"
+                }
+              }
+            ],
+            "aggregations": [
+              {
+                "id": "task",
+                "type": "terms",
+                "role": "split-rows",
+                "params": {
+                  "field": "moqui.attempt.task",
+                  "size": 50
+                }
+              },
+              {
+                "id": "attempts",
+                "type": "value_count",
+                "role": "metric",
+                "params": {
+                  "field": "span_id"
+                }
+              },
+              {
+                "id": "cost",
+                "type": "percentiles",
+                "role": "metric",
+                "params": {
+                  "field": "duration_nano",
+                  "percents": [
+                    50
+                  ]
+                }
+              }
+            ],
+            "transformations": [
+              {
+                "type": "organize",
+                "hide": [
+                  "count"
+                ]
+              }
+            ]
+          }
+        ],
+        "fieldConfig": {
+          "overrides": [
+            {
+              "match": {
+                "regex": "^cost"
+              },
+              "config": {
+                "unit": "ns",
+                "decimals": 0
+              }
+            }
+          ]
+        }
+      },
+      "reasons": {
+        "title": "Attempts that did not end ok, by task, outcome and reason",
+        "visualization": "table",
+        "queries": [
+          {
+            "datasetId": "experience-attempts",
+            "filters": [
+              {
+                "field": {
+                  "name": "moqui.attempt.outcome",
+                  "op": "eq",
+                  "value": "ok",
+                  "negate": true
+                }
+              }
+            ],
+            "aggregations": [
+              {
+                "id": "task",
+                "type": "terms",
+                "role": "split-rows",
+                "params": {
+                  "field": "moqui.attempt.task",
+                  "size": 50
+                }
+              },
+              {
+                "id": "outcome",
+                "type": "terms",
+                "role": "split-rows",
+                "params": {
+                  "field": "moqui.attempt.outcome",
+                  "size": 6
+                }
+              },
+              {
+                "id": "reason",
+                "type": "terms",
+                "role": "split-rows",
+                "params": {
+                  "field": "moqui.attempt.reason",
+                  "size": 10
+                }
+              },
+              {
+                "id": "attempts",
+                "type": "value_count",
+                "role": "metric",
+                "params": {
+                  "field": "span_id"
+                }
+              }
+            ],
+            "transformations": [
+              {
+                "type": "organize",
+                "hide": [
+                  "count"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "frustration": {
+        "title": "Frustration hotspots: screen, control and type",
+        "visualization": "table",
+        "queries": [
+          {
+            "datasetId": "experience-frustration",
+            "aggregations": [
+              {
+                "id": "screen",
+                "type": "terms",
+                "role": "split-rows",
+                "params": {
+                  "field": "moqui.screen.path",
+                  "size": 20
+                }
+              },
+              {
+                "id": "control",
+                "type": "terms",
+                "role": "split-rows",
+                "params": {
+                  "field": "moqui.ui.control",
+                  "size": 10
+                }
+              },
+              {
+                "id": "type",
+                "type": "terms",
+                "role": "split-rows",
+                "params": {
+                  "field": "moqui.frustration.type",
+                  "size": 3
+                }
+              },
+              {
+                "id": "events",
+                "type": "value_count",
+                "role": "metric",
+                "params": {
+                  "field": "timestamp"
+                }
+              }
+            ],
+            "transformations": [
+              {
+                "type": "organize",
+                "hide": [
+                  "count"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "search": {
+        "title": "Searches with no result, by scope",
+        "visualization": "table",
+        "queries": [
+          {
+            "datasetId": "experience-search",
+            "aggregations": [
+              {
+                "id": "scope",
+                "type": "terms",
+                "role": "split-rows",
+                "params": {
+                  "field": "moqui.search.scope",
+                  "size": 30
+                }
+              },
+              {
+                "id": "searches",
+                "type": "value_count",
+                "role": "metric",
+                "params": {
+                  "field": "timestamp"
+                }
+              }
+            ],
+            "transformations": [
+              {
+                "type": "organize",
+                "hide": [
+                  "count"
+                ]
+              }
+            ]
+          },
+          {
+            "datasetId": "experience-search",
+            "aggregations": [
+              {
+                "id": "scope",
+                "type": "terms",
+                "role": "split-rows",
+                "params": {
+                  "field": "moqui.search.scope",
+                  "size": 30
+                }
+              },
+              {
+                "id": "empty",
+                "type": "value_count",
+                "role": "metric",
+                "params": {
+                  "field": "timestamp"
+                }
+              }
+            ],
+            "filters": [
+              {
+                "field": {
+                  "name": "moqui.search.results",
+                  "op": "eq",
+                  "value": "0"
+                }
+              }
+            ],
+            "transformations": [
+              {
+                "type": "organize",
+                "hide": [
+                  "count"
+                ]
+              }
+            ]
+          }
+        ],
+        "transformations": [
+          {
+            "type": "join",
+            "fields": [
+              "scope"
+            ]
+          },
+          {
+            "type": "calculate",
+            "left": "empty",
+            "right": "searches",
+            "operator": "/",
+            "name": "zeroResultShare"
+          },
+          {
+            "type": "organize",
+            "hide": [
+              "count",
+              "count.2"
+            ]
+          }
+        ],
+        "fieldConfig": {
+          "overrides": [
+            {
+              "match": {
+                "name": "zeroResultShare"
+              },
+              "config": {
+                "unit": "percentunit",
+                "decimals": 1
+              }
+            }
+          ]
+        }
+      },
+      "crashes": {
+        "title": "Crashes, hangs and slow frames by release",
+        "visualization": "table",
+        "queries": [
+          {
+            "datasetId": "experience-reliability",
+            "aggregations": [
+              {
+                "id": "service",
+                "type": "terms",
+                "role": "split-rows",
+                "params": {
+                  "field": "service.name",
+                  "size": 10
+                }
+              },
+              {
+                "id": "version",
+                "type": "terms",
+                "role": "split-rows",
+                "params": {
+                  "field": "service.version",
+                  "size": 10
+                }
+              },
+              {
+                "id": "event",
+                "type": "terms",
+                "role": "split-rows",
+                "params": {
+                  "field": "event_name",
+                  "size": 3
+                }
+              },
+              {
+                "id": "type",
+                "type": "terms",
+                "role": "split-rows",
+                "params": {
+                  "field": "exception.type",
+                  "size": 10
+                }
+              },
+              {
+                "id": "events",
+                "type": "value_count",
+                "role": "metric",
+                "params": {
+                  "field": "timestamp"
+                }
+              }
+            ],
+            "transformations": [
+              {
+                "type": "organize",
+                "hide": [
+                  "count"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

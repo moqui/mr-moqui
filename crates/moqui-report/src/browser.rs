@@ -15,6 +15,7 @@ use moqui_core::entity::document::Document;
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_core::search::{self, telemetry::REPLAYS, Query, SearchRequest, SortField, Target};
 use moqui_core::telemetry::browser::{scrub, BrowserIdentity};
+use moqui_core::telemetry::client::{Level, ATTEMPT};
 use moqui_core::telemetry::ingest::{Decoder, Signal};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -66,7 +67,7 @@ fn setting(ec: &ExecutionContext, name: &str) -> String {
 
 /// The settings a page reads to decide what to send: none unless RUM is on and someone is signed in.
 pub fn page_settings(ec: &ExecutionContext) -> Option<Json> {
-    if setting(ec, "enabled") != "true" || signed_in().is_err() {
+    if !rum_on(ec) || signed_in().is_err() {
         return None;
     }
     let ratio = |name: &str, default: f64| {
@@ -90,10 +91,23 @@ pub fn page_settings(ec: &ExecutionContext) -> Option<Json> {
     }))
 }
 
-/// [`page_settings`] as a service, for the qvt shell: `settings` is empty when the page sends nothing.
+/// The client telemetry level of this session (telemetry/client.rs): the conf's ceiling, lowered by the signed-in
+/// user's `telemetry.client.level` preference; `off` with no one signed in. Nothing a page sends raises it.
+pub fn client_level(ec: &ExecutionContext) -> &'static str {
+    if signed_in().is_err() {
+        return moqui_core::telemetry::client::Level::Off.as_str();
+    }
+    moqui_core::telemetry::client::user_level(ec.factory()).as_str()
+}
+
+/// [`page_settings`] as a service, for the qvt shell: `settings` is empty when the page sends nothing. `level` is the
+/// session's client telemetry level ([`client_level`]), which the page and the app shells collect at.
 fn browser_settings(ec: &ExecutionContext, _: &ServiceInfo<'_>, _: &Parameters) -> Result<Parameters, Error> {
     let settings = page_settings(ec).map_or(Value::Null, |json| moqui_lib::json::from_json(&json));
-    Ok(Parameters::from_iter([("settings".to_string(), settings)]))
+    Ok(Parameters::from_iter([
+        ("settings".to_string(), settings),
+        ("level".to_string(), Value::string(client_level(ec))),
+    ]))
 }
 
 fn signed_in() -> Result<String, Error> {
@@ -104,7 +118,11 @@ fn signed_in() -> Result<String, Error> {
 
 /// The session's user and visit, a body within the limit, and a request within the session's rate.
 fn admit(ec: &ExecutionContext, body: &str, replay: bool) -> Result<(String, String), Error> {
-    if setting(ec, "enabled") != "true" {
+    if !takes(
+        rum_on(ec),
+        replay,
+        moqui_core::telemetry::client::user_level(ec.factory()),
+    ) {
         return Err(Error::new("browser telemetry is off"));
     }
     let user = signed_in()?;
@@ -126,6 +144,26 @@ fn admit(ec: &ExecutionContext, body: &str, replay: bool) -> Result<(String, Str
         return Err(Error::new("browser telemetry rate limit exceeded"));
     }
     Ok((user, visit))
+}
+
+fn rum_on(ec: &ExecutionContext) -> bool {
+    setting(ec, "enabled") == "true"
+}
+
+/// Whether a page's post is taken: with RUM on any, and with it off the errors and client events of a user whose client
+/// level has a page send them (`error` and above, telemetry/client.rs), never a replay.
+fn takes(rum: bool, replay: bool, level: Level) -> bool {
+    rum || (!replay && level >= Level::Error)
+}
+
+/// With RUM off, the attempts are the only spans a page sends: the others are taken out. Answers how many.
+fn attempts_only(index: &str, documents: &mut Vec<Document>) -> u64 {
+    if index != moqui_core::search::telemetry::SPANS {
+        return 0;
+    }
+    let before = documents.len();
+    documents.retain(|document| document.get("name").and_then(Value::as_str) == Some(ATTEMPT));
+    (before - documents.len()) as u64
 }
 
 /// Posts per minute per user and visit, for at most 4096 a minute.
@@ -283,8 +321,13 @@ fn receive_browser(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
     let mut json: Json =
         serde_json::from_str(body).map_err(|error| Error::new(format!("invalid OTLP JSON: {error}")))?;
     let service = service_name(ec);
+    let version = moqui_core::telemetry::for_factory(ec.factory())
+        .resource()
+        .version
+        .clone();
     let identity = BrowserIdentity {
         service_name: &service,
+        service_version: &version,
         user_id: &user,
         visit_id: &visit,
     };
@@ -299,13 +342,30 @@ fn receive_browser(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
         .factory()
         .extension(|_| Decoder::default())
         .decode_value(signal, &json, "browser", "browser");
+    let rum_only = if rum_on(ec) {
+        0
+    } else {
+        attempts_only(decoded.index, &mut decoded.documents)
+    };
+    // client events and attempts are held to the registry and to this user's level (telemetry/client.rs)
+    let sender_key = format!("{user}/{visit}");
+    let client_refused = moqui_core::telemetry::client::admit(
+        ec.factory(),
+        decoded.index,
+        &mut decoded.documents,
+        &moqui_core::telemetry::client::Sender {
+            level: moqui_core::telemetry::client::user_level(ec.factory()),
+            strict: true,
+            key: &sender_key,
+        },
+    );
     for document in &mut decoded.documents {
         document.insert("user.id".into(), Value::string(&user));
         if !visit.is_empty() {
             document.insert("moqui.visit.id".into(), Value::string(&visit));
         }
     }
-    let rejected = decoded.rejected + refused;
+    let rejected = decoded.rejected + refused + rum_only + client_refused;
     telemetry.note_dropped(rejected);
     telemetry.try_ingest(decoded.index, decoded.documents)?;
     Ok(Parameters::from_iter([(

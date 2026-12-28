@@ -55,6 +55,8 @@ struct Net {
     /// What each page was told of its slots, how often, and which are lost.
     slots: Vec<[u32; VOICE_SLOTS]>,
     told: usize,
+    /// The addresses of no page that something was sent to.
+    elsewhere: HashSet<SocketAddr>,
     lost: HashSet<Arc<str>>,
     /// The last check of each page, and what the lines are known by.
     checks: Vec<Vec<u8>>,
@@ -76,6 +78,7 @@ impl Net {
             spoken: vec![0; count],
             slots: vec![[0; VOICE_SLOTS]; count],
             told: 0,
+            elsewhere: HashSet::new(),
             lost: HashSet::new(),
             checks: vec![Vec::new(); count],
             known: VoicesKnown::default(),
@@ -184,6 +187,7 @@ impl Net {
     fn take(&mut self, to: SocketAddr, contents: &[u8], sent: &mut Vec<(usize, Vec<u8>)>) {
         // an address that a check was said to come from is nobody's
         let Some(at) = self.pages.iter().position(|page| page.addr == to) else {
+            self.elsewhere.insert(to);
             return;
         };
         let page = &mut self.pages[at];
@@ -589,6 +593,11 @@ fn a_check_from_anothers_address_takes_nothing() {
     let of_a_call: SocketAddr = "10.0.9.9:7".parse().unwrap();
     check(&mut net, of_a_call, false);
     assert!(!net.known.addresses.contains(&(Proto::Udp, of_a_call)));
+    net.pass(500);
+    assert!(
+        !net.elsewhere.contains(&of_a_call),
+        "nothing is sent to an address that is another's"
+    );
 
     for port in 1..=300 {
         check(&mut net, ([10, 0, 9, 8], port).into(), true);

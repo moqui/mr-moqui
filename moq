@@ -220,7 +220,7 @@ compat-check|Release|[--set framework,apps] [--freeze [version]] [opts]|Compare 
 old-writers|Release|--prior file [--prior-ref ref] [opts]|Run a prior release binary beside this one on one database (scripts/data-model/compatibility.py)
 release-version|Release|<version> [component...]|Set a version in Cargo.toml, the app crates, component.xml, depends-on and addons.xml
 release-tag|Release|[--version X] [--push]|Tag v<version>, and branch release<major>.<minor>, in each repository of the release
-release-archives|Release|[--version X] [--skip parts] [--untagged] [--check dir]|Make the downloads of a release on this machine (Linux x86-64 or macOS arm64), or check a directory of them
+release-archives|Release|[--version X] [--skip parts] [--untagged] [--check dir] [--check-homes]|Make the downloads of a release on this machine (Linux x86-64 or macOS arm64), or check a directory of them or the published ones
 trust-dev-cert|Setup|[--system] [--untrust]|Trust or remove the localhost development CA
 completion|Setup|[bash or zsh] [--install]|Print or install shell completion
 help|Setup|[task]|Show the task list or help for one task'

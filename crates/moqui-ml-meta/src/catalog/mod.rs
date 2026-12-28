@@ -549,6 +549,19 @@ impl Catalog {
         }
     }
 
+    /// Every file of Hugging Face's at `endpoint` in its place (`ml@download-endpoint`, with no slash at its end), a mirror
+    /// with the same paths: `<endpoint>/<repository>/resolve/<revision>/<path>`. A file of another host stays where it is,
+    /// and each file's size and SHA-256 are the catalog's wherever it comes from.
+    pub fn download_endpoint(&mut self, endpoint: &str) {
+        for entry in &mut self.models {
+            for file in entry.files.iter_mut().chain(entry.vision.as_mut()) {
+                if let Some(path) = file.url.strip_prefix(HUGGING_FACE).filter(|path| path.starts_with('/')) {
+                    file.url = format!("{endpoint}{path}");
+                }
+            }
+        }
+    }
+
     /// The variants of family `name`, in the catalogs' order; none when it is no family.
     pub fn family(&self, name: &str) -> Vec<&CatalogEntry> {
         self.models
@@ -658,6 +671,10 @@ struct RawFile {
 /// The working memory assumed when an entry gives none.
 pub const DEFAULT_WORKING_MB: u64 = 256;
 
+/// Where the files of a catalog's `repository` are, and the default of `ml@download-endpoint` (MoquiDefaultConf.xml has
+/// the same).
+pub const HUGGING_FACE: &str = "https://huggingface.co";
+
 /// The default of `ml@parked-mb` (MoquiDefaultConf.xml has the same): the RAM, in MiB, a model that parks conversations
 /// off its GPUs (Qwen4) may park them in, where its catalog entry and its row set none.
 pub const DEFAULT_PARKED_MB: u64 = 8192;
@@ -710,7 +727,7 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
                 url
             }
             (None, Some(repository), Some(revision)) => {
-                format!("https://huggingface.co/{repository}/resolve/{revision}/{}", file.path)
+                format!("{HUGGING_FACE}/{repository}/resolve/{revision}/{}", file.path)
             }
             (None, _, _) => {
                 return Err(format!(

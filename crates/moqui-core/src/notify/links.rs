@@ -15,7 +15,7 @@
 //! The links of a notification, and which of them each recipient gets: the one place that decides it, for the toast, the
 //! email, the push, the digest and the lists alike.
 //!
-//! A link the message gives is its only one. Otherwise the topic's `linkTemplate` is the first and its
+//! The links the message gives are its only ones. Otherwise the topic's `linkTemplate` is the first and its
 //! `NotificationTopicLink` rows follow, which a component adds for its own page of the record without replacing
 //! another's. With one link nothing is asked. With more, each recipient gets the first they may open, asked as them in a
 //! context of its own, for the recipients in the same user groups once; one who may open none gets the first.
@@ -37,9 +37,15 @@ pub(super) struct Addressed {
     pub(super) users: Vec<String>,
 }
 
-/// The link a message gives, when it is one that may be followed.
-pub(super) fn given(topic_name: &str, link: &str) -> Vec<String> {
-    followed(topic_name, link).into_iter().collect()
+/// The links a message gives, in their order, each once: those that may be followed.
+pub(super) fn given<S: AsRef<str>>(topic_name: &str, links: &[S]) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::with_capacity(links.len());
+    for link in links {
+        if let Some(link) = followed(topic_name, link.as_ref()).filter(|link| !kept.contains(link)) {
+            kept.push(link);
+        }
+    }
+    kept
 }
 
 /// The topic's links with the message's values, in their order, each once: `linkTemplate`, then its
@@ -57,7 +63,7 @@ pub(super) fn of_topic(
     message: &ValueMap,
 ) -> Result<Vec<String>, Error> {
     let template = topic.and_then(|row| field_str(row, "linkTemplate")).unwrap_or_default();
-    let mut links = given(topic_name, &expand_template(&template, message)?);
+    let mut links = given(topic_name, &[expand_template(&template, message)?]);
     let added = facade
         .find(TOPIC_LINK)?
         .eq("topic", Value::string(topic_name))

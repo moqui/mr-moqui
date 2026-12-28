@@ -1013,6 +1013,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `ml@enabled`, `ml@device`, `ml@isolation` | `true`, `auto`, `in-process` | The built-in engine ([Built-in models](ai/Built-In-Models.md#the-engine-and-its-settings)), read at boot: `false` answers `notBuiltIn` for every local model; the device is `cpu`, `metal`, `cuda`, `vulkan` or `auto` (the best GPU the helper has, else the CPU); `worker` isolation is later |
 | `ml@models-location`, `ml@model-roots` | `models`, empty | The model store (relative to the runtime: `runtime/models/<id>/`, as `hf download --local-dir` lays it out) and a comma list of other directories a model may be added from by hand. Writable by the server's account alone, as `runtime/db` is, and on no volume another machine or user writes: the weights decide the models' answers, and its `.kernels` holds candle's Vulkan pipelines, which the GPU runs, and the probe record that decides whether an integrated GPU is used ([Built-in models, The store](ai/Built-In-Models.md#the-store)); several servers do not share one |
 | `ml@download` | `ask` | How catalog models arrive: `ask` (an administrator runs `moqui models fetch <id>`), `auto` (fetched in the background at first use; calls answer `notDownloaded` until done) or `never` (air-gapped: copy the files in) |
+| `ml@download-endpoint` | `https://huggingface.co` | Where the catalog's Hugging Face files are asked for: another https address is a mirror with the same paths ([Built-in models, A mirror](ai/Built-In-Models.md#a-mirror)); one that does not read makes `ml@download` `never`. On a production server with `resource-facade@outbound-hosts`, put it on that list with each host it redirects to |
 | `ml@threads`, `ml@max-concurrent`, `ml@max-memory-mb`, `ml@idle-unload-minutes`, `ml@parked-mb` | `0`, `4`, `0`, `120`, `8192` | Compute threads (0: candle's own count, `RAYON_NUM_THREADS` else the physical or performance cores, when that leaves at least two logical cores free, else half the logical cores; a number set here works best at candle's count or a divisor of it; candle's element-wise operations run on threads of its own, sized by `CANDLE_NUM_THREADS` else `RAYON_NUM_THREADS` else the physical cores, so to leave cores free set both in the server's environment), session threads, what loaded models may hold in all (0: no cap beyond the free memory, against which every load is checked), how long a model with no caller stays loaded, and the RAM in MiB a Qwen4 model may park conversations in when neither its catalog entry nor its Set up page sets one ([Built-in models](ai/Built-In-Models.md#the-engine-and-its-settings)) |
 | `ml@call-timeout-seconds` | `120` | How long a call to a built-in model may take when it brings no deadline of its own, its prompt included (at least 10). A prompt that fills a 128k context can need several minutes ([Long prompts](ai/Built-In-Models.md#long-prompts)); a standalone or managed helper has the same setting in its own file |
 | `media@enabled`, `media@helper-command` | `true`, `moqui-gpl-helper` | Media processing ([Media-Helper](interfaces/Media-Helper.md#the-servers-side)): video and audio probed, thumbnailed and transcoded by `moqui-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg ([optional services](#optional-services)). Read at each job. The program is found as `chat/mesh@helper-command`'s is: beside the server's own executable, else on the `PATH`; any other value is used as it is (a program alone). With `enabled` on and no helper answering, the readiness check `media.helper` names it under Needs attention; without the `media` build feature (Lite), without a helper, or with `enabled` false, `org.moqui.media.MediaServices` answers `notAvailable` |
@@ -1537,6 +1538,25 @@ cluster when the entity database is not Postgres. OpenSearch is optional:
 - the server starts that install and stops it on shutdown when `search-facade/cluster@url` is on this host, nothing answers
   there, and there is no pid file. `moqui_conf__search_facade__cluster__run=false` (or `--no-run-es`) turns that off;
 - `./moq opensearch-start` and `opensearch-stop` run it as a daemon with a pid file.
+
+### Object stores
+
+An application's services can keep files in a directory of the server or an S3 bucket by a named profile
+(`org.moqui.storage.ObjectStoreServices`). None ships; add one in the instance's conf, with the keys from the environment or
+a sealed setting:
+
+```xml
+<resource-facade>
+    <object-store name="media" url="s3://example-media?region=eu-central-1" prefix="moqui/"/>
+    <object-store name="scans" url="file:///srv/moqui/scans"/>
+</resource-facade>
+```
+
+- An S3-compatible server is `endpoint`, on a private address only with `allow-private-network="true"`.
+- A bucket needs a lifecycle rule that aborts incomplete multipart uploads after some days: an upload nobody completes or
+  aborts is stored, and paid for, until then. A `file:` store removes such uploads after 7 days.
+- A cluster's `file:` store is a directory that all its members share.
+- Neither is in the backups below: back the directory or the bucket up by its own means.
 
 ### Snapshots
 

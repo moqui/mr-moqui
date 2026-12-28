@@ -500,7 +500,9 @@ reputation of senders across mail and posts, and filtering of mail inside moqui.
   inventoried in DG0: what of it is kept, where it lives, and what each old URL redirects to
   (`https://moqui.org/m/docs/...` is linked from [Contributions](../docs/dev/Contributions.md) and from each
   `AUTHORS.md`).
-- **Downloads** are the releases ([§5.8](#58-releases-and-the-component-directory)).
+- **Downloads** are the releases ([§5.8](#58-releases-and-the-component-directory)). mr-moqui's own files stay off this
+  server: they are at the addresses of [`release-homes`](../docs/release-homes), and a release's notes link to them (one
+  of them is 1 GB, and a release's asset here is held to 256 MiB).
 - **News** is an announcements category of the home group's forum, with its RSS, shown on the landing page. The
   Publishing app (design-forum §13.3) replaces it later.
 - **Other pages** (the license, the policy on AI, how to contribute, the board) are pages of the same content
@@ -812,6 +814,32 @@ this order or as the services come.
 - design-smithy §18's inventories I1 to I5, and questions 11, 13 and 14 of [§16](#16-risks-and-open-questions).
 - The order: the forum, the lists one at a time, then each repository ([§9](#9-github)'s cutover); the README's links
   and the components' forum badges.
+- **Cloudflare R2 for the release files**, at `downloads.moqui.org` (the user's choice, Dec 28, 2026;
+  [Distribution](Distribution.md) DI1). It waits for nothing else here and can be done first. With it a release has a
+  second address beside GitHub, and torrents. The code is built; nothing has been tried against R2 yet. In this order:
+  1. **The account** is the Cloudflare account that has the `moqui.org` zone: R2 takes a domain of its own account only,
+     so the zone stays at Cloudflare wherever moqui.org itself is served from. Subscribe to R2 there; the first 10 GB are
+     free, about three releases, and so is all traffic.
+  2. **The bucket**: Standard storage, and no jurisdiction, which cannot be changed later and changes the address the
+     upload uses.
+  3. **The domain**: the bucket's Settings › Custom Domains adds `downloads.moqui.org` and makes its DNS record. Leave
+     the `r2.dev` address off. The domain takes TLS 1.0 until its own minimum is set to 1.2 (`wrangler` or the API; the
+     zone's setting does not reach it).
+  4. **The zone's rules for that host name.** A Cache Rule that bypasses the cache: Cloudflare caches no file over 512
+     MB, and for a kind of file it caches may drop the range a request asks for, which torrents and resumed downloads
+     need. A Configuration Rule with Browser Integrity Check off, which refuses some download tools and looks to be on in
+     the zone now. Bot Fight Mode has to be off for the whole zone, as it takes no exception for one host name.
+  5. **The token**: an R2 API token with Object Read & Write on that bucket alone, kept as
+     [Build-Test](../docs/Build-Test.md#release-archives) has it. Its secret is shown once.
+  6. **The line and the key**: upload a small file and read it back from the domain. Then commit
+     `https://downloads.moqui.org/v<version>` as the first address of `release-homes`, and the release's public key in
+     `release-signers` ([Release-Checks §7](Release-Checks.md#7-signing-keys)), before the next release candidate's tag:
+     `--sign` reads both in the clone at the tag, and makes the torrents with the addresses listed there.
+  7. **That candidate**: sign it, publish it on GitHub, upload it by Build-Test's loop, and run
+     `./moq release-archives --check-homes --version <version>`, which checks both addresses. It asks for a part of each
+     file, so it shows whether step 4's Cache Rule holds for the 1 GB one.
+  8. **After a real release**, a bucket lock rule on its directory (`v0.1.0/`), so that a leaked token cannot replace the
+     files. An upload of a file that is there then answers 409, not 412.
 
 **Built**
 

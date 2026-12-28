@@ -432,7 +432,7 @@ module.exports = {
         exportXlsx() {
             if (!this.room) return;
             const link = document.createElement('a');
-            link.href = this.url('calcExport') + '?roomId=' + encodeURIComponent(this.room.roomId) + (this.profileId ? '&profileId=' + encodeURIComponent(this.profileId) : '');
+            link.href = moqui.withPageParameters(this.url('calcExport') + '?roomId=' + encodeURIComponent(this.room.roomId) + (this.profileId ? '&profileId=' + encodeURIComponent(this.profileId) : ''));
             link.download = (this.room.title || t('Workbook')) + '.xlsx';
             const send = () => { document.body.appendChild(link); link.click(); link.remove(); };
             // with no profile the workbook may hold any entity's rows, and the download needs a recent sign-in, which a download

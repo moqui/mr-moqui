@@ -48,6 +48,7 @@ pub mod screen_lint;
 pub mod script_lint;
 pub mod service;
 mod shortcut_lint;
+pub mod surface;
 pub mod testkit;
 pub mod typegen;
 pub mod walk;

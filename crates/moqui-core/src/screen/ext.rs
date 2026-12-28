@@ -23,12 +23,12 @@
 //! `value` (the kind of record to make); nothing else of the item is passed. `condition` is a display test on the item's fields (`field`, `!field`, `field == 'v'`,
 //! `field != 'v'`), never an authorization rule: the server leaves out a target the user may not view, and an item whose
 //! `hook` (a provider hook it needs, such as `create-from`) no app the user may open answers, and one whose `permission` (a
-//! user permission) the user lacks; the target checks access again when it is called.
+//! user permission) the user lacks; the target checks access again when it is called. `app-root` names the app roots an
+//! item is for, as several apps may mount the same screen: under any other mount it is left out.
 
 use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
 
-use super::definition::ScreenDef;
 use super::url::ScreenUrlInfo;
 use crate::context::Error;
 
@@ -60,6 +60,9 @@ pub struct ExtItem {
     /// A user permission the item needs: it is left out for a user without it. A display gate only, as `condition` is:
     /// the target still checks access when it is called.
     pub permission: String,
+    /// The app roots (their names under the apps root, `Comms`) whose mounts show the item; empty shows it under every one.
+    /// A display gate only, as `permission` is.
+    pub app_roots: Vec<String>,
 }
 
 /// The display test of an item, parsed from `condition`.
@@ -134,7 +137,26 @@ pub(crate) fn parse_condition(text: &str) -> Result<Option<Condition>, String> {
     }))
 }
 
-fn item_of(node: &MNode, kind: &str, location: &str) -> Option<ExtItem> {
+/// The names of an `app-root` list, separated by commas; none when the attribute is not there. A list with no name in it, an
+/// empty name or a path is an error, so that a slip never shows the item under every mount.
+fn app_roots_of(node: &MNode) -> Result<Vec<String>, String> {
+    let Some(text) = node.attribute("app-root") else {
+        return Ok(Vec::new());
+    };
+    let names: Vec<String> = text.split(',').map(|name| name.trim().to_string()).collect();
+    if names
+        .iter()
+        .any(|name| name.is_empty() || name.contains(|ch: char| ch == '/' || ch == '$' || ch.is_whitespace()))
+    {
+        return Err(format!(
+            "app-root {text:?} is not a comma-separated list of app root names"
+        ));
+    }
+    Ok(names)
+}
+
+/// The item `node` declares, or why it declares none.
+fn item_of(node: &MNode, kind: &str) -> Result<ExtItem, String> {
     let name = attr(node, "name");
     let slot = attr(node, "slot");
     let screen = attr(node, "screen");
@@ -144,8 +166,7 @@ fn item_of(node: &MNode, kind: &str, location: &str) -> Option<ExtItem> {
         String::new()
     };
     if name.is_empty() || slot.is_empty() {
-        tracing::error!("{location}: an {kind} needs a name and a slot; skipped");
-        return None;
+        return Err(format!("an {kind} needs a name and a slot"));
     }
     if screen.is_empty() == transition.is_empty() {
         let need = if kind == "ext-action" {
@@ -153,28 +174,22 @@ fn item_of(node: &MNode, kind: &str, location: &str) -> Option<ExtItem> {
         } else {
             "a screen"
         };
-        tracing::error!("{location}: {kind} {name} needs {need}; skipped");
-        return None;
+        return Err(format!("{kind} {name} needs {need}"));
     }
     if screen.contains("://") || screen.starts_with('/') {
-        tracing::error!("{location}: {kind} {name} names a screen by location or absolute path; it must be a path from the screen; skipped");
-        return None;
+        return Err(format!(
+            "{kind} {name} names a screen by location or absolute path; it must be a path from the screen"
+        ));
     }
-    let condition = match parse_condition(&attr(node, "condition")) {
-        Ok(condition) => condition,
-        Err(err) => {
-            tracing::error!("{location}: {kind} {name}: {err}; skipped");
-            return None;
-        }
-    };
+    let condition = parse_condition(&attr(node, "condition")).map_err(|err| format!("{kind} {name}: {err}"))?;
+    let app_roots = app_roots_of(node).map_err(|err| format!("{kind} {name}: {err}"))?;
     let mut parameters = Vec::new();
     let mut values = Vec::new();
     for parameter in node.children_named("parameter") {
         let target = attr(&parameter, "name");
         if let Some(value) = parameter.attribute("value") {
             if !is_field_name(&target) {
-                tracing::error!("{location}: {kind} {name} has a parameter that is not a field name; skipped");
-                return None;
+                return Err(format!("{kind} {name} has a parameter that is not a field name"));
             }
             values.push((target, value));
             continue;
@@ -183,13 +198,14 @@ fn item_of(node: &MNode, kind: &str, location: &str) -> Option<ExtItem> {
             .filter(|from| !from.is_empty())
             .unwrap_or_else(|| target.clone());
         if !is_field_name(&target) || !is_field_name(&from) {
-            tracing::error!("{location}: {kind} {name} has a parameter that is not name and from field names; skipped");
-            return None;
+            return Err(format!(
+                "{kind} {name} has a parameter that is not name and from field names"
+            ));
         }
         parameters.push((target, from));
     }
     let target = attr(node, "target");
-    Some(ExtItem {
+    Ok(ExtItem {
         name,
         slot,
         sequence: attr(node, "sequence").parse().unwrap_or(0),
@@ -208,7 +224,21 @@ fn item_of(node: &MNode, kind: &str, location: &str) -> Option<ExtItem> {
         confirm: attr(node, "confirm"),
         hook: attr(node, "hook"),
         permission: attr(node, "permission"),
+        app_roots,
     })
+}
+
+/// Why each `ext-action` and `ext-panel` child of `screen` that is not valid is left out, with its line, for the lint.
+pub fn problems(screen: &MNode) -> Vec<(u32, String)> {
+    ["ext-action", "ext-panel"]
+        .into_iter()
+        .flat_map(|kind| {
+            screen
+                .children_named(kind)
+                .into_iter()
+                .filter_map(move |node| item_of(&node, kind).err().map(|err| (node.line(), err)))
+        })
+        .collect()
 }
 
 /// The `ext-action` and `ext-panel` children of the merged screen. One that is not valid is logged with the screen's
@@ -218,7 +248,13 @@ pub(super) fn of(screen: &MNode, location: &str) -> ExtItems {
         let mut items: Vec<ExtItem> = screen
             .children_named(kind)
             .iter()
-            .filter_map(|node| item_of(node, kind, location))
+            .filter_map(|node| match item_of(node, kind) {
+                Ok(item) => Some(item),
+                Err(err) => {
+                    tracing::error!("{location}: {err}; skipped");
+                    None
+                }
+            })
             .collect();
         items.sort_by_key(|item| item.sequence);
         items
@@ -278,15 +314,24 @@ fn text_or_null(text: &str) -> Value {
     }
 }
 
-/// The JSON of `item` for the clients, with its `url`; None when the user lacks its permission, may not view its target
-/// screen, or the declaring screen has no such transition.
+/// Whether `item` is for a mount under `app_root` (`ScreenUrlInfo::app_root_name`): it names no app root, or that one.
+fn shown_under(item: &ExtItem, app_root: Option<&str>) -> bool {
+    item.app_roots.is_empty() || app_root.is_some_and(|name| item.app_roots.iter().any(|root| root == name))
+}
+
+/// The JSON of `item` for the clients, with its `url`; None when the mount is of an app root it does not name, the user
+/// lacks its permission or may not view its target screen, or the declaring screen has no such transition.
 fn item_json(
     factory: &std::sync::Arc<crate::context::ExecutionContextFactory>,
     root: &str,
     screen_names: &[String],
-    def: &ScreenDef,
+    info: &ScreenUrlInfo,
     item: &ExtItem,
 ) -> Result<Option<Value>, Error> {
+    if !shown_under(item, info.app_root_name()) {
+        return Ok(None);
+    }
+    let def = &info.target_screen;
     if !item.permission.is_empty() && !crate::user::has_permission(&item.permission)? {
         return Ok(None);
     }
@@ -391,8 +436,8 @@ fn item_json(
     Ok(Some(Value::Map(out)))
 }
 
-/// `{actions, panels}` of the screen `def` at `screen_names` from `root`, for the user: the targets they may not view
-/// are left out.
+/// `{actions, panels}` of the target screen of `info` at `screen_names` from `root`, for the user: the targets they may
+/// not view are left out.
 ///
 /// # Errors
 ///
@@ -401,12 +446,13 @@ pub(crate) fn items_json(
     factory: &std::sync::Arc<crate::context::ExecutionContextFactory>,
     root: &str,
     screen_names: &[String],
-    def: &ScreenDef,
+    info: &ScreenUrlInfo,
 ) -> Result<(Value, Value), Error> {
+    let items = &info.target_screen.ext_items;
     let mut lists = [Vec::new(), Vec::new()];
-    for (index, items) in [&def.ext_items.actions, &def.ext_items.panels].into_iter().enumerate() {
+    for (index, items) in [&items.actions, &items.panels].into_iter().enumerate() {
         for item in items {
-            if let Some(json) = item_json(factory, root, screen_names, def, item)? {
+            if let Some(json) = item_json(factory, root, screen_names, info, item)? {
                 lists[index].push(json);
             }
         }
@@ -451,7 +497,7 @@ pub fn ext_items(state: &super::RenderState, path_names: &[String]) -> Result<Op
         crate::web::send_json_error(403, &format!("View not permitted for path {path_names:?}"));
         return Ok(None);
     }
-    let (actions, panels) = items_json(&state.factory, &root, &info.full_path, &info.target_screen)?;
+    let (actions, panels) = items_json(&state.factory, &root, &info.full_path, &info)?;
     let mut out = Item::default();
     out.insert("actions".into(), actions);
     out.insert("panels".into(), panels);

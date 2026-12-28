@@ -1,0 +1,5 @@
+# Where MR Moqui's releases can be downloaded, one address a line in the order to try them: the directory with a
+# release's files, <version> standing for its version. Every home has the same files, checked the same way
+# (docs/Downloads.md, "Check what you downloaded"). ./moq release-archives --check-homes checks them all, and
+# runtime/conf/demo-server/build.sh downloads from the first that has them.
+https://github.com/moqui/mr-moqui/releases/download/v<version>

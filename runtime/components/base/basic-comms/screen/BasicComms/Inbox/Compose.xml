@@ -42,7 +42,9 @@ along with this software (see the LICENSE.md file). If not, see
                 replyAll: String(replyAll) === 'true', replyToCommEventId: replyToCommEventId || null, replyToSender: String(replyToSender) === 'true',
                 contactListId: contactListId || null, to: to || null, cc: cc || null, bcc: bcc || null, subject: subject || null, body: body || null,
                 recordEntity: recordEntity || null, recordId: recordId || null}}).call()?.result || {}
-            ec.web.sendJsonResponse(ec.message.hasError() ? {} : {compose: out.compose})
+            // the composer does not ask for mailboxes where the app that mounts it has none (ScreenMount.js)
+            const {hide} = ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').state()
+            ec.web.sendJsonResponse(ec.message.hasError() ? {} : {compose: out.compose && hide.mailboxes ? {...out.compose, mailboxesHidden: true} : out.compose})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>

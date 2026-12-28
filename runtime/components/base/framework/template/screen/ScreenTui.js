@@ -1492,7 +1492,9 @@ try {
                 const sub = S.headerSub(field);
                 // a column of submit buttons has no title, as qvt's header and Java's leave it blank
                 if (sub && child(sub, "submit")) return '""';
-                return fieldTitleExpr(field);
+                // a field its hide condition hides says nothing in the header of a column it shares, as its cell
+                const hide = attr(field, "hide");
+                return column.length > 1 && hide && hide !== "true" && hide !== "false" ? `((${hide}) ? "" : ${fieldTitleExpr(field)})` : fieldTitleExpr(field);
             });
             // orderBy is the orderByField value for the column's first field with show-order-by, as the html header links send it
             const showOrderBy = (field) => {

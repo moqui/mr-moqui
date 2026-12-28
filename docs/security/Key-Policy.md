@@ -192,7 +192,7 @@ outbound TLS client trusts the system's or Mozilla's roots, or the file its sett
 | SHA-256 | Digests of random tokens, pins, content | Passwords |
 | SHA-512/256 | SIP digest, the first offered; then SHA-256 | - |
 | SipHash-1-3, 64 bits | The name of a record in Entity Watch, in memory and between the members of a cluster; the key of a form edited together and the mark that stands for a user at a record, which the page is sent | Anything that proves something: the server takes a form's key only from a tab whose own page showed that form |
-| SHA-1, MD5 | Not as protection: git's object names, WebSocket's handshake, a digest a script asks for. MD5 also in SIP digest with a phone or trunk that knows nothing else, unless `sip-server@md5-digest` is false, and in a Postgres role's own `md5` sign-in, only over TLS or a Unix socket | Anything new |
+| SHA-1, MD5 | Not as protection: git's object names, WebSocket's handshake, a digest a script asks for, the piece and info hashes that BitTorrent v1 defines in a release's torrents (the signed `SHA256SUMS` is what vouches for the file). MD5 also in SIP digest with a phone or trunk that knows nothing else, unless `sip-server@md5-digest` is false, and in a Postgres role's own `md5` sign-in, only over TLS or a Unix socket | Anything new |
 | Olm and Megolm (X25519, Ed25519, AES-256-CBC with HMAC-SHA256); SFrame (AES-128-GCM with HKDF-SHA256) | Chat and calls that are end to end encrypted, in the browser and the apps ([Chat-Keys](../interfaces/Chat-Keys.md)) | The server, which cannot open them |
 
 **Below 128 bits.** What the server makes has 128 bits of strength or more. What has less is the other end's choice, and is
