@@ -21,6 +21,7 @@ use moqui_lib::codec::hex_encode;
 use moqui_lib::object::{to_plain_string, Value, ValueMap};
 use sha2::{Digest as _, Sha256};
 
+use super::{plain_segment, INTERNAL_DIR};
 use crate::context::{conf_env, conf_schema, ExecutionContext, ExecutionContextFactory};
 use crate::service::ServicePools;
 
@@ -528,6 +529,20 @@ fn local_store_requires_auth_and_runs_all_ten_operations_safely() {
         ],
     );
     assert!(missing_etag_err.contains("etag"), "{missing_etag_err}");
+}
+
+#[test]
+fn a_segment_of_a_key_is_a_plain_name_on_every_system() {
+    for name in ["report.pdf", "2026-12-28T10:00", ".hidden", "a b"] {
+        assert!(plain_segment(name, false), "{name}");
+    }
+    for name in [".", "..", INTERNAL_DIR, ".MOQUI-object-store"] {
+        assert!(!plain_segment(name, false), "{name}");
+    }
+    assert!(plain_segment("report.pdf", true));
+    for name in ["C:", "a:b", "a.", "a "] {
+        assert!(!plain_segment(name, true), "{name}");
+    }
 }
 
 #[test]

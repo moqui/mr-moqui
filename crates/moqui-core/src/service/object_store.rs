@@ -1259,6 +1259,15 @@ fn validate_store_name(name: &str) -> Result<&str, LibError> {
     Ok(trimmed)
 }
 
+/// Whether a segment of a key names one file or directory of its own in every store: not `.` or `..`, not the store's own
+/// directory in any case, and on `windows` no drive, stream or name whose end the system leaves out.
+fn plain_segment(segment: &str, windows: bool) -> bool {
+    !(segment == "."
+        || segment == ".."
+        || segment.eq_ignore_ascii_case(INTERNAL_DIR)
+        || windows && (segment.contains(':') || segment.ends_with(['.', ' '])))
+}
+
 fn validate_object_key(key: &str) -> Result<&str, LibError> {
     if key.is_empty() {
         return Err(LibError::new("objectKey must not be empty"));
@@ -1268,7 +1277,7 @@ fn validate_object_key(key: &str) -> Result<&str, LibError> {
         return Err(LibError::new(format!("invalid objectKey {key:?}")));
     }
     for segment in key.split('/') {
-        if segment.is_empty() || segment == "." || segment == ".." || segment == INTERNAL_DIR {
+        if segment.is_empty() || !plain_segment(segment, cfg!(windows)) {
             return Err(LibError::new(format!(
                 "invalid objectKey {key:?}: path traversal or reserved segment is not allowed"
             )));
@@ -1289,7 +1298,7 @@ fn validate_prefix(prefix: &str) -> Result<&str, LibError> {
         return Err(LibError::new(format!("invalid prefix {prefix:?}")));
     }
     for segment in prefix.split('/') {
-        if segment == "." || segment == ".." || segment == INTERNAL_DIR {
+        if !segment.is_empty() && !plain_segment(segment, cfg!(windows)) {
             return Err(LibError::new(format!(
                 "invalid prefix {prefix:?}: path traversal or reserved segment is not allowed"
             )));
