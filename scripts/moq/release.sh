@@ -1027,6 +1027,10 @@ release_archives_sign() {
     command -v ssh-keygen >/dev/null 2>&1 || die "ssh-keygen (OpenSSH 8.0 or later) signs the release"
     [ -f "$key" ] || die "--sign: no key file $key"
     need_cargo # for the torrents: said before the signature that is there goes
+    if dry_run; then
+        info "Would check the release in $(rel "$dir"), make its torrents and SHA256SUMS, and sign that with $key"
+        return 0
+    fi
     rm -f "$dir/SHA256SUMS.sig"
     (release_archives_check "$dir" "$version") || die "not signed: every file of the release must be there and match"
     release_archives_torrents "$dir" "$version"
@@ -1107,9 +1111,10 @@ release_archives_check() {
 }
 
 # release_homes <version>: the addresses with the files of a release (docs/release-homes), in the order to try them, one a
-# line with no slash at its end.
+# line with no slash at its end. runtime/conf/demo-server/build.sh reads the list the same way.
 release_homes() {
-    sed -n '/^[^#[:space:]]/{s/<version>/'"$1"'/g;s|[/[:space:]]*$||;p;}' "$ROOT/docs/release-homes" 2>/dev/null
+    awk -v version="$1" '/^[^#[:space:]]/ { gsub(/<version>/, version); sub(/[\/[:space:]]*$/, ""); print }' \
+        "$ROOT/docs/release-homes" 2>/dev/null
 }
 
 # release_home_get <curl's options> <url>: a file of a home. It fails when nothing comes for a minute, and is not tried
@@ -1127,24 +1132,32 @@ release_home_sum() {
     fi
 }
 
-# release_home_file <home> <name> <sum>: one file there, against its sum in the list, and whether it is served by parts,
-# which a resumed download and a torrent's web seed need. One line; it starts with ok when nothing is wrong.
+# release_home_file <home> <name> <sum>: one file there, against its sum in the list; whether it is served by parts, which
+# a resumed download and a torrent's web seed need; and its .sha256, which a torrent has none of. One line; it starts with
+# ok when nothing is wrong. Needs pipefail.
 release_home_file() {
     local url=$1/$2 got
     if ! got=$(release_home_sum "$url"); then
         printf 'missing   %s\n' "$2"
     elif [ "$got" != "$3" ]; then
         printf 'mismatch  %s (another sum than in SHA256SUMS)\n' "$2"
-    elif [ "$(release_home_get -r 0-0 --max-filesize 1 -o /dev/null -w '%{size_download}' "$url")" != 1 ]; then
+    # a server that ignores the range sends more than the one byte, which stops curl with an error
+    elif ! got=$(release_home_get -r 0-0 --max-filesize 1 -o /dev/null -w '%{size_download}' "$url") || [ "$got" != 1 ]; then
         printf 'no parts  %s (a Range request is not answered with that range)\n' "$2"
+    elif [ "${2%.torrent}" != "$2" ]; then
+        printf 'ok        %s\n' "$2"
+    elif ! got=$(release_home_get --max-filesize 1000 "$url.sha256"); then
+        printf 'missing   %s.sha256\n' "$2"
+    elif [ "$got" != "$3  $2" ]; then
+        printf 'mismatch  %s.sha256 (another sum than in SHA256SUMS)\n' "$2"
     else
         printf 'ok        %s\n' "$2"
     fi
 }
 
 # release_home_check <home> <version> <dir>: SHA256SUMS there, its signature by the release's key, a line in it for every
-# file of the release, and each file it names, read whole, all at the same time. <dir> is empty, and this home's alone:
-# a signature another home left there would be taken for this one's. Non-zero when anything is wrong.
+# file of the release and none for another, and each of those files, read whole, several at a time. <dir> is empty, and
+# this home's alone: a signature another home left there would be taken for this one's. Non-zero when anything is wrong.
 release_home_check() {
     local home=$1 version=$2 dir=$3 name sum said bad=0
     printf '%s\n' "$home"
@@ -1159,32 +1172,52 @@ release_home_check() {
         printf '  unsigned  SHA256SUMS (%s)\n' "${said:-not by the release key}"
         bad=1
     fi
+    if ! release_home_get -o /dev/null "$home/DOWNLOADS.md"; then
+        printf '  missing   DOWNLOADS.md\n'
+        bad=1
+    fi
     while IFS= read -r name; do
         awk -v name="$name" '$2 == name { found = 1 } END { exit !found }' "$dir/SHA256SUMS" && continue
         printf '  missing   %s (not in SHA256SUMS)\n' "$name"
         bad=1
     done < <(release_archive_files "$version")
+    # only the names a release has are asked for: a list no one signed can say anything
+    { release_archive_files "$version"; release_torrent_files "$version" | sed 's/$/.torrent/'; } >"$dir/names"
+    awk 'NR == FNR { known[$1] = 1; next } NF == 2 && known[$2] && !seen[$2]++' "$dir/names" "$dir/SHA256SUMS" >"$dir/listed"
+    if ! cmp -s "$dir/listed" "$dir/SHA256SUMS"; then
+        printf '  mismatch  SHA256SUMS (it has lines that are not of the files of %s)\n' "$version"
+        bad=1
+    fi
+    # by xargs and not as jobs of this shell, which a Ctrl-C would leave running
+    export -f release_home_file release_home_get release_home_sum
+    xargs -P 16 -n 2 "$BASH" -o pipefail -c 'release_home_file "$0" "$3" "$2" >"$1/$3.said"' "$home" "$dir" <"$dir/listed"
     while read -r sum name; do
-        release_home_file "$home" "$name" "$sum" >"$dir/$name.said" &
-    done <"$dir/SHA256SUMS"
-    wait
-    while read -r sum name; do
-        said=$(cat "$dir/$name.said")
-        printf '  %s\n' "$said"
+        said=$(cat "$dir/$name.said" 2>/dev/null)
+        printf '  %s\n' "${said:-missing   $name (it could not be checked)}"
         case $said in ok*) ;; *) bad=1 ;; esac
-    done <"$dir/SHA256SUMS"
+    done <"$dir/listed"
     return $bad
 }
 
-# release_homes_check <version>: release_home_check for each home; exit 1 when one has anything missing or wrong.
-release_homes_check() {
-    local version=$1 home dir homes=0 wrong=0
+# release_homes_check <version>: release_home_check for each home, and the same SHA256SUMS at all of them: each could be a
+# whole signed release, and not the same one. Exit 1 when one has anything missing or wrong.
+release_homes_check() (
+    version=$1 homes=0 wrong=0 first=
     need_tool curl ssh-keygen
+    work=$(mktemp -d "${TMPDIR:-/tmp}/moq-release-homes.XXXXXX") || die "could not make a temp directory"
+    trap 'rm -rf "${work:?}"' EXIT
     while IFS= read -r home; do
-        homes=$((homes + 1))
-        dir=$(mktemp -d "${TMPDIR:-/tmp}/moq-release-home.XXXXXX") || die "could not make a temp directory"
-        release_home_check "$home" "$version" "$dir" || wrong=$((wrong + 1))
-        rm -rf "${dir:?}"
+        homes=$((homes + 1)) bad=0
+        dir=$work/$homes
+        mkdir "$dir"
+        release_home_check "$home" "$version" "$dir" || bad=1
+        if [ -z "$first" ]; then
+            [ ! -f "$dir/SHA256SUMS" ] || first=$home sums=$dir/SHA256SUMS
+        elif [ -f "$dir/SHA256SUMS" ] && ! cmp -s "$sums" "$dir/SHA256SUMS"; then
+            printf '  mismatch  SHA256SUMS (another list than at %s)\n' "$first"
+            bad=1
+        fi
+        wrong=$((wrong + bad))
     done < <(release_homes "$version")
     [ "$homes" -gt 0 ] || die "docs/release-homes lists no home"
     if [ "$wrong" -gt 0 ]; then
@@ -1192,7 +1225,7 @@ release_homes_check() {
         exit 1
     fi
     printf 'release-archives %s: all files at %d homes\n' "$version" "$homes"
-}
+)
 
 task_release_archives() {
     local version='' dir='' check='' check_homes='' sign='' untagged='' system part

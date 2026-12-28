@@ -23,14 +23,16 @@ done
 work=$root/target/demo-server
 name=mr-moqui-$version-linux-x86_64
 mkdir -p "$work"
+# get <curl's options> <url>: fails when nothing comes for a minute, so that the next home is tried
+get() { curl -fL --connect-timeout 20 --speed-limit 1 --speed-time 60 "$@"; }
 # take_from <home>: the archive from one home of the release, by the signed sums there. Each command says when it fails:
 # "set -e" stops nothing in a function that an if calls.
 take_from() {
     local sums=$work/SHA256SUMS signers=$root/docs/release-signers sum
     rm -f "$sums" "$sums.sig" "$archive.part"
-    curl -fsSL -o "$sums" "$1/SHA256SUMS" || return 1
+    get -sS -o "$sums" "$1/SHA256SUMS" || return 1
     if grep -q '^[^#[:space:]]' "$signers"; then
-        curl -fsSL -o "$sums.sig" "$1/SHA256SUMS.sig" || return 1
+        get -sS -o "$sums.sig" "$1/SHA256SUMS.sig" || return 1
         ssh-keygen -Y verify -f "$signers" -I mr-moqui -n mr-moqui-release -s "$sums.sig" <"$sums" || return 1
     else
         echo "note: docs/release-signers has no key, so the sums are checked and not who made them" >&2
@@ -39,7 +41,7 @@ take_from() {
     [ -n "$sum" ] || { echo "no $name.tar.gz in the SHA256SUMS of $1" >&2; return 1; }
     # the one an earlier run downloaded
     if [ -f "$archive" ] && echo "$sum  $archive" | sha256sum -c --status -; then return 0; fi
-    curl -fL --progress-bar -o "$archive.part" "$1/$name.tar.gz" || return 1
+    get --progress-bar -o "$archive.part" "$1/$name.tar.gz" || return 1
     echo "$sum  $archive.part" | sha256sum -c - || return 1
     mv -f "$archive.part" "$archive"
 }
@@ -48,7 +50,9 @@ if [ -z "$archive" ]; then
     while IFS= read -r home; do
         if take_from "$home"; then from=$home; break; fi
         echo "note: not from $home" >&2
-    done < <(sed -n '/^[^#[:space:]]/s/<version>/'"$version"'/gp' "$root/docs/release-homes")
+    # as release_homes in scripts/moq/release.sh reads it
+    done < <(awk -v version="$version" '/^[^#[:space:]]/ { gsub(/<version>/, version); sub(/[\/[:space:]]*$/, ""); print }' \
+        "$root/docs/release-homes")
     [ -n "$from" ] || { echo "no home of docs/release-homes has $name.tar.gz as signed" >&2; exit 1; }
     echo "$name.tar.gz of $from"
 fi

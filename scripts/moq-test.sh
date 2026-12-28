@@ -2781,6 +2781,9 @@ if have ssh-keygen; then
     rm -f "$T/mr-moqui-9.9.9-source.tar.gz.torrent"
     check "a missing torrent" 1 'missing   mr-moqui-9.9.9-source.tar.gz.torrent' -- rel999 --check "$T"
     check "signing makes it again" 0 'Signed: ' -- rel999 --sign "$FIX/release-key" --dir "$T"
+    check "a dry run says what --sign would do" 0 'Would check the release in ' -- \
+        env MOQ_DRY_RUN=1 "$M" release-archives --version 9.9.9 --sign "$FIX/release-key" --dir "$T"
+    check "and leaves the release signed" 0 'signed    SHA256SUMS' -- rel999 --check "$T"
     check "nothing is signed without the torrents" 1 'not signed: the torrents could not be made' -- \
         env CARGO_STUB_TORRENT_FAIL=1 "$M" release-archives --version 9.9.9 --sign "$FIX/release-key" --dir "$T"
     check "so no signature is left" 1 '' -- test -e "$T/SHA256SUMS.sig"
@@ -2789,19 +2792,78 @@ if have ssh-keygen; then
     # the published release at its homes, here directories: whole, then each thing that can be wrong at one of them
     if have curl; then
         homes=$FIX/homes
-        for name in one two; do mkdir -p "$homes/$name/v9.9.9" && cp "$A"/* "$homes/$name/v9.9.9/"; done
-        printf '# the homes\nfile://%s/v<version>\n\nfile://%s/v<version>/\n' "$homes/one" "$homes/two" >"$R/docs/release-homes"
+        for name in one two; do
+            mkdir -p "$homes/$name/v9.9.9" && cp "$A"/* "$homes/$name/v9.9.9/" && echo notes >"$homes/$name/v9.9.9/DOWNLOADS.md"
+        done
+        # the last line with a slash and no newline at its end
+        printf '# the homes\nfile://%s/v<version>\n\nfile://%s/v<version>/' "$homes/one" "$homes/two" >"$R/docs/release-homes"
         check "release-archives --check-homes" 0 'release-archives 9.9.9: all files at 2 homes' -- rel999 --check-homes
         lacks "with nothing wrong" 'missing|mismatch|unsigned|no parts' -- rel999 --check-homes
         rm -f "$homes/two/v9.9.9/SHA256SUMS.sig"
         check "a home with no signature, after one with it" 1 'unsigned  SHA256SUMS .no SHA256SUMS.sig' -- rel999 --check-homes
         cp "$A/SHA256SUMS.sig" "$homes/two/v9.9.9/"
+        rm -f "$homes/two/v9.9.9/DOWNLOADS.md"
+        check "a home without DOWNLOADS.md" 1 'missing   DOWNLOADS.md' -- rel999 --check-homes
+        echo notes >"$homes/two/v9.9.9/DOWNLOADS.md"
+        name=mr-moqui-9.9.9-source.tar.gz
+        echo wrong >"$homes/two/v9.9.9/$name.sha256"
+        check "a wrong .sha256 at a home" 1 "mismatch  $name.sha256" -- rel999 --check-homes
+        rm -f "$homes/two/v9.9.9/$name.sha256"
+        check "a missing .sha256 at a home" 1 "missing   $name.sha256" -- rel999 --check-homes
+        cp "$A/$name.sha256" "$homes/two/v9.9.9/"
+        # a line no release has: said, and its name neither asked for nor written to
+        printf '%s  ../../planted\n' "$(cut -d' ' -f1 "$A/$name.sha256")" >>"$homes/two/v9.9.9/SHA256SUMS"
+        check "a list with another file" 1 'mismatch  SHA256SUMS .it has lines that are not of the files' -- rel999 --check-homes
+        lacks "whose name is not used" 'planted' -- rel999 --check-homes
+        # another release of the same version, whole and signed
+        T=$FIX/again
+        cp -R "$A" "$T"
+        echo rebuilt >"$T/$name"
+        (cd "$T" && { sha256sum "$name" 2>/dev/null || shasum -a 256 "$name"; } >"$name.sha256")
+        mv "$R/docs/release-homes" "$FIX/two-homes"
+        rm -f "$T/SHA256SUMS" "$T/SHA256SUMS.sig"
+        check "the version is signed again" 0 'Signed: ' -- rel999 --sign "$FIX/release-key" --dir "$T"
+        mv "$FIX/two-homes" "$R/docs/release-homes"
+        cp "$T"/* "$homes/two/v9.9.9/"
+        check "two homes with two signed releases" 1 "mismatch  SHA256SUMS .another list than at file://$homes/one/v9.9.9" -- rel999 --check-homes
+        lacks "though each is whole" '^  (missing|unsigned|no parts|mismatch  mr-)' -- rel999 --check-homes
+        cp "$A"/* "$homes/two/v9.9.9/"
+        rm -rf "$T"
         echo tampered >"$homes/one/v9.9.9/mr-moqui-9.9.9.cdx.json"
         check "a changed file at a home" 1 'mismatch  mr-moqui-9.9.9.cdx.json' -- rel999 --check-homes
         check "is of one home of the two" 1 '1 of 2 homes' -- rel999 --check-homes
         rm -f "$homes/one/v9.9.9/mr-moqui-9.9.9.cdx.json"
         check "a missing file at a home" 1 'missing   mr-moqui-9.9.9.cdx.json' -- rel999 --check-homes
         check "goes on with the files after it" 1 'ok        mr-moqui-9.9.9-linux-x86_64.tar.gz' -- rel999 --check-homes
+        if have python3; then
+            # a server that ignores the range asked for and says no length
+            python3 -I - "$homes/two" "$FIX/port" <<'EOF' &
+import http.server, os, shutil, sys
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        path = os.path.join(sys.argv[1], self.path.lstrip("/"))
+        self.send_response(200 if os.path.isfile(path) else 404)
+        self.end_headers()
+        if os.path.isfile(path):
+            with open(path, "rb") as file:
+                shutil.copyfileobj(file, self.wfile)
+    def log_message(self, *args):
+        pass
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+with open(sys.argv[2] + ".new", "w") as file:
+    file.write(str(server.server_port))
+os.rename(sys.argv[2] + ".new", sys.argv[2])
+server.serve_forever()
+EOF
+            server=$!
+            for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [ -f "$FIX/port" ] && break; sleep 0.25; done
+            mv "$R/docs/release-homes" "$FIX/two-homes"
+            echo "http://127.0.0.1:$(cat "$FIX/port")/v<version>" >"$R/docs/release-homes"
+            check "a home that serves no parts" 1 'no parts  mr-moqui-9.9.9-source.tar.gz ' -- rel999 --check-homes
+            kill "$server"
+            wait "$server" 2>/dev/null
+            mv "$FIX/two-homes" "$R/docs/release-homes"
+        fi
         rm -rf "$homes/one"
         check "a home without the release" 1 'missing   SHA256SUMS$' -- rel999 --check-homes
         echo '# none' >"$R/docs/release-homes"
