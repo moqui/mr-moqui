@@ -20,8 +20,9 @@
 //! ([`moqui_core::screen::shell::ask_room`]), asked as the socket's user when they join and again within each minute. A frame
 //! never says who somebody is, only where they are, and that is checked. One who is not shown is sent to nobody and is sent
 //! nobody, and nobody is told of one who may not know that they are there ([`Member::is_told_of`]). In a zone that one sees
-//! veiled the others are marks with no name, no look and an id that is no person's ([`Person::veil`]). A user is one person
-//! to the others, however many pages they have there ([`figures`]).
+//! veiled the others are marks with no name, no look and an id that is no person's ([`Person::veil`]). Each tab of a user is a
+//! person of its own, to the others and to the user's other tabs ([`figures`]), and where somebody is told of two of them they
+//! are told apart by the first letters of their tabs' ids.
 //!
 //! What a page is to see is kept beside its socket's queue ([`Latest`]), the newest in place of what was not sent yet, so
 //! positions never fill the queue its notifications and calls share. What it says is taken without waiting for the lock of
@@ -50,7 +51,7 @@ mod rights;
 
 use asking::{Ask, Asking, Right};
 pub(super) use latest::Latest;
-use latest::{Say, Veiled, View};
+use latest::{Say, Tab, Veiled, View};
 use page::{point, Inbox, Word};
 use rights::{Look, Rights, Sees};
 
@@ -72,9 +73,12 @@ const NEAREST: usize = 50;
 const PAGES: usize = 4;
 /// Who is in a place again so soon after they left it, as after a lost connection, is the one they were to the others.
 const SAME_AGAIN: Duration = Duration::from_secs(10);
+/// A tab in a place: the place, the user and the tab.
+type TabAt = (Arc<str>, Arc<str>, Arc<str>);
 const TEXT: usize = 80;
-/// The letters of a name that are told.
+/// The letters of a name that are told, and those of a tab's id.
 const NAME: usize = 60;
+const LABEL: usize = 4;
 /// What anyone in a place may say; other words are the service's to allow.
 const WORDS: [&str; 8] = ["wave", "nod", "shrug", "point", "follow", "unfollow", "knock", "bell"];
 
@@ -90,9 +94,11 @@ struct Spot {
 /// One who is in a place, here or on another member of the cluster.
 #[derive(Clone)]
 struct Person {
-    /// Of this visit, on each of the user's pages there: another one the next time.
+    /// Of this visit of the tab: another one the next time.
     id: u32,
     user: Arc<str>,
+    /// The id the page says its tab has, empty for none: random, the page's own, and never told but for its first letters.
+    tab: Arc<str>,
     look: Arc<Look>,
     shown: bool,
     /// None until a position was taken, and after the zone it was in was taken away.
@@ -113,13 +119,24 @@ impl Person {
     fn is_there(&self) -> bool {
         self.shown && self.spot.is_some()
     }
+
+    /// Whether both are of one tab: as after a lost connection, whose socket may be there still, here or on another member.
+    /// Pages that say no tab are as of one.
+    fn is_same(&self, user: &str, tab: &str) -> bool {
+        *self.user == *user && *self.tab == *tab
+    }
+
+    /// What tells the user's tabs apart to those who see more than one.
+    fn label(&self) -> &str {
+        self.tab.get(..LABEL).unwrap_or_default()
+    }
 }
 
-/// Those `people` who are there, each user once: as on the page they used last.
+/// Those `people` who are there, each tab once: as on the page of it that was used last.
 fn figures<'a>(people: impl Iterator<Item = &'a Person>) -> Vec<&'a Person> {
-    let mut last: HashMap<&str, &Person> = HashMap::new();
+    let mut last: HashMap<(&str, &str), &Person> = HashMap::new();
     for person in people.filter(|person| person.is_there()) {
-        let one = last.entry(&person.user).or_insert(person);
+        let one = last.entry((&person.user, &person.tab)).or_insert(person);
         if person.used > one.used {
             *one = person;
         }
@@ -227,10 +244,14 @@ impl Member {
         let (full, veiled) = (self.rights.zones(Sees::Full), self.rights.zones(Sees::Veiled));
         self.cards.clear();
         self.veils.clear();
-        self.slot.latest.joined(json!({
+        let mut frame = json!({
             "room": "joined", "place": place, "no": self.no, "me": self.person.id,
             "full": full, "veiled": veiled, "shown": self.rights.shown,
-        }));
+        });
+        if !self.person.label().is_empty() {
+            frame["tab"] = json!(self.person.label());
+        }
+        self.slot.latest.joined(frame);
     }
 }
 
@@ -300,6 +321,7 @@ struct Joining {
     slot: Arc<Slot>,
     join: u64,
     place: Arc<str>,
+    tab: Arc<str>,
     no: Json,
 }
 
@@ -309,8 +331,8 @@ struct Held {
     /// The place each socket is in.
     at: HashMap<u64, Arc<str>>,
     joining: HashMap<u64, Joining>,
-    /// Who left a place just now, with the id they had there and when: for [`SAME_AGAIN`].
-    lately: HashMap<(Arc<str>, Arc<str>), (u32, Instant)>,
+    /// Who left a place just now, by the place, the user and the tab, with the id they had there and when: for [`SAME_AGAIN`].
+    lately: HashMap<TabAt, (u32, Instant)>,
     asking: Asking,
     /// When a person last said a word that has a time of its own (`seconds`).
     said: HashMap<(Arc<str>, String), Instant>,
@@ -471,7 +493,13 @@ fn take_words(rooms: &Rooms, limits: &Limits, now: Instant) -> Todo {
 impl Held {
     fn take(&mut self, limits: &Limits, word: Word, now: Instant, todo: &mut Todo) {
         match word {
-            Word::Join { slot, join, place, no } => {
+            Word::Join {
+                slot,
+                join,
+                place,
+                tab,
+                no,
+            } => {
                 let socket = slot.id;
                 let at = self.at.get(&socket).cloned();
                 if at.as_ref() == Some(&place) {
@@ -488,6 +516,7 @@ impl Held {
                     slot,
                     join,
                     place,
+                    tab,
                     no,
                 };
                 self.joining.insert(socket, joining);
@@ -518,9 +547,9 @@ impl Held {
                 Some(why) => member.slot.latest.left(&name, why),
                 None => member.slot.latest.clear(),
             }
-            let Person { id, user, .. } = member.person;
-            if place.members.iter().all(|other| other.person.user != user) {
-                self.lately.insert((name, user), (id, now));
+            let Person { id, user, tab, .. } = member.person;
+            if place.members.iter().all(|other| !other.person.is_same(&user, &tab)) {
+                self.lately.insert((name, user, tab), (id, now));
             }
             place.touch();
         }
@@ -662,14 +691,45 @@ impl Held {
         place.touch();
     }
 
-    /// The id of `user` in the place: that of their other pages there, or the one they had until just now.
-    fn id_of(&self, name: &Arc<str>, place: &Place, user: &Arc<str>, now: Instant) -> Option<u32> {
-        let mine = place.members.iter().find(|member| member.person.user == *user);
+    /// The id of the tab `tab` of `user` in the place: that of its page there, or the one it had until just now.
+    fn id_of(&self, name: &Arc<str>, place: &Place, user: &Arc<str>, tab: &Arc<str>, now: Instant) -> Option<u32> {
+        let mine = place.members.iter().find(|member| member.person.is_same(user, tab));
         mine.map(|member| member.person.id).or_else(|| {
-            let (id, left) = self.lately.get(&(Arc::clone(name), Arc::clone(user)))?;
+            let key = (Arc::clone(name), Arc::clone(user), Arc::clone(tab));
+            let (id, left) = self.lately.get(&key)?;
             let is_free = place.people().all(|person| person.id != *id && person.veil != *id);
             (is_free && now.saturating_duration_since(*left) < SAME_AGAIN).then_some(*id)
         })
+    }
+
+    /// The id for a tab that joins. A user has no more ids within [`SAME_AGAIN`] than twice their pages, so many as leave and come
+    /// in that time in ordinary use; another tab has that of theirs which left longest ago. By a new one with each join a page
+    /// could be somebody new to the others each time.
+    fn id_for(&mut self, name: &Arc<str>, user: &Arc<str>, tab: &Arc<str>, now: Instant) -> Option<u32> {
+        let place = self.places.get(name)?;
+        if let Some(id) = self.id_of(name, place, user, tab, now) {
+            return Some(id);
+        }
+        let of_user = place.members.iter().filter(|member| member.person.user == *user);
+        let there: HashSet<u32> = of_user.map(|member| member.person.id).collect();
+        let left: Vec<_> = self
+            .lately
+            .keys()
+            .filter(|(at, whose, _)| at == name && whose == user)
+            .filter_map(|key| {
+                let id = self.id_of(name, place, user, &key.2, now)?;
+                Some((self.lately.get(key)?.1, id, key.clone()))
+            })
+            .filter(|(_, id, _)| !there.contains(id))
+            .collect();
+        if there.len() + left.len() < PAGES * 2 {
+            return place.free_id();
+        }
+        let Some((_, id, key)) = left.into_iter().min_by_key(|(since, ..)| *since) else {
+            return place.free_id();
+        };
+        self.lately.remove(&key);
+        Some(id)
     }
 
     fn admit(&mut self, limits: &Limits, joining: Joining, rights: Rights, asked: Instant, now: Instant) {
@@ -678,6 +738,7 @@ impl Held {
             slot,
             join,
             place: name,
+            tab,
             no,
         } = joining;
         // its socket closed meanwhile: nothing would let it go again
@@ -685,16 +746,22 @@ impl Held {
             return;
         }
         let user: Arc<str> = Arc::from(slot.user_id.as_str());
-        let mine: Vec<u64> = self
-            .places
-            .get(&name)
-            .into_iter()
-            .flat_map(|place| place.members.iter())
-            .filter(|member| member.person.user == user)
-            .map(|member| member.socket)
-            .collect();
+        let members = self.places.get(&name).map_or(&[][..], |place| &place.members);
+        let mine: Vec<&Member> = members.iter().filter(|member| member.person.user == user).collect();
         if mine.len() >= PAGES {
-            self.leave(mine[0], Some("elsewhere"), now);
+            // a lost connection before a tab that is there: of the tab that joins, or of one that is back already
+            let is_back = |at: usize| {
+                mine[at + 1..]
+                    .iter()
+                    .any(|later| later.person.tab == mine[at].person.tab)
+            };
+            let mut all = 0..mine.len();
+            let lost = all
+                .clone()
+                .find(|at| mine[*at].person.tab == tab)
+                .or_else(|| all.find(|at| is_back(*at)));
+            let socket = mine[lost.unwrap_or(0)].socket;
+            self.leave(socket, Some("elsewhere"), now);
         }
         let open = self.places.len();
         let full = |place: &Place| place.count() >= limits.people;
@@ -705,10 +772,8 @@ impl Held {
         self.places
             .entry(Arc::clone(&name))
             .or_insert_with(|| Place::new(cluster::number(), now));
-        let ids = self.places.get(&name).and_then(|place| {
-            let id = self.id_of(&name, place, &user, now).or_else(|| place.free_id())?;
-            Some((id, place.free_id()?))
-        });
+        let id = self.id_for(&name, &user, &tab, now);
+        let ids = id.zip(self.places.get(&name).and_then(Place::free_id));
         let (Some((id, veil)), Some(place)) = (ids, self.places.get_mut(&name)) else {
             slot.latest.left(&name, "refused");
             return;
@@ -722,6 +787,7 @@ impl Held {
             person: Person {
                 id,
                 user,
+                tab,
                 look: Arc::clone(&rights.look),
                 shown: rights.shown,
                 spot: None,
@@ -810,7 +876,8 @@ impl Place {
             return;
         };
         for viewer in &self.members {
-            if !viewer.sees_anyone() || viewer.person.user == said.user || !viewer.is_told_of(speaker) {
+            let is_own = speaker.is_same(&viewer.person.user, &viewer.person.tab);
+            if !viewer.sees_anyone() || is_own || !viewer.is_told_of(speaker) {
                 continue;
             }
             let say = match viewer.rights.sees(&said.zone) {
@@ -883,11 +950,14 @@ impl Member {
             .spot
             .map_or((0.0, 0.0), |spot| (f64::from(spot.x), f64::from(spot.z)));
         if self.sees_anyone() {
-            let others = seen.iter().copied().filter(|person| person.user != self.person.user);
+            // not by the id: that of the tab's lost connection on another member is another
+            let is_other = |person: &&Person| !person.is_same(&self.person.user, &self.person.tab);
+            let others = seen.iter().copied().filter(is_other);
             for person in others.filter(|person| self.is_told_of(person)) {
                 let Some(spot) = person.spot else { continue };
                 let sees = self.rights.sees(&person.zone);
-                if sees == Sees::Full {
+                // the user's own other tabs need no name
+                if sees == Sees::Full && person.user != self.person.user {
                     match self.names.get(&person.user) {
                         // told as soon as it is known what they are called, and whether they are told of each other at all
                         None => {
@@ -913,7 +983,13 @@ impl Member {
         for list in [&mut near, &mut veiled] {
             list.sort_by(|one, other| one.0.total_cmp(&other.0));
         }
-        let more = near.len().saturating_sub(NEAREST);
+        // the user's own other tabs are no more people
+        let is_other = |person: &Person| person.user != self.person.user;
+        let more = near
+            .iter()
+            .skip(NEAREST)
+            .filter(|(_, person, _)| is_other(person))
+            .count();
         near.truncate(NEAREST);
         veiled.truncate(NEAREST);
         near.sort_by_key(|(_, person, _)| person.id);
@@ -961,7 +1037,9 @@ impl Member {
         View {
             place: Arc::clone(place),
             me: self.person.id,
+            user: Arc::clone(&self.person.user),
             people: self.near_cards(&near),
+            tabs: self.near_tabs(&near),
             at: near.iter().map(|(_, person, spot)| (person.id, *spot)).collect(),
             veiled: veiled
                 .iter()
@@ -984,6 +1062,22 @@ impl Member {
             .collect()
     }
 
+    /// Of whom the viewer may be told which tab it is, should it be told of more than one of that user's: their own other
+    /// tabs, and those of a user they are told the name of.
+    fn near_tabs(&self, near: &[(f64, &Person, Spot)]) -> Vec<Tab> {
+        let is_named = |user: &Arc<str>| self.names.get(user).is_some_and(|known| !plain(&known.name).is_empty());
+        near.iter()
+            .map(|(_, person, _)| *person)
+            .filter(|person| !person.label().is_empty())
+            .filter(|person| person.user == self.person.user || is_named(&person.user))
+            .map(|person| Tab {
+                id: person.id,
+                user: Arc::clone(&person.user),
+                label: person.label().to_string(),
+            })
+            .collect()
+    }
+
     /// A person as this viewer is told of them.
     fn card(&self, person: &Person) -> Arc<str> {
         let known = self.names.get(&person.user).cloned().unwrap_or_default();
@@ -991,6 +1085,9 @@ impl Member {
             "id": person.id, "name": Some(plain(&known.name)).filter(|name| !name.is_empty()),
             "figure": person.look.figure, "status": person.look.status,
         });
+        if person.user == self.person.user {
+            card["own"] = json!(true);
+        }
         // only where they may start a chat with them, whose people search gives it to them as well
         if self.rights.user_ids && known.may_chat {
             card["userId"] = json!(&*person.user);

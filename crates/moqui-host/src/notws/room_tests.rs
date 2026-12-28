@@ -165,11 +165,17 @@ impl World {
 
     /// `user` in the place at a point, with the answer the service gave.
     fn join(&mut self, user: &str, at: [f64; 2], answer: &Json) -> Page {
+        self.join_tab(user, "", at, answer)
+    }
+
+    /// [`Self::join`] of a page that says which tab it is, none for "".
+    fn join_tab(&mut self, user: &str, tab: &str, at: [f64; 2], answer: &Json) -> Page {
         let page = Self::page(user);
-        self.send(
-            &page,
-            &json!({ "room": "join", "place": "test/hall", "at": at, "turn": 0, "no": 7 }),
-        );
+        let mut message = json!({ "room": "join", "place": "test/hall", "at": at, "turn": 0, "no": 7 });
+        if !tab.is_empty() {
+            message["tab"] = json!(tab);
+        }
+        self.send(&page, &message);
         self.answer(Ok(answer));
         self.pass(400);
         page
@@ -362,10 +368,10 @@ fn who_joins_the_same_place_again_does_not_leave_it() {
     assert!(!world.is_in(&bob));
 }
 
-/// A user with two pages in a place is one person there, as on the page they used last, and is that person still when one of
-/// the two is closed.
+/// Two pages of a user that say no tab, or the same, are one person, as on the page used last, and that person still when one
+/// of the two is closed.
 #[test]
-fn two_pages_of_one_user_are_one_person() {
+fn two_pages_of_one_tab_are_one_person() {
     let mut world = World::new();
     let ada = world.join("pages-ada", [1.0, 2.0], &guest());
     let first = world.join("pages-bob", [3.0, 4.0], &staff());
@@ -407,6 +413,129 @@ fn two_pages_of_one_user_are_one_person() {
     assert_eq!(snap(&world.told(&ada))["veiled"], json!([]));
     world.pass(1200);
     assert_eq!(of(&world.told(&ada), "people")[0]["in"][0]["id"], me);
+}
+
+/// Each tab of a user is a person of its own, to the user's other tabs too. Who is told of two of them is told the first
+/// letters of each tab's id, and nobody any more of it: no label is given to who sees one of them alone, or may not know the name,
+/// nor for one behind the glass. A tab that loads again is the one it was.
+#[test]
+fn each_tab_of_a_user_is_a_person() {
+    let mut world = World::new();
+    let (one, two) = ("a3f20b11c9d8", "9b7e00112233");
+    let ada = world.join("tabs-ada", [1.0, 2.0], &guest());
+    let first = world.join_tab("tabs-bob", one, [3.0, 4.0], &staff());
+    let told = world.told(&first);
+    assert_eq!(told[0]["tab"], "a3f2");
+    let me = told[0]["me"].clone();
+    let alone = world.told(&ada);
+    assert_eq!(snap(&alone)["at"], json!([[me, 300, 400, 0, 0]]));
+    assert!(
+        !json!(alone).to_string().contains("a3f2"),
+        "there is one of him: {alone:?}"
+    );
+
+    let second = world.join_tab("tabs-bob", two, [5.0, 4.0], &staff());
+    let told = world.told(&second);
+    let other = told[0]["me"].clone();
+    assert_ne!(me, other);
+    let mine = told[0]["people"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["id"] == me)
+        .unwrap();
+    assert_eq!(
+        (&mine["own"], &mine["tab"], &mine["name"]),
+        (&json!(true), &json!("a3f2"), &Json::Null)
+    );
+    assert!(mine["userId"].is_null());
+    let labels = |frames: &[Json]| {
+        let mut labels: Vec<(Json, Json, Json)> = of(frames, "people")
+            .iter()
+            .flat_map(|frame| frame["in"].as_array().unwrap())
+            .map(|one| (one["id"].clone(), one["tab"].clone(), one["own"].clone()))
+            .collect();
+        labels.sort_by_key(|(id, ..)| id.as_u64());
+        labels
+    };
+    // nobody is named to her here, so she is given no label
+    let told = world.told(&ada);
+    assert_eq!(
+        (len(&snap(&told)["at"]), labels(&told)),
+        (2, vec![(other.clone(), Json::Null, Json::Null)])
+    );
+    let named = |world: &mut World, name: &str| {
+        let mut held = lock(&world.rooms.held);
+        let place = held.places.get_mut("test/hall").unwrap();
+        let member = place.of_socket(ada.slot.id).unwrap();
+        let known = Known {
+            name: name.to_string(),
+            ..Known::default()
+        };
+        member.names.insert(Arc::from("tabs-bob"), known);
+        member.named += 1;
+        place.touch();
+    };
+    named(&mut world, "Bob");
+    world.pass(200);
+    let mut both = vec![
+        (me.clone(), json!("a3f2"), Json::Null),
+        (other.clone(), json!("9b7e"), Json::Null),
+    ];
+    both.sort_by_key(|(id, ..)| id.as_u64());
+    let told = world.told(&ada);
+    assert_eq!(labels(&told), both);
+    assert!(!json!(told).to_string().contains(one), "never the whole of it");
+
+    // each walks by itself, and what is said to the one is not said to the other
+    world.stand(&first, [3.5, 4.0]);
+    world.pass(200);
+    assert_eq!(len(&snap(&world.told(&ada))["at"]), 2);
+    let _ = [&first, &second].map(|page| world.told(page));
+    world.say(&first, "wave", &json!({ "to": other }));
+    world.pass(200);
+    assert_eq!(of(&world.told(&second), "say")[0]["to"], other);
+    assert!(of(&world.told(&first), "say").is_empty(), "what a page said itself");
+    // the time between two of a word is the user's, over all their tabs
+    world.say(&first, "bell", &json!({}));
+    world.say(&second, "bell", &json!({}));
+    assert_eq!(of(&world.told(&ada), "say").len(), 2, "the wave and one bell");
+
+    // the one that goes behind the glass is a mark, and nothing says that it is of the one who stays
+    world.stand(&second, [5.0, 12.0]);
+    world.pass(200);
+    assert_eq!(labels(&world.told(&ada)), [(me.clone(), Json::Null, Json::Null)]);
+    world.pass(3000);
+    let told = world.told(&ada);
+    assert_eq!((len(&snap(&told)["veiled"]), labels(&told)), (1, vec![]), "{told:?}");
+    world.stand(&second, [5.0, 4.0]);
+    world.pass(200);
+    let told = world.told(&ada);
+    assert!(
+        labels(&told).is_empty(),
+        "the mark just went, and nothing says yet whose it was: {told:?}"
+    );
+    world.pass(1200);
+    assert_eq!(labels(&world.told(&ada)), both);
+
+    // loaded again, on a socket of its own, while the old one is there still and after it is gone
+    let again = world.join_tab("tabs-bob", one, [6.0, 4.0], &staff());
+    assert_eq!(world.told(&again)[0]["me"], me);
+    assert_eq!(len(&snap(&world.told(&ada))["at"]), 2, "no ghost of it stands there");
+    world.send(&first, &json!({ "room": "leave" }));
+    world.send(&again, &json!({ "room": "leave" }));
+    world.pass(1000);
+    let again = world.join_tab("tabs-bob", one, [6.0, 4.0], &staff());
+    assert_eq!(world.told(&again)[0]["me"], me);
+
+    // an id that could be a word, or is too short to be random, is none
+    for odd in ["Administrator", "a3f2", "a3f20b11c9dg", "<b>a3f20b11"] {
+        world.send(&again, &json!({ "room": "leave" }));
+        world.pass(200);
+        let page = world.join_tab("tabs-odd", odd, [7.0, 4.0], &staff());
+        assert!(world.told(&page)[0]["tab"].is_null(), "{odd}");
+        world.send(&page, &json!({ "room": "leave" }));
+    }
 }
 
 /// Nobody watches unseen: one in a zone that somebody is told nothing of is told nothing of them, nor hears them. Who may be
@@ -1232,9 +1361,30 @@ fn a_full_place_takes_no_more() {
     let mut world = World::new();
     world.limits.people = 6;
     world.limits.open = 1;
-    let mine: Vec<Page> = (0..5).map(|_| world.join("full-ada", [1.0, 2.0], &guest())).collect();
+    let tab = |n: usize| format!("a3f20b11c9d{n}");
+    let mine: Vec<Page> = (0..5)
+        .map(|n| world.join_tab("full-ada", &tab(n), [1.0, 2.0], &guest()))
+        .collect();
     assert_eq!(why(&world.told(&mine[0])), ["elsewhere"]);
     assert!(!world.is_in(&mine[0]) && world.is_in(&mine[4]));
+    // one of the four is back while its lost connection is there still: that one goes, and no other tab
+    let again = world.join_tab("full-ada", &tab(3), [1.0, 2.0], &guest());
+    let is_in = [&mine[1], &mine[2], &mine[3], &mine[4], &again].map(|page| world.is_in(page));
+    assert_eq!(is_in, [true, true, false, true, true]);
+    // and so does one of a tab that was back before another tab came, whose id is a new one
+    world.send(&mine[1], &json!({ "room": "leave" }));
+    let back = world.join_tab("full-ada", &tab(4), [1.0, 2.0], &guest());
+    let ids: Vec<u32> = [&mine[2], &again, &back]
+        .map(|page| world.member(page, |member| member.person.id))
+        .into();
+    let more = world.join_tab("full-ada", &tab(6), [1.0, 2.0], &guest());
+    let is_in = [&mine[2], &mine[4], &again, &back, &more].map(|page| world.is_in(page));
+    assert_eq!(is_in, [true, false, true, true, true]);
+    assert!(!ids.contains(&world.member(&more, |member| member.person.id)));
+    let out = world.member(&mine[2], |member| member.person.id);
+    let fifth = world.join_tab("full-ada", &tab(7), [1.0, 2.0], &guest());
+    assert!(!world.is_in(&mine[2]), "the oldest");
+    assert_ne!(world.member(&fifth, |member| member.person.id), out);
     let _others: Vec<Page> = ["full-bob", "full-cy"]
         .map(|user| world.join(user, [1.0, 2.0], &guest()))
         .into();
@@ -1243,6 +1393,20 @@ fn a_full_place_takes_no_more() {
     world.send(&dee, &json!({ "room": "join", "place": "test/other" }));
     world.answer(Ok(&guest()));
     assert_eq!(why(&world.told(&dee)), ["full"]);
+}
+
+/// A page that says another tab with each join is nobody new each time: within ten seconds a user has so many ids and no more.
+#[test]
+fn a_user_has_only_so_many_ids() {
+    let mut world = World::new();
+    let mut ids = HashSet::new();
+    for n in 10..30 {
+        let page = world.join_tab("ids-ada", &format!("a3f20b11c9{n}"), [1.0, 2.0], &guest());
+        ids.insert(world.member(&page, |member| member.person.id));
+        world.send(&page, &json!({ "room": "leave" }));
+        world.pass(200);
+    }
+    assert_eq!(ids.len(), PAGES * 2);
 }
 
 /// With the switch off nobody is let in, and those who are in are out at the next turn; one whose page is silent is out too.
@@ -1362,9 +1526,14 @@ fn of_a_crowd_the_nearest_are_told() {
     let _crowd: Vec<Page> = (1..=60)
         .map(|at| world.join(&format!("crowd-{at}"), [f64::from(at) * 0.3, 0.0], &guest()))
         .collect();
+    let _hers = world.join_tab("crowd-ada", "a3f20b11c9d8", [19.0, 0.0], &guest());
     let told = world.told(&ada);
     let snap = snap(&told);
-    assert_eq!((len(&snap["at"]), &snap["more"]), (NEAREST, &json!(10)));
+    assert_eq!(
+        (len(&snap["at"]), &snap["more"]),
+        (NEAREST, &json!(10)),
+        "her own other tab is not counted"
+    );
     let farthest = snap["at"]
         .as_array()
         .unwrap()
@@ -1467,6 +1636,50 @@ fn an_answer_in_a_wrong_form_is_no_answer() {
     );
 }
 
+/// What waits goes to the other, as from its process.
+fn pass(from: &mut World, to: &mut World, late: bool) -> Vec<Json> {
+    let mut bodies: Vec<Json> = from.posts.drain(..).map(|post| post.body).collect();
+    if late {
+        bodies.reverse();
+    }
+    for body in &bodies {
+        lock(&to.rooms.held).hear(&to.limits, body, to.now);
+    }
+    bodies
+}
+fn both(one: &mut World, two: &mut World, turns: usize) {
+    for _ in 0..turns {
+        one.pass(200);
+        two.pass(200);
+        pass(one, two, false);
+        pass(two, one, false);
+    }
+}
+
+/// A tab whose connection was lost comes back at another member, where nobody is, while its old socket is there still. It is
+/// not told of itself as of another tab of the user, nor of what it said there; and pages that say no tab are as of one.
+#[test]
+fn a_tab_that_is_back_at_another_member_is_not_told_of_itself() {
+    for (tab, place) in [("a3f20b11c9d8", "back-tab"), ("", "back-none")] {
+        let (mut one, mut two) = (World::new(), World::new());
+        one.reach.own = Some("one".to_string());
+        two.reach.own = Some("two".to_string());
+        let old = two.join_tab(place, tab, [3.0, 4.0], &guest());
+        both(&mut one, &mut two, 2);
+        let new = one.join_tab(place, tab, [8.0, 4.0], &guest());
+        let _ada = two.join("back-ada", [1.0, 2.0], &guest());
+        both(&mut one, &mut two, 20);
+        two.say(&old, "wave", &json!({}));
+        both(&mut one, &mut two, 6);
+        let told = one.told(&new);
+        assert_eq!(len(&snap(&told)["at"]), 1, "{told:?}");
+        assert!(
+            !json!(told).to_string().contains("\"own\"") && of(&told, "say").is_empty(),
+            "{told:?}"
+        );
+    }
+}
+
 /// Two members of a cluster tell each other of those in a place both have people in, and of no other place; each decides by
 /// its own answers what its pages see, so what is veiled here is veiled wherever it comes from.
 #[test]
@@ -1474,25 +1687,6 @@ fn members_of_a_cluster_share_a_place() {
     let (mut one, mut two) = (World::new(), World::new());
     one.reach.own = Some("one".to_string());
     two.reach.own = Some("two".to_string());
-    // what waits goes to the other, as from its process
-    let pass = |from: &mut World, to: &mut World, late: bool| {
-        let mut bodies: Vec<Json> = from.posts.drain(..).map(|post| post.body).collect();
-        if late {
-            bodies.reverse();
-        }
-        for body in &bodies {
-            lock(&to.rooms.held).hear(&to.limits, body, to.now);
-        }
-        bodies
-    };
-    let both = |one: &mut World, two: &mut World, turns: usize| {
-        for _ in 0..turns {
-            one.pass(200);
-            two.pass(200);
-            pass(one, two, false);
-            pass(two, one, false);
-        }
-    };
     let ada = one.join("cluster-ada", [1.0, 2.0], &guest());
     let bodies = pass(&mut one, &mut two, false);
     assert_eq!(
@@ -1535,6 +1729,21 @@ fn members_of_a_cluster_share_a_place() {
     pass(&mut two, &mut one, false);
     let told = one.told(&ada);
     assert_eq!((of(&told, "say").len(), &of(&told, "say")[0]["from"]), (1, &Json::Null));
+
+    // a tab whose connection was lost is back at the other member, while its old socket is there still: it is one person
+    let tab = "a3f20b11c9d8";
+    let old = two.join_tab("cluster-cid", tab, [7.0, 4.0], &guest());
+    both(&mut one, &mut two, 4);
+    assert_eq!(len(&snap(&one.told(&ada))["at"]), 1, "{tab}");
+    let new = one.join_tab("cluster-cid", tab, [8.0, 4.0], &guest());
+    both(&mut one, &mut two, 4);
+    let told = one.told(&ada);
+    let at = snap(&told)["at"].as_array().unwrap();
+    assert_eq!((at.len(), &at[0][1]), (1, &json!(800)), "{told:?}");
+    two.send(&old, &json!({ "room": "leave" }));
+    one.send(&new, &json!({ "room": "leave" }));
+    both(&mut one, &mut two, 6);
+    let _ = (one.told(&ada), two.told(&bob));
 
     // of two messages the later counts, whichever comes first
     two.stand(&bob, [4.0, 4.0]);

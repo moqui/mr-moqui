@@ -28,6 +28,7 @@ use moqui_core::context::ExecutionContextFactory;
 use moqui_core::notify::{self, TopicMessage, ROOM_PRESENCE};
 use serde_json::{json, Value as Json};
 
+use super::page::valid_tab;
 use super::rights::{Look, ZONES};
 use super::{figures, valid_place, Held, Limits, Person, Place, Said, Spot, Todo};
 
@@ -225,7 +226,7 @@ pub(super) fn post(factory: &Arc<ExecutionContextFactory>, posts: Vec<Post>) {
 fn person_json(person: &Person) -> Option<Json> {
     let spot = person.spot.filter(|_| person.shown)?;
     Some(json!({
-        "id": person.id, "user": &*person.user, "zone": &*person.zone, "veil": person.veil,
+        "id": person.id, "user": &*person.user, "tab": &*person.tab, "zone": &*person.zone, "veil": person.veil,
         "at": [spot.x, spot.z, spot.turn, spot.gait], "figure": person.look.figure, "status": person.look.status,
         "sees": person.sees.iter().map(|zone| &**zone).collect::<Vec<_>>(),
     }))
@@ -261,6 +262,7 @@ fn person_of(one: &Json, before: Option<&Person>, now: Instant) -> Option<Person
     Some(Person {
         id: number("id")?,
         user: Arc::from(text("user")?),
+        tab: Arc::from(text("tab").filter(|tab| valid_tab(tab)).unwrap_or_default()),
         look: match before {
             Some(before) if *before.look == look => Arc::clone(&before.look),
             _ => Arc::new(look),

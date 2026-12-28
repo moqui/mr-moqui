@@ -1833,7 +1833,7 @@ place and speaks on `moqui.webrootVue.notificationClient`, as `moqui.together` d
 ```js
 const client = moqui.webrootVue.notificationClient;   // null: no socket, so nobody else is seen
 let no = 0, inPlace = false;
-const join = () => client.send({ room: "join", place: "acme/hall", at: me.at, turn: me.turn, no: ++no });
+const join = () => client.send({ room: "join", place: "acme/hall", at: me.at, turn: me.turn, no: ++no, tab });   // tab: random, of this tab
 const stops = [
     client.registerListener("ALL", (message) => {
         if (message.place !== "acme/hall") return;
@@ -1856,6 +1856,8 @@ const leave = () => { stops.forEach((stop) => stop()); if (client.isOpen()) clie
 - **Ask `isOpen()` before each position.** `send` keeps what it cannot send, up to 200 messages, and a walk of 20 seconds would
   go out at the next open, before the join.
 - `room` is the first member of what is sent: the server knows the frame by it.
+- `tab` gives each tab of the user a figure of its own; without it all their pages are one. Keep it in `sessionStorage` only from `pagehide` to the
+  next load, with the time and for ten seconds at most, as a tab that is made as a copy of this one takes the storage with it.
 - A socket that opened again is in no place until the page joins again. After `left` with `refused`, `elsewhere` or `off` do
   not join again by yourself, and after `full` wait. A `left` that names another place than the page's is of a join that was not
   taken: the page is still in its place.
