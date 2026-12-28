@@ -604,7 +604,6 @@ feature("a call answered in one tab rings no more in the others, which may join;
         const callerLeft = as(A, "leave#Call", {callSessionId: id, callLegId: started.callLegId})
         const first = as(B, "answer#Call", {callSessionId: id, tab: TABS[1]})
         const late = as(B, "answer#Call", {callSessionId: id, tab: TABS[2]})
-        const direct = as(A, "get#Call", {callSessionId: id}).call.directPath
         const joined = as(B, "join#Call", {callSessionId: id, tab: TABS[2]})
         const two = as(A, "get#Call", {callSessionId: id}).call
         bound(B, id, first.callLegId)
@@ -615,7 +614,6 @@ feature("a call answered in one tab rings no more in the others, which may join;
         const stillIn = inCall(B)
         const leftAgain = as(B, "leave#Call", {callSessionId: id, callLegId: first.callLegId})
         const notTheirs = as(B, "leave#Call", {callSessionId: id, callLegId: second.callLegId})
-        // back on the direct path it does not go: the call stays where its media is
         const after = as(A, "get#Call", {callSessionId: id}).call
         const last = as(B, "leave#Call", {callSessionId: id, callLegId: joined.callLegId})
         const time = Number(log(id, B).durationSeconds)
@@ -627,14 +625,14 @@ feature("a call answered in one tab rings no more in the others, which may join;
         const b = as(A, "get#Call", {callSessionId: groupId}).call.participants.find(p => p.userId == B)
         const again = as(B, "join#Call", {callSessionId: groupId, tab: TABS[1]})
         as(A, "end#Call", {callSessionId: groupId})
-        return {callerLeft, first, late, direct, joined, two, left, stillIn, leftAgain, notTheirs, after, last, time, removed, b, again, gone: inCall(B)}
+        return {callerLeft, first, late, joined, two, left, stillIn, leftAgain, notTheirs, after, last, time, removed, b, again, gone: inCall(B)}
     },
-    then({callerLeft, first, late, direct, joined, two, left, stillIn, leftAgain, notTheirs, after, last, time, removed, b, again, gone}) {
+    then({callerLeft, first, late, joined, two, left, stillIn, leftAgain, notTheirs, after, last, time, removed, b, again, gone}) {
         callerLeft.call.status == "ringing"
         first.call.status == "active"
         late.reasonCode == "answeredElsewhere" && !late.callLegId
         joined.callLegId != first.callLegId
-        !two.directPath && !after.directPath
+        tabsOf(two, B) == ["9b7e", "c1d2"] && tabsOf(after, B) == [null]
         left.call.status == "active" && stillIn == "Y"
         leftAgain.repeated == true && leftAgain.errors == "" && notTheirs.reasonCode == "notFound"
         last.call.status == "ended" && gone == "N"
@@ -677,6 +675,11 @@ feature("a move takes the call from the tab it names, and the user's other tab s
         const one = as(B, "join#Call", {callSessionId: id, tab: TABS[1]})
         const two = as(B, "join#Call", {callSessionId: id, tab: TABS[2]})
         const foreign = as(B, "move#Call", {callSessionId: id, tab: TABS[3], fromLegId: started.callLegId})
+        // two moves on their way, one from each tab: a new one takes the place of that from the same leg, or to the same tab
+        const pending = [[one, TABS[3]], [two, TABS[4]], [one, "0a0b0c0d0e0f"], [one, TABS[4]]].map(([leg, tab]) => {
+            const {callLegId} = as(B, "move#Call", {callSessionId: id, tab, fromLegId: leg.callLegId})
+            return {callLegId, open: legs(id).filter(l => l.movedFromLegId && l.statusId == "ClsAnswered").map(l => l.callLegId).sort()}
+        })
         const moved = as(B, "move#Call", {callSessionId: id, tab: TABS[3], fromLegId: one.callLegId})
         sys(() => call("org.moqui.call.CallServices.note#MediaEvent", {callLegId: moved.callLegId, generation: bound(B, id, moved.callLegId), event: "connected"}))
         const after = legs(id)
@@ -687,10 +690,13 @@ feature("a move takes the call from the tab it names, and the user's other tab s
         as(B, "hold#OwnLeg", {callSessionId: id, callLegId: moved.callLegId})
         const bothHeld = as(A, "get#Call", {callSessionId: id}).call.participants.find(p => p.userId == B).onHold
         as(A, "end#Call", {callSessionId: id})
-        return {one, two, foreign, moved, after, view, oneHeld, bothHeld}
+        return {one, two, foreign, pending, moved, after, view, oneHeld, bothHeld}
     },
-    then({one, two, foreign, moved, after, view, oneHeld, bothHeld}) {
+    then({one, two, foreign, pending, moved, after, view, oneHeld, bothHeld}) {
         foreign.reasonCode == "notInCall"
+        pending[1].open == [pending[0].callLegId, pending[1].callLegId].sort()
+        pending[2].open == [pending[1].callLegId, pending[2].callLegId].sort()
+        pending[3].open == [pending[3].callLegId]
         moved.movedFromLegId == one.callLegId
         after.find(l => l.callLegId == one.callLegId).endReasonEnumId == "CerMoved"
         after.find(l => l.callLegId == two.callLegId).statusId == "ClsAnswered"
@@ -1635,10 +1641,17 @@ feature("a leg in the call gets its TURN servers with a credential of its own; n
         const mine = as(A, "get#IceServers", {callSessionId: started.callSessionId})
         const ringing = as(B, "get#IceServers", {callSessionId: started.callSessionId})
         const stranger = as(D, "get#IceServers", {callSessionId: started.callSessionId})
+        // with two tabs in the call, the leg the page names, and one of theirs only
+        const answered = as(B, "answer#Call", {callSessionId: started.callSessionId, tab: TABS[1]})
+        const second = as(B, "join#Call", {callSessionId: started.callSessionId, tab: TABS[2]})
+        const named = [answered, second, started].map(leg => as(B, "get#IceServers", {callSessionId: started.callSessionId, callLegId: leg.callLegId}))
         as(A, "end#Call", {callSessionId: started.callSessionId})
-        return {started, mine, ringing, stranger}
+        return {started, mine, ringing, stranger, answered, second, named}
     },
-    then({started, mine, ringing, stranger}) {
+    then({started, mine, ringing, stranger, answered, second, named}) {
+        named[0].iceServers[0].username.endsWith(":" + answered.callLegId)
+        named[1].iceServers[0].username.endsWith(":" + second.callLegId)
+        named[2].iceServers.length == 0 && named[2].reasonCode == "notAdmitted"
         mine.iceServers.length == 1
         mine.iceServers[0].urls.length == 2
         mine.iceServers[0].username.endsWith(":" + started.callLegId)

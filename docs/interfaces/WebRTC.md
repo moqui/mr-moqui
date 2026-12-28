@@ -660,9 +660,10 @@ between the edge node and a local media node is later work.
   prompt, the move's offer and push, and a declined call's quick text (sealed in an encrypted room).
   `cargo test -p moqui-host --lib notws::rtc`: a socket keeps its newest bindings, and the page's held call's.
 - `./moq test framework --spec Calls`: the tabs of one user (a leg each, four at most, one that lost its socket giving way; no
-  leg of another tab bound; four digits told, and only of two; leaving, holding and moving one; a removal of both), and
-  `CallRecording`: one answer to the notice for both. `WebrootCall`: the names, the sound, the people list, the call of two,
-  which leg is this tab's, the keys between tabs, and a join given up.
+  leg of another tab bound; four digits told, and only of two; the direct path left; leaving, holding and moving one; a removal
+  of both), `Transfer` and `CallQueue`: who transfers leaves with both, and an agent's wrap-up starts with the last, and
+  `CallRecording`, `CallTranscript`: one answer to the notice for both. `WebrootCall`: the names, the sound, the people list, the
+  call of two, which leg is this tab's, the bar and the lobby, the keys between tabs, and a join given up.
 - `./moq accept basic-comms --spec CallTabs` (acceptance): a user in two tabs and another person: both tiles there, each its own
   microphone and hand, a reload that keeps its leg, and one tab leaving while the other stays; and two tabs of one browser
   in an encrypted call, each decrypting the other and the other person.
