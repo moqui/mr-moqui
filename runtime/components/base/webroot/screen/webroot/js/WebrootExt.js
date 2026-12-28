@@ -134,22 +134,24 @@
     // file's typed keys, which the server resolves as the user in the screen that gets them (DocumentSources.js fileFor):
     // an opener offered here grants nothing.
     const files = {
-        // of the apps the user may open, one for a name, the current app's first, in sequence order
-        all() {
+        // of the apps the user may open, one for a name, the current app's first, in sequence order. With an extension, of
+        // those that take it: an app whose opener does not take the file hides no other's of the same name.
+        all(extension) {
             const shell = vm()
             const apps = (shell.shellData && shell.shellData.apps) || []
             const isCurrent = app => app.name === shell.currentAppName
             const found = new Map()
             for (const app of [...apps.filter(isCurrent), ...apps.filter(app => !isCurrent(app))])
                 for (const opener of (app.providers && app.providers.fileOpeners) || [])
-                    if (!found.has(opener.name)) found.set(opener.name, opener)
+                    if (!found.has(opener.name) && (!extension || (opener.extensions || []).includes(extension))) found.set(opener.name, opener)
             return [...found.values()].sort((a, b) => (a.sequence || 0) - (b.sequence || 0))
         },
         // those for a file of this name; none without a source
         openers(source, fileName) {
             const extension = extensionOf(fileName)
-            return source && extension ? files.all().filter(opener => (opener.extensions || []).includes(extension)) : []
+            return source && extension ? files.all(extension) : []
         },
+        // one by its name whatever it takes, to open with no file; for a file it is one of openers
         opener(name) {
             return files.all().find(opener => opener.name === name) || null
         },

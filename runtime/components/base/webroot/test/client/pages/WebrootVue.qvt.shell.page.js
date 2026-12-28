@@ -60,7 +60,7 @@ test("the openers of a file are those for its extension, one for a name, the cur
     const went = [];
     const vm = moqui.webrootVue = { currentAppName: "Insights", basePath: "/apps", linkBasePath: "/qapps", setUrl: (url) => went.push(url),
         shellData: { apps: [
-            { name: "Hub", providers: { fileOpeners: [opener("page", "Page", ["docx", "csv"], { sequence: 20 }), opener("sheet", "Hub/Sheet", ["csv", "xlsx"], { sequence: 5 })] } },
+            { name: "Hub", providers: { fileOpeners: [opener("page", "Page", ["docx", "csv"], { sequence: 20 }), opener("sheet", "Hub/Sheet", ["csv"], { sequence: 5 })] } },
             { name: "Old", providers: {} }, { name: "None" },
             { name: "Insights", providers: { fileOpeners: [opener("sheet", "Insights/Sheet?profileId=P", ["csv", "xlsx"], { sequence: 10 })] } }] } };
     try {
@@ -77,6 +77,8 @@ test("the openers of a file are those for its extension, one for a name, the cur
         assert.deepEqual(went, ["/qapps/Insights/Sheet?profileId=P&view=new&fileSource=" + encodeURIComponent(JSON.stringify(source)), "/qapps/Page"]);
         vm.currentAppName = "Hub";
         assert.deepEqual(labels(source, "rates.csv"), ["Hub/Sheet", "Page"]);
+        // the current app's does not take it, another app's of the same name does
+        assert.deepEqual(labels(source, "rates.xlsx"), ["Insights/Sheet?profileId=P"]);
         delete vm.shellData;
         assert.deepEqual(labels(source, "rates.csv"), []);
     } finally { moqui.webrootVue = before; }

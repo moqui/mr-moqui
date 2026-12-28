@@ -1994,9 +1994,10 @@ and a page's files.
 - **`<m-file-openers :source="source" :name="file.name">`** is a button with the menu, and with `as="items"` the menu's items
   for a `q-list`. It draws nothing when no opener takes the file. Attributes such as `label` or `round` go to the button. It
   emits `open` before the screen opens, so a host in a dialog closes that one first (no dialog opens over another).
-- **`moqui.files`**: `openers(source, fileName)` lists them, one for a name, the current app's first, in `sequence` order;
-  `opener(name)` is one by its name, or null; `open(opener, source, params)` opens it, with no `fileSource` when the source is
-  null (a screen that asks for the file itself).
+- **`moqui.files`**: `openers(source, fileName)` lists those that take the file, one for a name, the current app's first, in
+  `sequence` order; `opener(name)` is one by its name whatever it takes, or null, to open with no file (for a file, find it in
+  `openers`); `open(opener, source, params)` opens it, with no `fileSource` when the source is null (a screen that asks for the
+  file itself).
 - **A server screen** (the terminal's) lists them as links with `openersFor(fileSource, fileName)` of
   `component://framework/service/org/moqui/resource/FileOpeners.js`: `[{name, label, icon, url}]`.
 

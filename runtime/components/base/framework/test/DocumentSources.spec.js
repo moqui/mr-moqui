@@ -140,14 +140,19 @@ feature("a server screen's openers of a file are links with it, one for a name, 
         const opener = (name, url, extensions, sequence) => ({name, label: "Open in " + url, icon: null, url, extensions, dialog: false, sequence})
         const apps = [{name: "Hub", providers: {fileOpeners: [opener("page", "/qapps/Hub/Page", ["docx", "csv"], null), opener("sheet", "/qapps/Hub/Sheet", ["csv"], 5)]}},
             {name: "Insights", providers: {fileOpeners: [opener("sheet", "/qapps/Insights/Sheet?profileId=P", ["csv", "xlsx"], 5)]}}]
-        const sri = {getScreenUrlInfo: () => ({fullPathNameList: ["apps", "Insights", "Records"]}), getShellProviders: kind => (kind === "fileOpeners" ? {apps} : null)}
+        let current = "Insights"
+        const sri = {getScreenUrlInfo: () => ({fullPathNameList: ["apps", current, "Records"]}), getShellProviders: kind => (kind === "fileOpeners" ? {apps} : null)}
         const {openersFor} = runInContext(ec.resource.getLocationText("component://framework/service/org/moqui/resource/FileOpeners.js"), {sri})
         const files = [[key, "Rates.CSV"], [JSON.stringify(key), "plan.docx"], [key, "plan.zip"], [key, "docx"], [key, null], [null, "plan.docx"]]
-        return {urls: files.map(([source, name]) => openersFor(source, name).map(({url}) => url))}
+        const urls = files.map(([source, name]) => openersFor(source, name).map(({url}) => url))
+        current = "Hub"
+        return {urls, other: openersFor(key, "rates.xlsx").map(({url}) => url)}
     },
-    then({urls}) {
+    then({urls, other}) {
         const source = "fileSource=" + encodeURIComponent(JSON.stringify(key))
         urls == [["/qapps/Hub/Page?" + source, "/qapps/Insights/Sheet?profileId=P&" + source], ["/qapps/Hub/Page?" + source], [], [], [], []]
+        // the current app's does not take it, another app's of the same name does
+        other == ["/qapps/Insights/Sheet?profileId=P&" + source]
     }
 })
 
