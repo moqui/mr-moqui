@@ -367,6 +367,22 @@ fn a_book_is_a_page_or_one_for_each_chapter() {
     }
 }
 
+/// The page of contents may have more in it than the contents: only they are left out, and a heading over nothing else.
+#[test]
+fn a_page_of_contents_keeps_the_rest_of_its_text() {
+    let nav = r#"<h1>X</h1><nav epub:type="toc"><ol><li><a href="a.xhtml">All of it</a></li></ol></nav>"#;
+    for (rest, titled, text) in [("<p>The book</p>", "All of it", "# X\n\nThe book\n"), ("", "", "")] {
+        let parts: [(&str, &[u8]); 1] = [("OPS/a.xhtml", &chapter(&format!("{nav}{rest}")))];
+        let file = book(&[["a", "a.xhtml", XHTML, "nav"]], &["a"], &parts);
+        let made = convert("b.epub", "", &file, true, TIME).unwrap();
+        let [section] = &made.sections[..] else {
+            panic!("{made:?}")
+        };
+        assert_eq!((section.title.as_str(), section.markdown.as_str()), (titled, text));
+        assert!(made.notes.is_empty());
+    }
+}
+
 /// Read apart, a file gives what it gives here: its page, its pictures or its refusal.
 #[cfg(feature = "image")]
 #[test]
