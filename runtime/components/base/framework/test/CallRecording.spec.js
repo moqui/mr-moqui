@@ -407,6 +407,33 @@ feature("a person consents again five times in ten minutes; their withdrawal is 
     }
 })
 
+feature("who is in the call with two tabs answers the notice once, in either: the recording waits for both, and a withdrawal is of both", {
+    when() {
+        as(B, calls("join#Call"), {callSessionId: callId, tab: "a3f200000001"})
+        const beside = as(B, calls("join#Call"), {callSessionId: callId, tab: "9b7e00000002"})
+        as(B, calls("bind#Connection"), {callSessionId: callId, callLegId: beside.callLegId})
+        const state = () => { const {recording, myConsent} = as(B, "get#RecordingState", {callSessionId: callId}); return [recording.state, recording.pauseReason, myConsent.acknowledged, myConsent.withdrawn] }
+        const joined = state()
+        as(B, "ack#RecordingNotice", {callSessionId: callId})
+        const acked = state()
+        as(B, "withdraw#RecordingConsent", {callSessionId: callId})
+        const withdrawn = state()
+        // the tab that joined last leaves: the withdrawal is the person's, not that tab's
+        as(B, calls("leave#Call"), {callSessionId: callId, callLegId: beside.callLegId})
+        const oneLeft = state()
+        as(B, "ack#RecordingNotice", {callSessionId: callId})
+        return {beside, joined, acked, withdrawn, oneLeft, back: state()}
+    },
+    then({beside, joined, acked, withdrawn, oneLeft, back}) {
+        beside.errors == "" && !beside.repeated
+        joined == ["paused", "ack", false, false]
+        acked.slice(0, 1).concat(acked.slice(2)) == ["recording", true, false]
+        withdrawn == ["paused", "withdrawn", true, true]
+        oneLeft == ["paused", "withdrawn", true, true]
+        back[0] == "recording" && back[3] == false
+    }
+})
+
 feature("only the owner and the call's hosts read a recording: another user with the same segment gets not found", {
     when() {
         const segmentId = sys(() => Array.from(ec.entity.find(SEGMENT).condition("callRecordingId", recId).list())[0].callRecordingSegmentId)

@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     (calls@ring-seconds, 45) or canceled; the first answer wins (the session row is locked) and the other tabs hear it. Only
     a group call's host ends it for everyone; anyone else leaves. Repeated requests are safe: start#Call with the same
     idempotencyKey answers the same call, and answering, joining or leaving again answers the state as it is. Refusals
-    carry reasonCode (notFound, callEnded, notRinging, notAllowed, notAdmitted, legClosed, callFull, tooManyJoins, tooManyRooms,
+    carry reasonCode (notFound, callEnded, notRinging, notAllowed, notAdmitted, legClosed, callFull, tooManyTabs, answeredElsewhere, tooManyJoins, tooManyRooms,
     noCallee, mediaUnavailable, notSignedIn, notInCall; for end-to-end encrypted calls unsupportedClient, noCryptoDevice, callNotEncrypted,
     encryptedNoGuests, notEncrypted).
 
@@ -85,6 +85,7 @@ along with this software (see the LICENSE.md file). If not, see
                 (ChatDevice), which the others send their call keys to</description></parameter>
             <parameter name="scriptTransform" type="Boolean"><description>An end-to-end encrypted call: the browser has
                 RTCRtpScriptTransform, to SFrame-encrypt its media</description></parameter>
+            <parameter name="tab"><description>The tab the caller's page is in, as for join#Call</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="callSessionId"/>
@@ -98,8 +99,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- hemp: framework:process/MeetInCall -->
     <service verb="answer" noun="Call">
-        <description>Answer a call ringing for the current user. The first answer wins; a second (another tab)
-            answers the leg already in the call (repeated). An end-to-end encrypted call is answered only by a browser that
+        <description>Answer a call ringing for the current user. The first answer wins, and the ring ends in
+            the user's other tabs; a second answers the leg already in the call (repeated), but one whose tab is another is
+            refused (answeredElsewhere) and may join beside it (join#Call). An end-to-end encrypted call is answered only by a browser that
             can take part (scriptTransform and a crypto device of the user's, else unsupportedClient or noCryptoDevice,
             and the call rings on).</description>
         <in-parameters>
@@ -108,6 +110,7 @@ along with this software (see the LICENSE.md file). If not, see
                 (ChatDevice), which the others send their call keys to</description></parameter>
             <parameter name="scriptTransform" type="Boolean"><description>An end-to-end encrypted call: the browser has
                 RTCRtpScriptTransform, to SFrame-encrypt its media</description></parameter>
+            <parameter name="tab"><description>The tab of the page that answers, as for join#Call</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="callLegId"/>
@@ -136,13 +139,19 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="join" noun="Call">
         <description>Join a call: one ringing for the user is answered; a group call of a room the user is a member of
             is joined with a new leg. A removed user cannot come back. An end-to-end encrypted call is joined only
-            by a browser that can take part, as for answer#Call.</description>
+            by a browser that can take part, as for answer#Call. With a tab, each tab of a user is a leg of its own: the one
+            this tab has in the call is answered (repeated, a reload), else one of theirs that says no tab and has no socket,
+            else a new one beside the user's others, which stay. Four at most: those whose socket is lost leave first, and
+            then it is refused (tooManyTabs). Without a tab a user who is in the call is answered with their newest leg.</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
             <parameter name="cryptoDeviceId"><description>An end-to-end encrypted call (W8): the browser's crypto device
                 (ChatDevice), which the others send their call keys to</description></parameter>
             <parameter name="scriptTransform" type="Boolean"><description>An end-to-end encrypted call: the browser has
                 RTCRtpScriptTransform, to SFrame-encrypt its media</description></parameter>
+            <parameter name="tab"><description>The browser tab the page is in, by the random digits it has
+                for it (moqui.tab): 8 to 32 small hexadecimal digits, and anything else is none. The leg keeps it while it is
+                open; others are told its first four digits, and only of a user in the call with more than one tab</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="callLegId"/>
@@ -188,7 +197,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="move" noun="Call">
         <description>Move to this device (plans/archive/Comms-Messaging.md §8.3 item 6): the user, in the call on another device or
             tab, takes it here. A new browser leg of theirs joins the call (movedFromLegId names the leg it moves from), and
-            their other legs leave once its media is connected (note#MediaEvent), so the others hear no gap; the pushes are
+            that leg leaves once its media is connected (note#MediaEvent), so the others hear no gap, and no other leg of the
+            user's leaves with it; the pushes are
             moving, then legMoved. notInCall for a user who is not in the call (join#Call is theirs). An end-to-end
             encrypted call is taken only by a browser that can take part, as for join#Call.</description>
         <in-parameters>
@@ -196,6 +206,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="cryptoDeviceId"><description>An end-to-end encrypted call: the browser's crypto device</description></parameter>
             <parameter name="scriptTransform" type="Boolean"><description>An end-to-end encrypted call: the browser has
                 RTCRtpScriptTransform</description></parameter>
+            <parameter name="fromLegId"><description>The leg to move from, where the user is in the call with more than one tab;
+                without it their newest</description></parameter>
+            <parameter name="tab"><description>The tab the call is taken to, as for join#Call</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="callLegId"/>
@@ -742,7 +755,10 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The ICE servers for the current user's leg in the call, for its RTCPeerConnection: the TURN servers of
             the call's media node and any external ones (media-server/turn-server@external-urls), with a short-lived credential for this leg
             (media-server/turn-server@credential-hours, 4). Only for a leg that is admitted and in the call; empty when no TURN is set up.</description>
-        <in-parameters><parameter name="callSessionId" required="true"/></in-parameters>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="callLegId"><description>The user's leg the servers are for; without it their newest</description></parameter>
+        </in-parameters>
         <out-parameters><parameter name="iceServers" type="List"/><parameter name="reasonCode"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('iceServers', context))</script></actions>
     </service>

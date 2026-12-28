@@ -221,6 +221,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="movedFromLegId" type="id"><description>"Move to this device" (move#Call, plans/archive/Comms-Messaging.md §8.3
             item 6): the user's leg this one takes the call from; that leg leaves once this one's media is
             connected.</description></field>
+        <field name="tabId" type="text-short"><description>The browser tab a web leg is in, by the random digits its page says
+            (moqui.tab, join#Call): each tab of a user is a leg of its own. Only while the leg is open, and told to nobody but
+            for its first four digits, where the user is in the call with more than one tab.</description></field>
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one" related="moqui.call.CallParticipant" short-alias="participant"/>
         <relationship type="one" title="CallLegType" related="moqui.basic.Enumeration" short-alias="legType">

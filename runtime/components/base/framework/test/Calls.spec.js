@@ -522,6 +522,155 @@ feature("a move that never bound does not keep a direct call going once the pers
     }
 })
 
+// Each tab of a user is a leg of its own (join#Call tab): the whole id is the user's page's and the server's, the others are told four digits
+const TABS = ["a3f200000001", "9b7e00000002", "c1d200000003", "d4e500000004", "e6f700000005"]
+const callRoom = (members) => {
+    ec.user.internalLoginUser("calls.spec.a")
+    const {chatRoomId} = sys(() => call("org.moqui.chat.ChatServices.create#Room",
+        {roomTypeEnumId: "CrtPrivate", roomName: "Calls spec tabs", memberUserIdList: members}))
+    return as(A, "start#Call", {chatRoomId, tab: TABS[0]})
+}
+const bound = (userId, callSessionId, callLegId) => as(userId, "bind#Connection", {callSessionId, callLegId}).generation
+const tabsOf = (view, userId) => view.participants.find(p => p.userId == userId).legs.filter(l => l.status == "answered").map(l => l.tab ?? null).sort()
+
+feature("each tab of a user is a leg of its own in a call, four at most, and only its first digits are told, only where there are two", {
+    when() {
+        const started = callRoom([B, C])
+        const id = started.callSessionId
+        const one = as(B, "join#Call", {callSessionId: id, tab: TABS[1]})
+        bound(B, id, one.callLegId)
+        const alone = as(A, "get#Call", {callSessionId: id}).call
+        const reload = as(B, "join#Call", {callSessionId: id, tab: TABS[1]})
+        const two = as(B, "join#Call", {callSessionId: id, tab: TABS[2]})
+        const both = as(A, "get#Call", {callSessionId: id}).call
+        const noTab = as(B, "join#Call", {callSessionId: id})
+        const badTab = as(B, "join#Call", {callSessionId: id, tab: "Not hex, 1234"})
+        // a third and a fourth; a fifth is refused while every one has its socket, and takes the place of one that lost it
+        const more = [TABS[3], TABS[4]].map(tab => as(B, "join#Call", {callSessionId: id, tab}))
+        const generations = [two, ...more].map(leg => bound(B, id, leg.callLegId))
+        const fifth = as(B, "join#Call", {callSessionId: id, tab: "0a0b0c0d0e0f"})
+        sys(() => call("org.moqui.call.CallServices.release#Connection", {callLegId: two.callLegId, generation: generations[0]}))
+        const inPlace = as(B, "join#Call", {callSessionId: id, tab: "0a0b0c0d0e0f"})
+        const rows = legs(id)
+        const seen = JSON.stringify([started, alone, both, as(A, "get#Call", {callSessionId: id}), as(B, "get#Call", {callSessionId: id})])
+        as(A, "end#Call", {callSessionId: id})
+        return {one, alone, reload, two, both, noTab, badTab, more, fifth, inPlace, rows, seen, after: legs(id)}
+    },
+    then({one, alone, reload, two, both, noTab, badTab, more, fifth, inPlace, rows, seen, after}) {
+        tabsOf(alone, B) == [null]
+        reload.repeated == true && reload.callLegId == one.callLegId
+        !two.repeated && two.callLegId != one.callLegId
+        tabsOf(both, B) == ["9b7e", "c1d2"] && tabsOf(both, A) == [null]
+        noTab.repeated == true && noTab.callLegId == two.callLegId
+        badTab.repeated == true && badTab.callLegId == two.callLegId
+        more.every(leg => leg.callLegId && !leg.repeated)
+        fifth.reasonCode == "tooManyTabs" && fifth.errors.includes("four tabs")
+        inPlace.callLegId && !inPlace.reasonCode
+        rows.find(l => l.callLegId == two.callLegId).statusId == "ClsLeft"
+        rows.find(l => l.callLegId == one.callLegId).tabId == TABS[1]
+        TABS.every(tab => !seen.includes(tab)) && !seen.includes("tabId")
+        after.every(l => l.tabId == null)
+    }
+})
+
+feature("a leg of another tab is never a tab's own; one without a tab and a socket is taken over", {
+    when() {
+        const started = callRoom([B])
+        const id = started.callSessionId
+        // opened by a form or an older page: no tab. While a socket has it another tab is beside it, and then it is that tab's
+        const older = as(B, "join#Call", {callSessionId: id})
+        const generation = bound(B, id, older.callLegId)
+        const beside = as(B, "join#Call", {callSessionId: id, tab: TABS[1]})
+        sys(() => call("org.moqui.call.CallServices.release#Connection", {callLegId: older.callLegId, generation}))
+        const claimed = as(B, "join#Call", {callSessionId: id, tab: TABS[2]})
+        // that of a tab which lost its socket is still its own: it may be on its way back
+        const third = as(B, "join#Call", {callSessionId: id, tab: TABS[3]})
+        as(A, "end#Call", {callSessionId: id})
+        return {older, beside, claimed, third}
+    },
+    then({older, beside, claimed, third}) {
+        beside.callLegId != older.callLegId
+        claimed.callLegId == older.callLegId && claimed.repeated == true
+        ![older.callLegId, beside.callLegId].includes(third.callLegId)
+    }
+})
+
+feature("a call answered in one tab rings no more in the others, which may join; leaving one stays in with the other, a removal takes both", {
+    when() {
+        const started = as(A, "start#Call", {calleeUserIdList: [B], tab: TABS[0]})
+        const id = started.callSessionId
+        const second = as(A, "join#Call", {callSessionId: id, tab: TABS[3]})
+        bound(A, id, second.callLegId)
+        const callerLeft = as(A, "leave#Call", {callSessionId: id, callLegId: started.callLegId})
+        const first = as(B, "answer#Call", {callSessionId: id, tab: TABS[1]})
+        const late = as(B, "answer#Call", {callSessionId: id, tab: TABS[2]})
+        const direct = as(A, "get#Call", {callSessionId: id}).call.directPath
+        const joined = as(B, "join#Call", {callSessionId: id, tab: TABS[2]})
+        const two = as(A, "get#Call", {callSessionId: id}).call
+        bound(B, id, first.callLegId)
+        bound(B, id, joined.callLegId)
+        age(LEG, {callLegId: first.callLegId}, "answeredDate", 60000)
+        age(LEG, {callLegId: joined.callLegId}, "answeredDate", 40000)
+        const left = as(B, "leave#Call", {callSessionId: id, callLegId: first.callLegId})
+        const stillIn = inCall(B)
+        // back on the direct path it does not go: the call stays where its media is
+        const after = as(A, "get#Call", {callSessionId: id}).call
+        const last = as(B, "leave#Call", {callSessionId: id, callLegId: joined.callLegId})
+        const time = Number(log(id, B).durationSeconds)
+        const group = callRoom([B])
+        const groupId = group.callSessionId
+        for (const tab of [TABS[1], TABS[2]]) as(B, "join#Call", {callSessionId: groupId, tab})
+        const removed = as(A, "remove#Participant", {callSessionId: groupId,
+            callParticipantId: group.call.participants.find(p => p.userId == B)?.callParticipantId || as(A, "get#Call", {callSessionId: groupId}).call.participants.find(p => p.userId == B).callParticipantId})
+        const b = as(A, "get#Call", {callSessionId: groupId}).call.participants.find(p => p.userId == B)
+        const again = as(B, "join#Call", {callSessionId: groupId, tab: TABS[1]})
+        as(A, "end#Call", {callSessionId: groupId})
+        return {callerLeft, first, late, direct, joined, two, left, stillIn, after, last, time, removed, b, again, gone: inCall(B)}
+    },
+    then({callerLeft, first, late, direct, joined, two, left, stillIn, after, last, time, removed, b, again, gone}) {
+        callerLeft.call.status == "ringing"
+        first.call.status == "active"
+        late.reasonCode == "answeredElsewhere" && !late.callLegId
+        joined.callLegId != first.callLegId
+        !two.directPath && !after.directPath
+        left.call.status == "active" && stillIn == "Y"
+        last.call.status == "ended" && gone == "N"
+        time >= 60 && time < 70
+        removed.errors == ""
+        b.inCall == false && b.legs.every(l => l.status == "left")
+        again.reasonCode == "notFound" && !again.callLegId
+    }
+})
+
+feature("a move takes the call from the tab it names, and the user's other tab stays in it", {
+    when() {
+        const started = callRoom([B])
+        const id = started.callSessionId
+        const one = as(B, "join#Call", {callSessionId: id, tab: TABS[1]})
+        const two = as(B, "join#Call", {callSessionId: id, tab: TABS[2]})
+        const foreign = as(B, "move#Call", {callSessionId: id, tab: TABS[3], fromLegId: started.callLegId})
+        const moved = as(B, "move#Call", {callSessionId: id, tab: TABS[3], fromLegId: one.callLegId})
+        sys(() => call("org.moqui.call.CallServices.note#MediaEvent", {callLegId: moved.callLegId, generation: bound(B, id, moved.callLegId), event: "connected"}))
+        const after = legs(id)
+        const view = as(A, "get#Call", {callSessionId: id}).call
+        // on hold with one tab, in the call with the other
+        as(B, "hold#OwnLeg", {callSessionId: id, callLegId: two.callLegId})
+        const oneHeld = as(A, "get#Call", {callSessionId: id}).call.participants.find(p => p.userId == B).onHold
+        as(B, "hold#OwnLeg", {callSessionId: id, callLegId: moved.callLegId})
+        const bothHeld = as(A, "get#Call", {callSessionId: id}).call.participants.find(p => p.userId == B).onHold
+        as(A, "end#Call", {callSessionId: id})
+        return {one, two, foreign, moved, after, view, oneHeld, bothHeld}
+    },
+    then({one, two, foreign, moved, after, view, oneHeld, bothHeld}) {
+        foreign.reasonCode == "notInCall"
+        moved.movedFromLegId == one.callLegId
+        after.find(l => l.callLegId == one.callLegId).endReasonEnumId == "CerMoved"
+        after.find(l => l.callLegId == two.callLegId).statusId == "ClsAnswered"
+        tabsOf(view, B) == ["c1d2", "d4e5"]
+        oneHeld == false && bothHeld == true
+    }
+})
+
 feature("a call whose media server stopped ends with that reason", {
     when() {
         const started = as(A, "start#Call", {calleeUserIdList: [B]})
@@ -1038,7 +1187,7 @@ feature("each user's history has their outcome of each call, and missed calls co
         const missedBefore = as(C, "count#MissedCalls")
         const cMissed = as(C, "find#Calls", {outcome: "missed"})
         const aPlaced = as(A, "find#Calls", {outcome: "placed", pageSize: 3})
-        const bAll = as(B, "find#Calls", {})
+        const bAll = as(B, "find#Calls", {pageSize: 50})
         const marked = as(C, "mark#MissedSeen")
         const missedAfter = as(C, "count#MissedCalls")
         return {missedBefore, cMissed, aPlaced, bAll, marked, missedAfter}

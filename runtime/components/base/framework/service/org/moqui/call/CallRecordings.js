@@ -250,9 +250,11 @@ function otherPartyLegs(leg) {
 
 /** Whether the leg's person withdrew and consented again as often as they may for now: each resumes the recording in a new period. */
 function consentedTooOften(recording, leg) {
-  return find(CONSENT_HISTORY).condition('callRecordingId', recording.callRecordingId)
+  const again = find(CONSENT_HISTORY).condition('callRecordingId', recording.callRecordingId)
     .condition('callLegId', 'in', otherPartyLegs(leg).concat(leg.callLegId))
-    .condition('withdrawnDate', '>=', new Date(nowMs() - CONSENTS_AGAIN_MS)).count() >= MAX_CONSENTS_AGAIN
+    .condition('withdrawnDate', '>=', new Date(nowMs() - CONSENTS_AGAIN_MS)).selectField('withdrawnDate').list()
+  // an answer goes for every leg they are in the call with, so it counts once
+  return new Set(Array.from(again).map((row) => ms(row.withdrawnDate))).size >= MAX_CONSENTS_AGAIN
 }
 
 /**
@@ -334,7 +336,7 @@ function lockSession(callSessionId) {
 
 /**
  * Who is asking, and their leg: a guest by credential, or the signed-in user. A call they cannot see is "not found".
- * {session, userId, leg} or {refusal}.
+ * {session, userId, leg, legs}, or {refusal}: legs are all those the user is in the call with (a tab each, join#Call), leg the newest.
  */
 function caller(p, lock) {
   if (p.credential) {
@@ -345,7 +347,8 @@ function caller(p, lock) {
     }
     const session = lock ? lockSession(guest.callSessionId) : one(SESSION, { callSessionId: guest.callSessionId })
     const leg = guest.callLegId ? one(LEG, { callLegId: guest.callLegId }) : null
-    return { session, userId: null, leg: leg?.statusId === 'ClsAnswered' ? leg : null }
+    const legs = leg?.statusId === 'ClsAnswered' ? [leg] : []
+    return { session, userId: null, leg: legs[0] || null, legs }
   }
   const me = ec.user.userId
   if (!me) return { refusal: refuse('notSignedIn', 'Sign in to use calls') }
@@ -354,7 +357,7 @@ function caller(p, lock) {
   const participant = one(PARTICIPANT, { callSessionId: session.callSessionId, userId: me })
   const legs = participant ? rows(LEG, { callParticipantId: participant.callParticipantId, statusId: 'ClsAnswered' }) : []
   legs.sort((a, b) => (ms(b.answeredDate) || 0) - (ms(a.answeredDate) || 0))
-  return { session, userId: me, leg: legs[0] || null }
+  return { session, userId: me, leg: legs[0] || null, legs }
 }
 
 // ---------- operations ----------
@@ -364,14 +367,15 @@ function state(p) {
   const who = caller(p, false)
   if (who.refusal) return who.refusal
   const recording = activeRecording(who.session.callSessionId)
-  const consent = recording && who.leg ? currentConsent(recording.callRecordingId, who.leg.callLegId) : null
+  // of all their legs: acknowledged only when each is, as the recording waits for each
+  const consents = recording ? who.legs.map((leg) => currentConsent(recording.callRecordingId, leg.callLegId)).filter((c) => c) : []
   return {
     enabled: pol.enabled, ackRequired: pol.ackRequired,
     canRecord: pol.enabled && !!who.userId && who.session.statusId === 'CssActive' && isHost(who.session, who.userId) && !encrypted(who.session),
     encrypted: encrypted(who.session),
     recording: viewFor(recording, who),
-    myConsent: consent ? { noticed: true, ackRequired: consent.ackRequired === 'Y', acknowledged: !!consent.ackDate,
-      withdrawn: !!consent.withdrawnDate } : null,
+    myConsent: consents.length ? { noticed: true, ackRequired: consents[0].ackRequired === 'Y', acknowledged: consents.every((c) => c.ackDate),
+      withdrawn: consents.some((c) => c.withdrawnDate) } : null,
   }
 }
 
@@ -407,7 +411,7 @@ function start(p) {
   }, true, null, null)
   recording.create()
   const mine = caller({ callSessionId: session.callSessionId }, false).leg
-  for (const leg of currentLegs(session.callSessionId)) notice(recording, leg, mine?.callLegId === leg.callLegId)
+  for (const leg of currentLegs(session.callSessionId)) notice(recording, leg, !!mine && mine.callParticipantId === leg.callParticipantId)
   // a recording held at its start (an acknowledgement missing) has recorded nothing: its first resume is period 1
   const want = wanted(recording)
   if (want.statusId === 'CrsPaused') {
@@ -476,24 +480,25 @@ function resume(p) {
   return { recording: recordingView(recording) }
 }
 
-/** The caller's leg, its consent row and the recording going, for ack and withdraw. */
+/** The caller's leg, the consent rows of all their legs and the recording going, for ack and withdraw: an answer is the person's, whichever tab they give it in. */
 function myNotice(p) {
   const who = caller(p, true)
   if (who.refusal) return who
   const recording = activeRecording(who.session.callSessionId)
   if (!recording) return { refusal: refuse('notRecording', 'The call is not being recorded') }
   if (!who.leg) return { refusal: refuse('notInCall', 'You are not in this call') }
-  return { who, recording, leg: who.leg, consent: notice(recording, who.leg, false) }
+  return { who, recording, leg: who.leg, consents: who.legs.map((leg) => notice(recording, leg, false)) }
 }
 
 function ack(p) {
   const got = myNotice(p)
   if (got.refusal) return got.refusal
-  if (got.consent.ackDate && !got.consent.withdrawnDate) return { recording: viewFor(got.recording, got.who) }
-  if (got.consent.withdrawnDate && consentedTooOften(got.recording, got.leg)) {
+  const open = got.consents.filter((consent) => !consent.ackDate || consent.withdrawnDate)
+  if (!open.length) return { recording: viewFor(got.recording, got.who) }
+  if (open.some((consent) => consent.withdrawnDate) && consentedTooOften(got.recording, got.leg)) {
     return refuse('tooManyChanges', 'You changed your consent many times: wait a few minutes to consent again')
   }
-  acknowledge(got.consent, 'CamClick')
+  for (const consent of open) acknowledge(consent, 'CamClick')
   settle(got.recording)
   return { recording: viewFor(got.recording, got.who) }
 }
@@ -502,9 +507,9 @@ function withdraw(p) {
   const got = myNotice(p)
   if (got.refusal) return got.refusal
   // the row keeps its notice and acknowledgement; a withdrawal already made stays as it was
-  if (!got.consent.withdrawnDate) {
-    got.consent.set('withdrawnDate', ec.user.nowTimestamp)
-    got.consent.update()
+  for (const consent of got.consents.filter((one) => !one.withdrawnDate)) {
+    consent.set('withdrawnDate', ec.user.nowTimestamp)
+    consent.update()
   }
   settle(got.recording)
   return { recording: viewFor(got.recording, got.who) }

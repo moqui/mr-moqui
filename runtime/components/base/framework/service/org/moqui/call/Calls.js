@@ -57,6 +57,8 @@ const NEVER_CONNECTED_MS = 120000
 const MEDIA_NODE_STALE_MS = 60000
 /** The most people a call rings. */
 const MAX_INVITEES = 50
+/** The most browser legs a user has in a call, a tab each (join#Call). */
+const MAX_TABS = 4
 /** The most rooms get#RoomCalls answers at once. */
 const MAX_ROOM_CALLS = 100
 /** The most guests who join by one link in a minute (calls@guest-joins-per-minute, 20 by default). */
@@ -72,6 +74,10 @@ const {find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('co
 const isDeviceLeg = (leg) => leg.legTypeEnumId === 'CltSipDevice'
 /** A user's own leg in a browser: not a phone's (V4) nor a number dialed for them (V3), nor a native screen share's. */
 const isTabLeg = (leg) => !isDeviceLeg(leg) && !['CltPstn', 'CltScreen', 'CltAgent', 'CltBrowser'].includes(leg.legTypeEnumId)
+/** The id a page says its browser tab has (moqui.tab): 8 to 32 small hexadecimal digits; null for anything else, as for a page that says none. */
+const tabOf = (value) => (/^[0-9a-f]{8,32}$/.test(String(value ?? '')) ? String(value) : null)
+/** What others are told of a leg's tab, where a user is in a call with more than one: its first four digits. */
+const tabLabel = (leg) => (leg.tabId ? String(leg.tabId).slice(0, 4) : null)
 /** A voice agent's leg (join#AgentLeg): its media is the media node's own, not a socket's. */
 const isAgentLeg = (leg) => leg.legTypeEnumId === 'CltAgent'
 /** The Assist presenter's call tab (join#BrowserLeg, plans/archive/Assist-Presenter.md §2.4): publish-only, never a person in the call. */
@@ -351,9 +357,13 @@ function view(session, forUserId) {
   let myLeg = null
   const list = participants.map((p) => {
     const own = legs.filter((leg) => leg.callParticipantId === p.callParticipantId)
+    const inIt = own.filter((leg) => leg.statusId === 'ClsAnswered' && !isScreenLeg(leg) && !isBrowserLeg(leg))
+    // in the call with more than one tab: each of those legs says which (tab), and only then
+    const pages = inIt.filter(isTabLeg)
+    const tabInfo = (leg) => pages.length > 1 && pages.includes(leg) ? { tab: tabLabel(leg) } : {}
     if (forUserId && p.userId === forUserId) {
       // the user's leg in a browser: a phone's leg is the SIP engine's, never one a tab answers or joins; the newest
-      // answered one while a move to another device goes on
+      // answered one. The view is one for all of the user's tabs: a page that has a tab goes by its own leg (join#Call)
       const tabs = own.filter(isTabLeg)
       myLeg = newestFirst(tabs.filter((leg) => leg.statusId === 'ClsAnswered'))[0] || tabs.find((leg) => leg.statusId === 'ClsOffered') ||
         tabs[tabs.length - 1] || null
@@ -365,7 +375,7 @@ function view(session, forUserId) {
       role: p.roleEnumId === 'CprHost' ? 'host' : p.roleEnumId === 'CprGuest' ? 'guest' : 'member',
       identity: IDENTITY_CODES[p.identityKindEnumId] || 'local',
       admission: ADMISSION_CODES[p.admissionStatusId] || null,
-      inCall: own.some((leg) => leg.statusId === 'ClsAnswered' && !isScreenLeg(leg) && !isBrowserLeg(leg)),
+      inCall: inIt.length > 0,
       agent: own.some(isAgentLeg),
       // Assist in calls (D39): a member the host switched on directs Assist; a host always does
       assistDirector: p.assistDirector === 'Y',
@@ -374,8 +384,9 @@ function view(session, forUserId) {
       legs: own.map((leg) => Object.assign({ callLegId: leg.callLegId, status: LEG_CODES[leg.statusId] || null,
         type: LEG_TYPE_CODES[leg.legTypeEnumId] || 'web', held: !!leg.heldDate && leg.statusId === 'ClsAnswered',
         live: live.has(leg.callLegId), movedFromLegId: leg.movedFromLegId || null,
-        screenOfLegId: leg.screenOfLegId || null }, keyInfo(leg))),
-      onHold: own.some((leg) => leg.heldDate && leg.statusId === 'ClsAnswered'),
+        screenOfLegId: leg.screenOfLegId || null }, tabInfo(leg), keyInfo(leg))),
+      // on hold with every leg: who holds the call in one tab may be in it in another
+      onHold: inIt.length > 0 && inIt.every((leg) => leg.heldDate),
     }
   })
   // V5: the call's transfer going on, for its controls
@@ -440,7 +451,7 @@ function pushState(session, action, extra) {
 }
 
 /** The actions of pushState after which as many people are in the call as before: the room is told nothing. */
-const COUNT_KEPT = new Set(['shareMode', 'rekey', 'held', 'resumed', 'relayed', 'moving', 'legMoved', 'screenLeg', 'screenEnded',
+const COUNT_KEPT = new Set(['shareMode', 'rekey', 'tab', 'held', 'resumed', 'relayed', 'moving', 'legMoved', 'screenLeg', 'screenEnded',
   'presenterLeft', 'guestWaiting', 'denied', 'declined', 'timedOut'])
 
 /**
@@ -640,6 +651,19 @@ function seconds(from, to) {
   return start && end && end > start ? Math.round((end - start) / 1000) : 0
 }
 
+/** The seconds somebody was in a call with these legs, those that closed: a time they were in it with two of them counts once. */
+function timeIn(legs) {
+  const times = legs.map((leg) => [ms(leg.answeredDate), ms(leg.leftDate)]).filter(([from, thru]) => from && thru && thru > from)
+    .sort((a, b) => a[0] - b[0])
+  let total = 0
+  let until = 0
+  for (const [from, thru] of times) {
+    total += Math.max(0, thru - Math.max(from, until))
+    until = Math.max(until, thru)
+  }
+  return Math.round(total / 1000)
+}
+
 /** The call's meeting-board grants are asked again once this commits (CollabServices.recheck#MeetingBoards). */
 function recheckBoards(callSessionId) {
   if (!ec.factory.hasFeature('collab')) return
@@ -653,7 +677,8 @@ function closeLeg(leg, status, reason) {
   if (isScreenLeg(leg) && one(LEG, { callLegId: leg.callLegId })?.statusId === 'ClsLeft') return
   const now = ec.user.nowTimestamp
   const wasAnswered = leg.statusId === 'ClsAnswered'
-  leg.setFields({ statusId: status, endReasonEnumId: reason || leg.endReasonEnumId || null, leftDate: now },
+  // which tab it was is of nobody's interest once it closed
+  leg.setFields({ statusId: status, endReasonEnumId: reason || leg.endReasonEnumId || null, leftDate: now, tabId: null },
     true, null, null)
   leg.update()
   recheckBoards(leg.callSessionId)
@@ -664,11 +689,10 @@ function closeLeg(leg, status, reason) {
   if (wasAnswered) {
     const participant = one(PARTICIPANT, { callParticipantId: leg.callParticipantId })
     if (participant?.userId) {
-      const log = one(USER_LOG, { callSessionId: leg.callSessionId, userId: participant.userId })
-      const total = Number(log?.durationSeconds || 0) + seconds(leg.answeredDate, now)
-      setLog(leg.callSessionId, participant.userId, { durationSeconds: total })
-      // V5: an agent who answered a queue call goes into the queue's wrap-up
-      if (find(QUEUE_ENTRY).condition('callSessionId', leg.callSessionId).condition('statusId', 'CqeAnswered')
+      const theirs = rows(LEG, { callParticipantId: participant.callParticipantId }).filter((other) => !isScreenLeg(other))
+      setLog(leg.callSessionId, participant.userId, { durationSeconds: timeIn(theirs) })
+      // V5: an agent who answered a queue call goes into the queue's wrap-up, once no leg of theirs is in it
+      if (!theirs.some((other) => other.statusId === 'ClsAnswered') && find(QUEUE_ENTRY).condition('callSessionId', leg.callSessionId).condition('statusId', 'CqeAnswered')
         .condition('answeredUserId', participant.userId).count()) {
         v5('CallQueues', 'legClosed', { callSessionId: leg.callSessionId, userId: participant.userId })
       }
@@ -809,6 +833,65 @@ function answeredLegOfMine(session, userId, callLegId) {
   const mine = legOfMine(session, userId, ['ClsAnswered'])
   if (!callLegId || !mine.participant) return mine.leg
   return rows(LEG, { callParticipantId: mine.participant.callParticipantId, callLegId, statusId: 'ClsAnswered' }).find(isTabLeg) || null
+}
+
+/** The answered browser legs of a participant, the newest first: a tab each. */
+function tabLegs(participant) {
+  return participant ? newestFirst(rows(LEG, { callParticipantId: participant.callParticipantId, statusId: 'ClsAnswered' }).filter(isTabLeg)) : []
+}
+
+/** Whether a socket holds the leg now. */
+function hasSocket(leg) {
+  const since = nowMs() - HEARTBEAT_STALE_MS
+  return rows(CONNECTION, { callLegId: leg.callLegId, statusId: 'CcsActive' }).some((conn) => (ms(conn.lastHeartbeatDate) || 0) >= since)
+}
+
+/** The leg is of this tab from now on, and no other leg of its user in the call is. */
+function setTab(leg, tab) {
+  if (!tab || leg.tabId === tab) return
+  for (const other of rows(LEG, { callParticipantId: leg.callParticipantId, tabId: tab })) {
+    if (other.callLegId === leg.callLegId) continue
+    other.set('tabId', null)
+    other.update()
+  }
+  leg.set('tabId', tab)
+  leg.update()
+}
+
+/**
+ * The user's answered leg that is the tab's: the one it had (a reload), else one no page has, which says no tab and holds no
+ * socket (a call started or opened by a form, or the page of an older client that is gone): it is the tab's from now on. Null
+ * for none: a leg of another tab is never this one's, whether that is there now or not, or one page would take the
+ * connection from the other.
+ */
+function legOfTab(session, participant, tab) {
+  const legs = tabLegs(participant)
+  const own = legs.find((leg) => leg.tabId === tab)
+  if (own) return own
+  const free = legs.find((leg) => !leg.tabId && !hasSocket(leg))
+  if (!free) return null
+  setTab(free, tab)
+  // the others tell it from the user's other legs
+  if (legs.length > 1) {
+    bump(session)
+    session.update()
+    pushState(session, 'tab', { callLegId: free.callLegId })
+  }
+  return free
+}
+
+/** Makes room for one more leg of a user who is in the call with as many tabs as may be: those whose socket is lost leave. Whether there is. */
+function roomForTab(session, participant) {
+  const legs = tabLegs(participant)
+  for (const leg of legs.slice().reverse()) {
+    if (legs.length < MAX_TABS) break
+    // one on hold is kept without its socket, and one that never had any may be on its way
+    if (leg.heldDate || hasSocket(leg) || !rows(CONNECTION, { callLegId: leg.callLegId }).length) continue
+    closeLeg(leg, 'ClsLeft', 'CerConnectionLost')
+    mediaControl(session, { action: 'closeLeg', callLegId: leg.callLegId })
+    legs.splice(legs.indexOf(leg), 1)
+  }
+  return legs.length < MAX_TABS
 }
 
 function answeredLegCount(callSessionId) {
@@ -1090,8 +1173,7 @@ function registerDevice(p) {
   if (!session || !canSee(session, me)) return refuse('notFound', 'Call not found')
   if (session.statusId === 'CssEnded') return refuse('callEnded', 'The call has ended')
   if (!isE2ee(session)) return refuse('notEncrypted', 'This call is not end-to-end encrypted')
-  const mine = legOfMine(session, me, ['ClsAnswered'])
-  const leg = mine.leg && (!p.callLegId || mine.leg.callLegId === p.callLegId) ? mine.leg : null
+  const leg = answeredLegOfMine(session, me, p.callLegId || null)
   if (!leg) return refuse('notFound', 'Call not found')
   const refusal = e2eeClientRefusal(p, me)
   if (refusal) return refusal
@@ -1268,6 +1350,7 @@ function start(p) {
   session.create()
   const host = makeParticipant(session, me, 'CprHost', 'CasAdmitted')
   const myLeg = makeLeg(session, host, 'ClsAnswered')
+  setTab(myLeg, tabOf(p.tab))
   if (e2ee && p.cryptoDeviceId) setLegDevice(session, myLeg, p.cryptoDeviceId)
   setLog(session.callSessionId, me, { roleEnumId: 'CurCaller', outcomeEnumId: 'CuoPlaced', logDate: now })
   for (const userId of invitees) {
@@ -1417,8 +1500,15 @@ function answer(p) {
   const session = me && p.callSessionId ? lockSession(p.callSessionId) : null
   if (!session || !canSee(session, me)) return refuse('notFound', 'Call not found')
   if (session.statusId === 'CssEnded') return refuse('callEnded', 'The call has ended')
-  const answered = legOfMine(session, me, ['ClsAnswered'])
-  if (answered.leg) return { callLegId: answered.leg.callLegId, call: view(session, me), repeated: true }
+  const tab = tabOf(p.tab)
+  const mine = participantOf(session.callSessionId, me)
+  const answered = tabLegs(mine)
+  if (answered.length) {
+    const leg = tab ? legOfTab(session, mine, tab) : answered[0]
+    // the first answer wins: another tab may join after (join#Call)
+    if (!leg) return refuse('answeredElsewhere', 'You answered this call in another tab')
+    return { callLegId: leg.callLegId, call: view(session, me), repeated: true }
+  }
   const offered = legOfMine(session, me, ['ClsOffered'])
   if (!offered.leg) return refuse('notRinging', 'This call is not ringing for you')
   // W8: a browser that cannot take part in an encrypted call does not answer it (the ring goes on for the user's others)
@@ -1429,6 +1519,7 @@ function answer(p) {
   const now = ec.user.nowTimestamp
   offered.leg.setFields({ statusId: 'ClsAnswered', answeredDate: now }, true, null, null)
   offered.leg.update()
+  setTab(offered.leg, tab)
   if (isE2ee(session)) setLegDevice(session, offered.leg, p.cryptoDeviceId)
   offered.participant.setFields({ admissionStatusId: 'CasAdmitted', admittedDate: now }, true, null, null)
   offered.participant.update()
@@ -1495,11 +1586,14 @@ function join(p) {
   const session = me && p.callSessionId ? lockSession(p.callSessionId) : null
   if (!session || !canSee(session, me)) return refuse('notFound', 'Call not found')
   if (session.statusId === 'CssEnded') return refuse('callEnded', 'The call has ended')
-  const answered = legOfMine(session, me, ['ClsAnswered'])
-  if (answered.leg) return { callLegId: answered.leg.callLegId, call: view(session, me), repeated: true }
-  const offered = legOfMine(session, me, ['ClsOffered'])
-  if (offered.leg) return answer(p)
+  const tab = tabOf(p.tab)
   let participant = participantOf(session.callSessionId, me)
+  const answered = tabLegs(participant)
+  const mine = tab ? legOfTab(session, participant, tab) : answered[0]
+  if (mine) return { callLegId: mine.callLegId, call: view(session, me), repeated: true }
+  // the user is in the call already, in another tab: this one is a leg beside it
+  const beside = answered.length > 0
+  if (!beside && legOfMine(session, me, ['ClsOffered']).leg) return answer(p)
   if (participant && ['CasRevoked', 'CasDenied'].includes(participant.admissionStatusId) && !participant.leftRoomDate) {
     return refuse('notAllowed', 'You were removed from this call')
   }
@@ -1513,6 +1607,9 @@ function join(p) {
     const refusal = e2eeClientRefusal(p, me)
     if (refusal) return refusal
   }
+  if (beside && !roomForTab(session, participant)) {
+    return refuse('tooManyTabs', 'You are in this call in four tabs already: leave it in one of them first')
+  }
   const now = ec.user.nowTimestamp
   if (participant) {
     participant.setFields({ admissionStatusId: 'CasAdmitted', admittedDate: participant.admittedDate || now,
@@ -1521,11 +1618,15 @@ function join(p) {
   } else {
     participant = makeParticipant(session, me, owner ? 'CprHost' : 'CprMember', 'CasAdmitted')
   }
+  // three pages are no direct path: the call stays on the media server, as after a third person
+  if (beside && directPath(session, legsOf(session.callSessionId), participantsOf(session.callSessionId))) session.set('relayedDate', now)
   const leg = makeLeg(session, participant, 'ClsAnswered')
+  setTab(leg, tab)
   if (isE2ee(session) && !deferred) setLegDevice(session, leg, p.cryptoDeviceId)
-  setLog(session.callSessionId, me, Object.assign({ outcomeEnumId: 'CuoAnswered' },
+  // one more tab of somebody who is in it answers nothing
+  if (!beside) setLog(session.callSessionId, me, Object.assign({ outcomeEnumId: 'CuoAnswered' },
     one(USER_LOG, { callSessionId: session.callSessionId, userId: me }) ? {} : { roleEnumId: 'CurCallee', logDate: now }))
-  if (session.statusId === 'CssRinging') session.setFields({ statusId: 'CssActive', answeredDate: now }, true, null, null)
+  if (!beside && session.statusId === 'CssRinging') session.setFields({ statusId: 'CssActive', answeredDate: now }, true, null, null)
   bump(session)
   session.update()
   pushState(session, 'joined', { joinedBy: me })
@@ -1560,7 +1661,8 @@ function leave(p) {
 
 /**
  * A leg leaves; the call ends with its last leg, or a ringing direct call when its caller hangs up. A direct call goes on
- * while the one who left has another leg in it (a move to another device that did not connect, move#Call).
+ * while the one who left has another leg in it (another tab, join#Call; a move to another device that did not connect, move#Call),
+ * and so does the ring of who calls.
  */
 function leaveLeg(session, leg, reason, userId) {
   closeLeg(leg, 'ClsLeft', reason)
@@ -1588,7 +1690,7 @@ function leaveLeg(session, leg, reason, userId) {
   // another device that never bound (move#Call)
   const stillIn = rows(LEG, { callParticipantId: leg.callParticipantId, statusId: 'ClsAnswered' })
     .filter((other) => !isScreenLeg(other)).some((other) => !!other.joinedDate || !!other.heldDate || rows(CONNECTION, { callLegId: other.callLegId, statusId: 'CcsActive' }).length > 0)
-  if (session.statusId === 'CssRinging') {
+  if (session.statusId === 'CssRinging' && !stillIn) {
     endSession(session, 'CerCanceled')
   } else if ((session.kindEnumId === 'CskDirect' && !stillIn) || (remaining === 0 && !farEndWaits(session.callSessionId)) ||
     (session.kindEnumId === 'CskPhone' && phoneCallOver(session))) {
@@ -1618,8 +1720,8 @@ function end(p) {
 /**
  * move#Call, "Move to this device" (plans/archive/Comms-Messaging.md §8.3 item 6): the user, in the call on another device or
  * tab, takes it to this one. A new browser leg of the same participant joins the call, answered, and names the leg it
- * moves from; that leg (and any other of the user's) leaves only once the new one's media is connected (note#MediaEvent
- * connected, finishMove), so the others hear no gap. An encrypted call is taken only by a browser that can take part, as
+ * moves from (fromLegId, else the newest of theirs); that leg, and no other of the user's, leaves only once the new one's media
+ * is connected (note#MediaEvent connected, finishMove), so the others hear no gap. An encrypted call is taken only by a browser that can take part, as
  * for join#Call; the new leg gets its own key index, and the roster's change rotates the keys. A call on the direct path
  * stays there (directPath allows the new leg beside the one it moves from): the new leg binds direct, the other page
  * connects to it while its connection to the old leg goes on, and the new leg's `connected` peer frame is its media event.
@@ -1630,11 +1732,12 @@ function move(p) {
   if (!session || !canSee(session, me)) return refuse('notFound', 'Call not found')
   if (session.statusId === 'CssEnded') return refuse('callEnded', 'The call has ended')
   const participant = participantOf(session.callSessionId, me)
-  const answered = participant ? newestFirst(rows(LEG, { callParticipantId: participant.callParticipantId, statusId: 'ClsAnswered' })
-    .filter(isTabLeg)) : []
-  // one move at a time: a move that has not connected yet is replaced by this one, and moves from the user's real leg
-  const pending = answered.filter((other) => other.movedFromLegId && !other.joinedDate)
-  const from = answered.find((other) => !pending.includes(other))
+  const answered = tabLegs(participant)
+  const tab = tabOf(p.tab)
+  const isPending = (other) => other.movedFromLegId && !other.joinedDate
+  const from = answered.find((other) => !isPending(other) && (!p.fromLegId || other.callLegId === p.fromLegId))
+  // one move of a leg at a time: one that has not connected yet is replaced by this one, and moves from the user's real leg
+  const pending = answered.filter((other) => isPending(other) && (other.movedFromLegId === from?.callLegId || (tab && other.tabId === tab)))
   if (!from) return refuse('notInCall', 'You are not in this call: join it instead')
   if (isE2ee(session)) {
     const refusal = e2eeClientRefusal(p, me)
@@ -1647,6 +1750,7 @@ function move(p) {
   const leg = makeLeg(session, participant, 'ClsAnswered')
   leg.set('movedFromLegId', from.callLegId)
   leg.update()
+  setTab(leg, tab)
   if (isE2ee(session)) setLegDevice(session, leg, p.cryptoDeviceId)
   bump(session)
   session.update()
@@ -1702,8 +1806,8 @@ function addScreenLeg(p) {
 }
 
 /**
- * The media of a leg that moves the call (move#Call) connected: the user's other browser legs in the call leave, their
- * pages hear legMoved (and the media node's ended), and the call goes on with the new one.
+ * The media of a leg that moves the call (move#Call) connected: the leg it moves from leaves, its page hears legMoved (and the
+ * media node's ended), and the call goes on with the new one. The user's other tabs stay in it.
  */
 function finishMove(callLegId) {
   const first = one(LEG, { callLegId })
@@ -1712,7 +1816,7 @@ function finishMove(callLegId) {
   const leg = one(LEG, { callLegId })
   if (leg.statusId !== 'ClsAnswered') return
   const others = rows(LEG, { callParticipantId: leg.callParticipantId, statusId: 'ClsAnswered' })
-    .filter((other) => other.callLegId !== leg.callLegId && isTabLeg(other))
+    .filter((other) => other.callLegId === leg.movedFromLegId && isTabLeg(other))
   if (!others.length) return
   for (const other of others) {
     closeLeg(other, 'ClsLeft', 'CerMoved')
@@ -2821,9 +2925,9 @@ function iceServers(p) {
   const me = currentUser()
   const session = me && p.callSessionId ? one(SESSION, { callSessionId: p.callSessionId }) : null
   if (!session || !canSee(session, me) || session.statusId === 'CssEnded') return refuse('notFound', 'Call not found')
-  const mine = legOfMine(session, me, ['ClsAnswered'])
-  if (!mine.leg || mine.participant.admissionStatusId !== 'CasAdmitted') return { iceServers: [], reasonCode: 'notAdmitted' }
-  return iceServersOf(session, mine.leg)
+  const leg = answeredLegOfMine(session, me, p.callLegId || null)
+  if (!leg || participantOf(session.callSessionId, me).admissionStatusId !== 'CasAdmitted') return { iceServers: [], reasonCode: 'notAdmitted' }
+  return iceServersOf(session, leg)
 }
 
 function guestIceServers(p) {
@@ -3439,17 +3543,20 @@ function closePhoneLeg(p) {
 }
 
 /**
- * Internal (CallTransfers.js): the transferring user's leg leaves (CerTransferred): a tab's, or a phone's, which the
- * engine hangs up. The call goes on with its far end while the transfer's target rings or a queue holds it.
+ * Internal (CallTransfers.js): the transferring user leaves (CerTransferred), with this leg and those of their tabs: a tab's,
+ * or a phone's, which the engine hangs up. The call goes on with its far end while the transfer's target rings or a queue holds it.
  */
 function transferLeave(p) {
   const leg = p.callLegId ? one(LEG, { callLegId: p.callLegId }) : null
   const session = leg ? lockSession(leg.callSessionId) : null
   if (!session || leg.statusId !== 'ClsAnswered') return {}
-  if (isDeviceLeg(leg)) sipLegControl(session, leg.callLegId, 'hangup')
-  else mediaControl(session, { action: 'closeLeg', callLegId: leg.callLegId })
   const participant = one(PARTICIPANT, { callParticipantId: leg.callParticipantId })
-  closeLeg(leg, 'ClsLeft', 'CerTransferred')
+  // who gives the call away is out of it with their other tabs too
+  for (const theirs of [leg].concat(tabLegs(participant).filter((other) => other.callLegId !== leg.callLegId))) {
+    if (isDeviceLeg(theirs)) sipLegControl(session, theirs.callLegId, 'hangup')
+    else mediaControl(session, { action: 'closeLeg', callLegId: theirs.callLegId })
+    closeLeg(theirs, 'ClsLeft', 'CerTransferred')
+  }
   const userId = participant?.userId || null
   if (session.kindEnumId === 'CskPhone' ? phoneCallOver(session) : answeredLegCount(session.callSessionId) === 0) {
     endSession(session, 'CerTransferred')

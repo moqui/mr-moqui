@@ -452,11 +452,11 @@ function getState({ callSessionId }) {
   // the Keep a transcript switch: a host, where captions may be on (§2.9)
   const transcriptAllowed = mayStart && host
   const row = one(CAPTIONS, { callSessionId })
-  const leg = current.transcript ? myLeg(session, userId) : null
+  const consents = current.transcript && row ? myLegs(session, userId).map((leg) => currentConsent(row, leg.callLegId)).filter((c) => c) : []
   return {
     captions: Object.assign({ allowed: mayStart, assistAllowed, transcriptAllowed }, current),
     assistLooks: ec.resource.script('component://framework/service/org/moqui/call/CallAssistLook.js').taken(callSessionId),
-    myTranscriptConsent: leg && row ? consentView(currentConsent(row, leg.callLegId)) : null,
+    myTranscriptConsent: consentView(consents),
     reasonCode: reasonCode || (mayStart ? null : 'notAllowed'),
   }
 }
@@ -533,12 +533,12 @@ function personLegs(callSessionId) {
     .filter((leg) => !['CltBrowser', 'CltAgent'].includes(leg.legTypeEnumId))
 }
 
-/** The user's most recent answered leg of the call. */
-function myLeg(session, userId) {
+/** The user's answered legs of the call, the most recent first: a tab each (join#Call). */
+function myLegs(session, userId) {
   const participant = userId ? one(PARTICIPANT, { callSessionId: session.callSessionId, userId }) : null
-  if (!participant) return null
+  if (!participant) return []
   return Array.from(find(LEG).condition({ callParticipantId: participant.callParticipantId, statusId: 'ClsAnswered' })
-    .orderBy('-answeredDate').limit(1).list())[0] || null
+    .orderBy('-answeredDate').list())
 }
 
 /** The leg's notice of the transcript turned on now (the row's transcriptStartedDate). */
@@ -548,9 +548,10 @@ function currentConsent(row, callLegId) {
     transcriptStartedDate: row.transcriptStartedDate }).limit(1).list())[0] || null
 }
 
-function consentView(consent) {
-  return consent ? { noticed: true, ackRequired: consent.ackRequired === 'Y', acknowledged: !!consent.ackDate,
-    withdrawn: !!consent.withdrawnDate } : null
+/** What a person answered, of the consents of all their legs: acknowledged only when each is, as the transcript waits for each. */
+function consentView(consents) {
+  return consents.length ? { noticed: true, ackRequired: consents[0].ackRequired === 'Y', acknowledged: consents.every((c) => c.ackDate),
+    withdrawn: consents.some((c) => c.withdrawnDate) } : null
 }
 
 /**
@@ -571,9 +572,10 @@ function partyLegIds(leg) {
 
 /** Whether the leg's person withdrew and consented again as often as they may for now (as CallRecordings.js). */
 function consentedTooOften(leg) {
-  return find(TRANSCRIPT_CONSENT_HISTORY).condition({ noticeKindEnumId: 'CnkTranscript', callSessionId: leg.callSessionId })
+  const again = find(TRANSCRIPT_CONSENT_HISTORY).condition({ noticeKindEnumId: 'CnkTranscript', callSessionId: leg.callSessionId })
     .condition('callLegId', 'in', partyLegIds(leg)).condition('withdrawnDate', '>=', new Date(ms(ec.user.nowTimestamp) - CONSENTS_AGAIN_MS))
-    .count() >= MAX_CONSENTS_AGAIN
+    .selectField('withdrawnDate').list()
+  return new Set(Array.from(again).map((row) => ms(row.withdrawnDate))).size >= MAX_CONSENTS_AGAIN
 }
 
 /**
@@ -663,8 +665,8 @@ function startTranscriptAs(session, userId) {
   row.setFields({ transcriptOn: 'Y', transcriptUserId: userId, transcriptStartedDate: ec.user.nowTimestamp,
     transcriptAckRequired: transcriptAckRequired() ? 'Y' : 'N', transcriptPauseReason: null }, true, null, null)
   row.update()
-  const mine = myLeg(session, userId)
-  for (const leg of personLegs(session.callSessionId)) transcriptConsent(row, leg, mine?.callLegId === leg.callLegId)
+  const mine = new Set(myLegs(session, userId).map((leg) => leg.callLegId))
+  for (const leg of personLegs(session.callSessionId)) transcriptConsent(row, leg, mine.has(leg.callLegId))
   settleTranscript(row)
   tellTranscript(session, row)
   return { repeated: false }
@@ -696,30 +698,31 @@ function stopTranscript({ callSessionId }) {
 }
 
 /**
- * Who answers a transcript's notice, and their leg: a guest by its page's credential, or the signed-in user in the
- * call. { session, leg, row } or { refusal }.
+ * Who answers a transcript's notice, and their legs: a guest by its page's credential, or the signed-in user in the
+ * call, whose answer in one tab is theirs in every other. { session, legs, row } or { refusal }.
  */
 function answering(p) {
   let session = null
-  let leg = null
+  let legs = []
   if (p.credential) {
     const guest = ec.service.sync().name('org.moqui.call.CallServices.get#GuestState').parameter('credential', p.credential)
       .disableAuthz().call() || {}
     ec.message.clearErrors()
     if (guest.admission !== 'admitted' || !guest.callSessionId) return { refusal: refuse('notFound', 'Call not found') }
     session = find(SESSION).condition('callSessionId', guest.callSessionId).forUpdate(true).one()
-    leg = guest.callLegId ? one(LEG, { callLegId: guest.callLegId }) : null
+    legs = [guest.callLegId ? one(LEG, { callLegId: guest.callLegId }) : null]
   } else {
     const userId = ec.user.userId
     if (!userId) return { refusal: refuse('notSignedIn', 'Sign in to use calls') }
     session = p.callSessionId ? find(SESSION).condition('callSessionId', p.callSessionId).forUpdate(true).one() : null
     if (!session || !inCall(session, userId)) return { refusal: refuse('notFound', 'Call not found') }
-    leg = myLeg(session, userId)
+    legs = myLegs(session, userId)
   }
-  if (!session || !leg || leg.statusId !== 'ClsAnswered') return { refusal: refuse('notInCall', 'You are not in this call') }
+  legs = legs.filter((leg) => leg?.statusId === 'ClsAnswered')
+  if (!session || !legs.length) return { refusal: refuse('notInCall', 'You are not in this call') }
   const row = one(CAPTIONS, { callSessionId: session.callSessionId })
   if (!row || row.captionsOn !== 'Y' || row.transcriptOn !== 'Y') return { refusal: refuse('notKept', 'No transcript is kept of this call') }
-  return { session, leg, row }
+  return { session, legs, row }
 }
 
 /** The leg acknowledges (CamClick or CamDtmf); an earlier answer it replaces after a withdrawal is kept as history. */
@@ -742,26 +745,26 @@ function acknowledgeTranscript(consent, method) {
 function ackTranscript(p) {
   const got = answering(p)
   if (got.refusal) return got.refusal
-  const consent = transcriptConsent(got.row, got.leg, false)
-  if (consent.withdrawnDate && consentedTooOften(got.leg)) {
+  const consents = got.legs.map((leg) => transcriptConsent(got.row, leg, false))
+  if (consents.some((consent) => consent.withdrawnDate) && consentedTooOften(got.legs[0])) {
     return refuse('tooManyChanges', 'You changed your consent many times: wait a few minutes to consent again')
   }
-  if (!consent.ackDate || consent.withdrawnDate) acknowledgeTranscript(consent, 'CamClick')
+  for (const consent of consents) if (!consent.ackDate || consent.withdrawnDate) acknowledgeTranscript(consent, 'CamClick')
   if (settleTranscript(got.row)) tellTranscript(got.session, got.row)
-  return { transcript: transcriptNotice(got.row), myConsent: consentView(consent) }
+  return { transcript: transcriptNotice(got.row), myConsent: consentView(consents) }
 }
 
 /** withdraw#TranscriptConsent: a leg withdraws its consent; nothing is kept while it is in the call. */
 function withdrawTranscript(p) {
   const got = answering(p)
   if (got.refusal) return got.refusal
-  const consent = transcriptConsent(got.row, got.leg, false)
-  if (!consent.withdrawnDate) {
+  const consents = got.legs.map((leg) => transcriptConsent(got.row, leg, false))
+  for (const consent of consents.filter((one) => !one.withdrawnDate)) {
     consent.set('withdrawnDate', ec.user.nowTimestamp)
     consent.update()
   }
   if (settleTranscript(got.row)) tellTranscript(got.session, got.row)
-  return { transcript: transcriptNotice(got.row), myConsent: consentView(consent) }
+  return { transcript: transcriptNotice(got.row), myConsent: consentView(consents) }
 }
 
 /**
