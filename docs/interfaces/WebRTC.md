@@ -212,6 +212,42 @@ items 4's picture-in-picture, 5 and the native call screen, are later). The user
 - **Terminal.** `CallTui` shows a person on hold; the rest needs the call's media or (a message to an encrypted room)
   its encryption, so it is the browser's.
 
+## Voices in a place
+
+People in a [place](../tools/Comms.md#voices-in-a-place) of a component hear each other without a call. Their sound goes over the same
+UDP and ICE-TCP ports as the calls', and nothing else is shared: it has an engine of its own (`crates/moqui-rtc/src/voices.rs`) on a thread of its own
+(`crates/moqui-host/src/rtc/place_voices.rs`), so **nothing of a call reaches it**. The engine has no way to take a voice out or to
+put one in: no recording, captions, agent or phone leg, no video, no data channel, no relay to another node, and no row or event of it is
+written.
+
+- **One connection a page**, its line, which the page offers: one `m=audio` that is `sendonly`, for the microphone, and eight that are
+  `recvonly`. Any other offer is refused before it is parsed. Opus alone, without RED; another voice on a line, or the microphone going on or off, changes no SDP.
+- **Eight slots.** Of those a page may hear, the nearest who talk have one; who falls silent keeps it until another needs it. The page is told whose voice is on
+  each before the first packet of it, and a slot that somebody else had within the last second is quiet for 200 ms between the two. The time stamps run on over the change.
+- **It fails closed.** The rooms of the notification socket tell the engine all of who hears whom at each change and once a second. A frame goes on only when its
+  speaker speaks, the listener hears the speaker, and the speaker lets the listener hear. A line that is not told of is closed; without word for three seconds nobody
+  hears anybody, and after ten all lines are closed. Who listens is let in only once the speaker's page answered a ping sent after the card that says so.
+- **The driver of the calls** hands on what is a line's, and what no leg takes. A STUN check names the connection it is for, so it goes there wherever it came
+  from. Everything else goes by its address, which is that of whose check came from there **first**, a line or a leg, until none came for 30 seconds: nobody takes what
+  another sends by a check of their own with a forged source. It protects no address that was forged before its owner's first check. A line keeps the eight addresses
+  it was checked from last, and is closed after 512 checks from others. What waits for the thread is bounded; a voice that waited 60 ms is dropped, a datagram of a call never for one.
+  A failure of the thread closes the lines, which come back, and leaves the calls.
+- **Limits:** 150 packets a second of a line, 400 bytes a frame, SDP of 64 KiB, and the settings `room-voice-people` and `room-voice-lines`.
+- **ICE:** each line has a TURN credential of its own, as a leg has, revoked at this server's TURN when the line ends.
+- **Kept:** nothing. The log has at most "the voices of a place failed" with a code, and the one number, `moqui.rtc.voices.dropped`, counts datagrams.
+
+What it takes, the engine on a thread of its own in a release build on an Apple M1 Pro that had other work, every line talking and sent eight voices, beside a call
+of four that lost no frame in any of these:
+
+| Lines | Of a core | Datagrams sent | |
+| --- | --- | --- | --- |
+| 50 | 36% | 21,000/s, 21 Mbit/s | |
+| 100 | 59% | 42,000/s, 42 Mbit/s | |
+| 150 | 82% | 63,000/s, 63 Mbit/s | |
+| 200 | 97% | 80,000/s, 80 Mbit/s | as much as one core does: words come late, and are dropped |
+
+It is a server where all talk at once: a line that is silent, or hears nobody, costs next to nothing. Linux was not measured.
+
 ## On a bad network
 
 What keeps a call going on a mobile network (plans/archive/Comms-Messaging.md §8.3 items 8 to 14). The in-memory tests that
@@ -555,7 +591,9 @@ With `media-server@cascade-enabled` (off by default; set it on every node) a cal
 - **Calls across nodes merge** (`merge#Calls`): without cascading they are refused (`differentNodes`).
 
 The relay link uses the media ports of both nodes (`media-server@port`): the leg node sends from its port to the origin's
-public address, so the nodes must reach each other's media port. It carries no TCP or TURN fallback and does not share
+public address, so the nodes must reach each other's media port. Two nodes have as many links as rooms they share, all on
+those two ports, so each datagram of a link starts with a byte that nothing else on the port has (0xF0) and the link's id
+(8 bytes): it goes to that link, and never by its address to another or to a leg. It carries no TCP or TURN fallback and does not share
 out a bandwidth estimate: the link between servers is not a browser's last mile.
 
 The choice of one peer per room and leg node, beside one peer for every pair of legs or a single link per node pair:
@@ -637,7 +675,10 @@ between the edge node and a local media node is later work.
   node, and a recording made on the edge node whose segments reach the local node. About 6 seconds.
 - `cargo test -p moqui-rtc`: the media gate on an in-memory network with simulated time. It covers two and five parties,
   simulcast layers following the bandwidth estimate, audio only below the floor, renegotiation both ways and glare, ICE
-  restart, ICE-TCP, generations, and media taken out and put in.
+  restart, ICE-TCP, generations, media taken out and put in, and whose the datagrams from an address are
+  (`sfu::address_tests`: checks with a forged source, a phone that moves, too many addresses).
+- `cargo test -p moqui-rtc --lib voices`, `cargo test -p moqui-host --lib -- room:: place_voices` and `cargo test -p moqui-host --test it notws_room`: the voices of a
+  place: who is sent whose on the in-memory network, who may sound where, and two pages that talk over a real server until one blocks the other.
 - `cargo test -p moqui-host --test it rtc::`: a direct call on a real server, with str0m peers on loopback UDP signaling
   through `/notws`, a later one told who is muted and whose hand is up, and the push of a room's call; and a guest on
   `/callws`: a bad credential refused, media both ways, another leg's frames refused, and revoking the link ending it.
@@ -650,7 +691,8 @@ between the edge node and a local media node is later work.
   provider keeps out (the example gallery's); `--spec SipDevice` rings a phone registered with another node.
   `./moq test mr-boss --spec CallTarget`: IronStone's provider, another organization's user refused with the same calls
   that reach a user of a shared party. `--spec CallCaptions` logs the captions notice per leg, a late joiner's too.
-- `cargo test -p moqui-rtc sfu::relay_tests`: two SFUs on the in-memory network: media both ways over one link, a track
+- `cargo test -p moqui-rtc sfu::relay_tests`: two SFUs on the in-memory network: media both ways over one link, many
+  rooms linked between the same two nodes, a link taking only its own datagrams, a track
   crossing once in the layers up to the highest wanted (a layer change at the leg node, nothing wanted), a leg node's
   tracks reaching the origin's taps in every layer, the caps refusing a link, a lost link reported and replaced (an old
   link's message dropped), the link closed when the leg node's last leg leaves or the room ends, an audio-only tap
@@ -658,7 +700,7 @@ between the edge node and a local media node is later work.
   unreachable.
 - `cargo test -p moqui-host --test it rtc::cascade`: two servers of one cluster on one test database, the second in a
   child process of the test binary (the media driver and the socket bindings are process globals, and its loss is a real
-  kill): media both ways between a leg on each, their hands in one order, a layer change at the leg node, and the leg node lost ending only its
+  kill): media both ways between a leg on each, another call on the same two nodes meanwhile, their hands in one order, a layer change at the leg node, and the leg node lost ending only its
   leg.
 - `cargo test -p moqui-host --lib rtc::captions`: captions with a fake transcriber on simulated time: speaker and chunk
   order with answers out of order, a timeout, backpressure with its gap, silence making nothing, and a provider that

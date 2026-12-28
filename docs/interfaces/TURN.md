@@ -173,6 +173,10 @@ With the deny-all and allow-one rule, coturn relays to nothing but the media nod
 coturn has no hook for Moqui's leg revocation. A coturn credential lasts until `media-server/turn-server@credential-hours`, so keep that
 short. A revoked leg's media still stops at the SFU, which drops the peer.
 
+**coturn's log says who was connected.** For each session it writes the credential's username, which ends in the id of the call's leg or of
+the line of a [voice in a place](WebRTC.md#voices-in-a-place), with the browser's address and the times. This server keeps nothing of who was
+in a place or had a line there, and beside the sign-ins such a log can say it. `no-stdout-log` with `log-file=/dev/null` turns it off.
+
 ## Checks
 
 - TURN: `cargo test -p moqui-rtc turn::` covers:

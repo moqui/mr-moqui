@@ -39,6 +39,7 @@
 //!   ([`crate::user::no_models_around`]).
 //! - `find#OutsideRooms` names the rooms of a list that agents keep out of ([`rooms_without_agents`]): those people from
 //!   outside the organization are in or get, and those a guarded account is in.
+//! - `forget#UserNames` of `org.moqui.ui.WatchServices`, for a block written or lifted.
 //!
 //! An external user: `check#RecordVisible` answers false for them before any hook is asked (so no record room is read,
 //! joined or mentioned into, and no records drive folder is reached, whatever the app says), and `push#Signal` drops
@@ -67,7 +68,30 @@ pub(in crate::service) fn register(
     rust_service!(map, get_guarded_users)?;
     rust_service!(map, find_outside_rooms)?;
     rust_service!(map, get_refused_users_as)?;
+    rust_service!(map, forget_user_names)?;
     Ok(())
+}
+
+/// `forget#UserNames`: what the two users are told of each other is asked anew ([`crate::watch::names::forget`]), once the
+/// caller's transaction commits, and at once for what it reads meanwhile.
+fn forget_user_names(
+    parameters: &BTreeMap<String, Value>,
+    facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let (Some(one), Some(other)) = (text(parameters, "userId"), text(parameters, "otherUserId")) else {
+        return Ok(BTreeMap::new());
+    };
+    let forget = move || crate::watch::names::forget(&one, &other);
+    match facade.default_transactions() {
+        Ok(tx) if tx.in_transaction() => {
+            forget();
+            if let Err(err) = tx.on_commit(forget) {
+                tracing::warn!("Could not wait for the commit to forget what two users are told of each other: {err}");
+            }
+        }
+        _ => forget(),
+    }
+    Ok(BTreeMap::new())
 }
 
 /// The topics a chat push may go out on: a room's events and signals, a user's room list, and presence.

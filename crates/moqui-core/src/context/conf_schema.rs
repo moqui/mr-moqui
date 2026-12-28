@@ -281,6 +281,9 @@ pub static CATALOG: &[Unit] = &[
                 ("room-people", Class::Live),
                 ("room-frame-bytes", Class::Live),
                 ("room-moves-per-second", Class::Live),
+                ("room-voices", Class::Live),
+                ("room-voice-people", Class::Live),
+                ("room-voice-lines", Class::Live),
             ]),
             keyed("response-header", &["type", "name"], Class::Live),
             // the listener's limits are read when it starts

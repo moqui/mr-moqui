@@ -43,7 +43,7 @@ org.moqui.agent.LocalModelServices: bind#LocalModel confirm#LocalModelScript cre
 org.moqui.agent.McpOAuthServices: clean#McpOAuth decide#Authorize delete#McpOAuthClient revoke#McpOAuthGrant show#Authorize
 org.moqui.agent.PresenterServices: ask#Presenter cancel#PresenterRequest decide#PresenterAsk drop#PresenterRequest grant#PresenterDirector legLeft#Presenter pause#PresenterSession raise#PresenterCap rebound#Presenter request#Presenter resume#PresenterSession revoke#PresenterDirector signIn#Presenter stageFreed#Presenter stageLost#Presenter update#PresenterSession
 org.moqui.call.CallCaptionServices: hear#CallAssist transcribe#CaptionAudio
-org.moqui.call.CallServices: make#IceServers
+org.moqui.call.CallServices: make#IceServers publish#RoomCall
 org.moqui.call.CallTranscriptServices: drain#FileTranscripts drain#RecordingTranscripts
 org.moqui.call.SipDeviceServices: claim#SipDigestNonce compute#SipDigestResponse make#SipCredential
 org.moqui.call.SmsServices: receive#JmpStanza
@@ -83,3 +83,4 @@ org.moqui.security.VaultServices: ack#VaultKeyVersion add#VaultMember approve#Va
 org.moqui.sso.AuthServices: confirm#AppLogin exchange#AppCode handle#Callback issue#AppCode login#User logout#User start#AppLogin
 org.moqui.sso.RecentAuthServices: reauthenticate#User require#RecentAuth send#ReauthCode send#ReauthEmailCode
 org.moqui.ui.ShellServices: call#Providers publish#ShellCounts set#UserScreenTheme
+org.moqui.ui.WatchServices: forget#UserNames

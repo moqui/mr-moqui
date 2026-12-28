@@ -63,6 +63,9 @@ These have such a name and hold no person's content: `AgentSkill.body`, `EmailTe
 `DbFormFieldEntOpts.text`, `TransferItem.resultText`; `GeoPoint.latitude`, `GeoPoint.longitude`, `OverturePlace.latitude`, `OverturePlace.longitude`,
 `OvertureAddress.latitude`, `OvertureAddress.longitude` (places of a map; whose place a `GeoPoint` is, the application's record says).
 
+Where people stand in a place, who has a voice line there and what is said over it ([Comms, Voices in a place](../tools/Comms.md#voices-in-a-place)) is
+Restricted too and in no field: it is in the server's memory while it lasts, and in no log, span or statistic.
+
 ## Goals
 
 What each class should get, for the framework and the applications built on it. MR Moqui is a volunteer-driven open source

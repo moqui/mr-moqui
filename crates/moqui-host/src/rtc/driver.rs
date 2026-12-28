@@ -36,6 +36,9 @@
 //! The direct path (plans/archive/Comms-Messaging.md §8.3 item 15): a leg bound for it has a route here and no SFU peer; its
 //! `peer` frames go to the room's other direct leg only ([`peer_frame`]), and the room's frames (`mute`, notices) reach it
 //! as any leg's do. Its first `join` with an offer, when the call moves to the media server, makes its SFU peer.
+//!
+//! The voices of places (`place_voices.rs`) have a thread and an engine of their own, and here only the socket: a datagram
+//! that is theirs, or none of the calls', is handed on ([`PlaceVoices`]).
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::ErrorKind;
@@ -48,10 +51,13 @@ use std::time::{Duration, Instant};
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::notify::{TopicMessage, RTC_SIGNAL};
 use moqui_lib::object::Value;
-use moqui_rtc::{Layer, LegKey, Proto, RelayMessage, RelayRole, Sfu, SfuConfig, SfuError, SfuEvent, SfuOutput, Source};
+use moqui_rtc::{
+    is_of_link, Layer, LegKey, Proto, RelayMessage, RelayRole, Sfu, SfuConfig, SfuError, SfuEvent, SfuOutput, Source,
+};
 use serde_json::{json, Value as Json};
 
 use super::media::Media;
+use super::place_voices::{OfCalls, PlaceVoices};
 use super::tcp::{self, Frame, Streams};
 use super::{Command, NoticeKind};
 
@@ -227,6 +233,9 @@ struct Driver<'a> {
     origins: HashMap<String, String>,
     /// The most legs of one paired node's calls at once (`edge@call-legs-per-pairing`, E16); 0 for no cap.
     pairing_legs: usize,
+    voices: Arc<PlaceVoices>,
+    /// The addresses that are the calls' own, which no line is given.
+    of_calls: OfCalls,
 }
 
 /// The default of `edge@call-legs-per-pairing`: the legs at once of one local node's calls on an edge node's media node.
@@ -304,12 +313,13 @@ impl SfuGauges {
 pub(super) fn run(
     factory: &Arc<ExecutionContextFactory>,
     socket: UdpSocket,
-    public: SocketAddr,
     own: String,
     commands: Receiver<Command>,
     revoke: Option<Revoke>,
+    voices: Arc<PlaceVoices>,
     stop: &AtomicBool,
 ) {
+    let public = voices.public;
     let mut config = SfuConfig {
         udp_candidates: vec![public],
         ..SfuConfig::default()
@@ -339,6 +349,8 @@ pub(super) fn run(
         ink: HashMap::new(),
         origins: HashMap::new(),
         pairing_legs: pairing_legs(),
+        voices,
+        of_calls: OfCalls::default(),
     };
     let mut buf = vec![0u8; DATAGRAM];
     let gauges = SfuGauges::register(factory);
@@ -384,10 +396,7 @@ pub(super) fn run(
                     more = socket.set_nonblocking(true).is_ok();
                 }
                 match received {
-                    Ok((n, source)) => {
-                        let now = Instant::now();
-                        driver.sfu.handle_receive(now, Proto::Udp, source, public, &buf[..n]);
-                    }
+                    Ok((n, source)) => driver.udp_datagram(source, public, &buf[..n]),
                     Err(e) => {
                         if !matches!(
                             e.kind(),
@@ -421,6 +430,21 @@ pub(super) fn run(
 }
 
 impl Driver<'_> {
+    fn udp_datagram(&mut self, source: SocketAddr, public: SocketAddr, data: &[u8]) {
+        let now = Instant::now();
+        // of a link to another media node, wherever it comes from: never a leg's nor a voice's
+        if is_of_link(data) {
+            self.sfu.handle_receive(now, Proto::Udp, source, public, data);
+            return;
+        }
+        let is_voice = self.voices.knows(Proto::Udp, source, data);
+        if is_voice || !self.sfu.handle_receive(now, Proto::Udp, source, public, data) {
+            self.voices.datagram(source, !self.of_calls.has(source, now), data);
+        } else {
+            self.of_calls.took(source, data, now);
+        }
+    }
+
     /// Hands the SFU the next [`TCP_A_TURN`] datagrams of the ICE-TCP connections: whether more may wait.
     fn tcp_frames(&mut self) -> bool {
         for _ in 0..TCP_A_TURN {
@@ -430,10 +454,16 @@ impl Driver<'_> {
             let (addr, Ok(frame)) = (*addr, frames.try_recv()) else {
                 return false;
             };
-            let taken = self
-                .sfu
-                .handle_receive(Instant::now(), Proto::Tcp, frame.conn.from, addr, &frame.data);
-            frame.done(taken);
+            let is_voice = self.voices.knows(Proto::Tcp, frame.conn.from, &frame.data);
+            if is_voice
+                || !self
+                    .sfu
+                    .handle_receive(Instant::now(), Proto::Tcp, frame.conn.from, addr, &frame.data)
+            {
+                self.voices.tcp_datagram(frame);
+            } else {
+                frame.done(true);
+            }
         }
         true
     }
@@ -610,6 +640,7 @@ impl Driver<'_> {
             }
             Command::Tcp { addr, streams, frames } => {
                 self.sfu.set_tcp_candidates(vec![addr]);
+                self.voices.set_tcp(addr, Arc::clone(&streams));
                 self.tcp = Some((addr, streams, frames));
             }
             Command::CloseLeg { room, leg } => {

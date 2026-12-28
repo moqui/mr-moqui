@@ -869,9 +869,12 @@
                 turns it off. timeout: milliseconds with nothing from the client before the socket closes. rooms: whether people
                 see each other in the places a component has (its conf's socket-room, docs/tools/Comms.md "Rooms"), with the most
                 places open on this server, the most pages in one, the longest frame of a page and the positions of a page taken
-                in a second. -->
+                in a second. room-voices: whether those in a zone the component gives a sound may talk to each other; there are no
+                voices without call media (media-server), nor beside another live member of a cluster. With the most people with
+                a voice line in one such space, and the most lines of this server, which do not count among its calls. -->
             <endpoint path="/notws" class="org.moqui.impl.webapp.NotificationEndpoint" timeout="3600000" enabled="true"
-                    rooms="true" rooms-open="200" room-people="200" room-frame-bytes="512" room-moves-per-second="10"/>
+                    rooms="true" rooms-open="200" room-people="200" room-frame-bytes="512" room-moves-per-second="10"
+                    room-voices="true" room-voice-people="50" room-voice-lines="100"/>
             <!-- The browser terminal: the terminal client on the /termws WebSocket, opened from the account menu's Terminal
                 UI (/qapps/Terminal) by any signed in user; enabled="false" turns the socket and the menu item off. -->
             <endpoint path="/termws" enabled="true"/>

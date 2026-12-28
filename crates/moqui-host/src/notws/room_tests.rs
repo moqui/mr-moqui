@@ -17,6 +17,10 @@
 
 use super::*;
 
+#[cfg(feature = "rtc")]
+#[path = "room/voice_tests.rs"]
+mod voices;
+
 thread_local! {
     /// The system has no random number to give.
     pub(super) static NO_RANDOM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -54,7 +58,7 @@ fn rights(answer: &Json) -> Result<Option<Rights>, String> {
     let moqui_lib::object::Value::Map(map) = moqui_lib::json::from_json(answer) else {
         panic!("{answer}")
     };
-    Rights::of(&map.into_iter().collect())
+    Rights::of(&map.into_iter().collect(), answer["outside"] == true)
 }
 
 struct World {
@@ -65,6 +69,8 @@ struct World {
     now: Instant,
     asks: Vec<Ask>,
     posts: Vec<cluster::Post>,
+    #[cfg(feature = "rtc")]
+    voices: voices::Kept,
 }
 
 struct Page {
@@ -76,7 +82,10 @@ impl World {
     fn new() -> Self {
         let context = ExecutionContextFactory::test_context();
         let factory = Arc::clone(context.factory());
-        let limits = Limits::of(&factory);
+        let limits = Limits {
+            voices: false,
+            ..Limits::of(&factory)
+        };
         Self {
             factory,
             rooms: Rooms::default(),
@@ -85,6 +94,8 @@ impl World {
             now: Instant::now(),
             asks: Vec::new(),
             posts: Vec::new(),
+            #[cfg(feature = "rtc")]
+            voices: voices::Kept::default(),
         }
     }
 
@@ -98,6 +109,7 @@ impl World {
             tx,
             overflow: tokio::sync::Notify::new(),
             latest: Latest::default(),
+            voice: super::OfSlot::default(),
         });
         Page { slot, rx }
     }
@@ -128,6 +140,8 @@ impl World {
             place.at(one.visit).unwrap().name(one.others);
             place.changed = true;
         }
+        #[cfg(feature = "rtc")]
+        self.keep_voices(todo.voices);
     }
 
     /// The service answers the oldest ask.
@@ -194,7 +208,11 @@ impl World {
     }
 
     fn told(&self, page: &Page) -> Vec<Json> {
-        let frames = page.slot.latest.take(self.now).into_iter();
+        #[cfg(feature = "rtc")]
+        let read = self.read(page);
+        #[cfg(not(feature = "rtc"))]
+        let read = Vec::new();
+        let frames = read.into_iter().chain(page.slot.latest.take(self.now));
         frames
             .filter_map(|frame| match frame {
                 axum::extract::ws::Message::Text(text) => Some(serde_json::from_str(&text).unwrap()),
@@ -248,7 +266,7 @@ fn two_who_are_shown_see_each_other() {
     assert_eq!(
         told[0],
         json!({ "room": "joined", "place": "test/hall", "no": 7, "me": me, "full": ["front"], "veiled": ["back"],
-            "shown": true, "people": [] })
+            "shown": true, "voice": false, "people": [] })
     );
     let bob = world.join("two-bob", [3.004, 4.0], &with(guest(), "status", json!("busy")));
     let told = world.told(&bob);
@@ -290,6 +308,60 @@ fn two_who_are_shown_see_each_other() {
     world.pass(10_000);
     let bob = world.join("two-bob", [3.0, 4.0], &guest());
     assert_ne!(&world.told(&bob)[0]["me"], his);
+}
+
+/// A user's own status that changes, as by a call on a phone, makes the answer they stand on old: it is asked again at once,
+/// once for each change but no more than once a second, and not for anybody else.
+#[test]
+fn a_status_that_changes_is_asked_for_at_once() {
+    let mut world = World::new();
+    let ada = world.join("status-ada", [1.0, 2.0], &guest());
+    let _bob = world.join("status-bob", [3.0, 4.0], &guest());
+    world.pass(2_000);
+    assert!(world.asks.is_empty());
+    let said = |world: &World, message: Json| {
+        let user = status_of(&json!({ "topic": "userStatus", "message": message }));
+        user.is_some_and(|user| world.rooms.inbox.put(Word::Status { user }))
+    };
+    // what others are told of them says nothing new to a place
+    assert!(!said(&world, json!({ "userId": "status-ada", "inCall": true })));
+    assert!(said(
+        &world,
+        json!({ "userId": "status-ada", "inCall": true, "self": true })
+    ));
+    world.pass(200);
+    assert_eq!(world.asks.len(), 1);
+    assert_eq!(&*world.asks[0].user, "status-ada");
+    // another change while it is asked: the answer on its way may be of before
+    said(&world, json!({ "userId": "status-ada", "self": true }));
+    world.pass(200);
+    assert_eq!(world.asks.len(), 1);
+    world.now -= Duration::from_millis(400);
+    world.answer(Ok(&with(guest(), "status", json!("call"))));
+    world.now += Duration::from_millis(400);
+    assert_eq!(world.member(&ada, |member| member.rights.look.status.clone()), "call");
+    world.pass(400);
+    assert!(world.asks.is_empty(), "within the second");
+    world.pass(400);
+    assert_eq!(world.asks.len(), 1);
+    world.answer(Ok(&guest()));
+    world.pass(10_000);
+    assert!(world.asks.is_empty(), "the answer is of after it");
+    // one who joins meanwhile stands on an answer of before
+    let cy = World::page("status-cy");
+    world.send(
+        &cy,
+        &json!({ "room": "join", "place": "test/hall", "at": [1, 2], "turn": 0, "no": 7 }),
+    );
+    let asked = world.now;
+    world.now += TURN;
+    said(&world, json!({ "userId": "status-cy", "self": true }));
+    world.turn();
+    world.now = asked;
+    world.answer(Ok(&guest()));
+    world.pass(1_200);
+    assert_eq!(world.asks.len(), 1);
+    assert_eq!(&*world.asks[0].user, "status-cy");
 }
 
 /// A page that joins the place it is in is asked for anew, and is there all the while: the others are told what is another
@@ -654,6 +726,36 @@ fn a_user_id_is_only_given_where_the_service_and_the_chat_allow_it() {
     let text = json!(told).to_string();
     assert!(text.contains("\"Bob\"") && !text.contains("ids-bob"), "{text}");
     assert_eq!(len(&snap(&told)["at"]), 1);
+}
+
+/// One from outside is told of nobody whether they are away, busy or in a call, as the chat tells them of nobody; and whoever is made one is
+/// told so no more by the card that is there.
+#[test]
+fn one_from_outside_is_told_the_status_of_nobody() {
+    let mut world = World::new();
+    let ada = world.join("out-ada", [1.0, 2.0], &guest());
+    let _bob = world.join("out-bob", [3.0, 4.0], &with(guest(), "status", json!("call")));
+    let statuses = |world: &World| {
+        let mut all: Vec<Json> = Vec::new();
+        for frame in world.told(&ada) {
+            let people = frame["people"].as_array().or(frame["in"].as_array());
+            all.extend(people.into_iter().flatten().map(|one| one["status"].clone()));
+        }
+        all
+    };
+    assert_eq!(statuses(&world), [json!("call")]);
+    let _own = world.join_tab("out-ada", "a3f20b11c9d8", [5.0, 4.0], &guest());
+    world.told(&ada);
+    world.pass(35_000);
+    while !world.asks.is_empty() {
+        let is_ada = &*world.asks[0].user == "out-ada";
+        let answer = with(guest(), "status", json!(if is_ada { "busy" } else { "call" }));
+        world.answer(Ok(&with(answer, "outside", json!(is_ada))));
+    }
+    world.pass(400);
+    let mut after = statuses(&world);
+    after.sort_by_key(Json::to_string);
+    assert_eq!(after, [json!("busy"), Json::Null], "her own other tab's alone");
 }
 
 /// Where the service says that they know each other, as those in one call do, each is told who everybody is, also one they

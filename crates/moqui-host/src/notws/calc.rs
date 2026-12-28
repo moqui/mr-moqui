@@ -881,6 +881,7 @@ mod tests {
             tx,
             overflow: tokio::sync::Notify::new(),
             latest: crate::notws::room::Latest::default(),
+            voice: crate::notws::room::OfSlot::default(),
         });
         (slot, rx)
     }

@@ -1144,6 +1144,7 @@ mod tests {
                 tx,
                 overflow: tokio::sync::Notify::new(),
                 latest: crate::notws::room::Latest::default(),
+                voice: crate::notws::room::OfSlot::default(),
             });
             (slot, rx)
         };
@@ -1227,6 +1228,7 @@ mod tests {
             tx,
             overflow: tokio::sync::Notify::new(),
             latest: crate::notws::room::Latest::default(),
+            voice: crate::notws::room::OfSlot::default(),
         });
         let doc = "oversized-regression";
         lock(members()).insert(
@@ -1274,6 +1276,7 @@ mod tests {
             tx,
             overflow: tokio::sync::Notify::new(),
             latest: crate::notws::room::Latest::default(),
+            voice: crate::notws::room::OfSlot::default(),
         });
         let doc = "refused-often-regression";
         let member = Member {
@@ -1318,6 +1321,7 @@ mod tests {
             tx,
             overflow: tokio::sync::Notify::new(),
             latest: crate::notws::room::Latest::default(),
+            voice: crate::notws::room::OfSlot::default(),
         });
         let member = || Member {
             slot: Arc::downgrade(&slot),
@@ -1366,6 +1370,7 @@ mod tests {
             tx,
             overflow: tokio::sync::Notify::new(),
             latest: crate::notws::room::Latest::default(),
+            voice: crate::notws::room::OfSlot::default(),
         });
         let doc = "presence-bounds";
         let member = |client: &str| Member {
@@ -1410,6 +1415,7 @@ mod tests {
             tx,
             overflow: tokio::sync::Notify::new(),
             latest: crate::notws::room::Latest::default(),
+            voice: crate::notws::room::OfSlot::default(),
         });
         let doc = "revoked-in-host";
         lock(members()).insert(
@@ -1464,6 +1470,7 @@ mod tests {
             tx,
             overflow: tokio::sync::Notify::new(),
             latest: crate::notws::room::Latest::default(),
+            voice: crate::notws::room::OfSlot::default(),
         });
         let doc = "closed-before-joined";
         let member = Member {
@@ -1499,6 +1506,7 @@ mod tests {
             tx,
             overflow: tokio::sync::Notify::new(),
             latest: crate::notws::room::Latest::default(),
+            voice: crate::notws::room::OfSlot::default(),
         });
         super::super::end_socket(&factory, slot.id, &mut rx);
         let doc = "joined-while-ending";
@@ -1536,6 +1544,7 @@ mod tests {
             tx,
             overflow: tokio::sync::Notify::new(),
             latest: crate::notws::room::Latest::default(),
+            voice: crate::notws::room::OfSlot::default(),
         });
         let mut caps = super::super::PresenceCaps::of(&factory);
         caps.updates_per_minute = 2;

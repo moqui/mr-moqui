@@ -27,6 +27,8 @@ use super::FAR;
 pub(super) const ZONES: usize = 100;
 const BOXES: usize = 100;
 const RULES: usize = 50;
+/// The letters of a zone's sound.
+const SOUND: usize = 100;
 /// The bytes of how somebody looks.
 const FIGURE: usize = 1024;
 
@@ -51,6 +53,8 @@ pub(super) struct Zone {
     boxes: Vec<[f64; 4]>,
     sees: Sees,
     pub(super) enters: bool,
+    /// The zones with the same one are one space, whose people may hear each other.
+    sound: Option<Arc<str>>,
 }
 
 /// What a word may do.
@@ -75,6 +79,8 @@ pub(super) struct Rights {
     pub(super) user_ids: bool,
     /// They know everybody in this place already, as those in one call do: they are told who each is (`memberIds`).
     pub(super) member_ids: bool,
+    /// They are told whether the others are away, busy or in a call: not one from outside, whom the chat tells of nobody.
+    pub(super) statuses: bool,
 }
 
 fn is_true(value: Option<&Value>) -> bool {
@@ -118,17 +124,21 @@ impl Zone {
                 _ => Sees::Nothing,
             },
             enters: is_true(map.get("enters")),
+            sound: match map.get("sound") {
+                Some(Value::String(sound)) if (1..=SOUND).contains(&sound.chars().count()) => Some(Arc::from(&**sound)),
+                _ => None,
+            },
         })
     }
 }
 
 impl Rights {
-    /// The answer, none when it refuses.
+    /// The answer, none when it refuses. `is_outside`: its user is an external one.
     ///
     /// # Errors
     ///
     /// What is wrong with an answer that says neither yes nor no in the form it is to have.
-    pub(super) fn of(answer: &BTreeMap<String, Value>) -> Result<Option<Self>, String> {
+    pub(super) fn of(answer: &BTreeMap<String, Value>, is_outside: bool) -> Result<Option<Self>, String> {
         if !is_true(answer.get("admitted")) {
             return Ok(None);
         }
@@ -170,6 +180,7 @@ impl Rights {
             says,
             user_ids: is_true(answer.get("userIds")),
             member_ids: is_true(answer.get("memberIds")),
+            statuses: !is_outside,
         }))
     }
 
@@ -188,6 +199,12 @@ impl Rights {
     pub(super) fn sees(&self, zone: &str) -> Sees {
         let zone = self.zones.iter().find(|one| *one.id == *zone);
         zone.map_or(Sees::Nothing, |zone| zone.sees)
+    }
+
+    /// The sound of a zone, where it counts for them: one they may enter and see in full.
+    pub(super) fn sound(&self, zone: &str) -> Option<Arc<str>> {
+        let zone = self.zones.iter().find(|one| *one.id == *zone)?;
+        zone.sound.clone().filter(|_| zone.enters && zone.sees == Sees::Full)
     }
 
     /// The zones they see in full or veiled.

@@ -31,6 +31,7 @@ fn socket(user_id: &str, topics: &[&str], queue: usize) -> (Arc<Slot>, tokio::sy
         tx,
         overflow: tokio::sync::Notify::new(),
         latest: room::Latest::default(),
+        voice: room::OfSlot::default(),
     });
     register(&slot);
     (slot, rx)

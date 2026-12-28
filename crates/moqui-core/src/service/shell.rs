@@ -157,7 +157,7 @@ fn get_providers(
     // the apps the user may open, even for a caller that disabled authorization
     let _authz = ExecutionContext::with_current(ExecutionContext::require_authz);
     let factory = factory_now()?;
-    let declared = crate::screen::shell::declared_providers(&factory, &hook);
+    let declared = crate::screen::shell::declared_providers(&factory, &hook, false);
     let entry = |name: &str, app: Value, service: &str| {
         let mut row = IndexMap::default();
         row.insert("sourceId".to_string(), Value::string(name));
@@ -200,7 +200,7 @@ fn get_providers(
 ///   `disableAuthz()` and `enableAuthz()` reaches neither the caller nor the next provider, on any exit
 ///   ([`crate::screen::shell::run_in_app`]).
 ///
-/// - On a page of a suite the providers of the suite and of the apps of no suite are asked
+/// - On a page of a suite the providers of the suite and of the apps of no suite are asked, or with `everySuite` all
 ///   ([`crate::screen::shell::declared_providers`]). An app whose `context-service` says it has nothing for the user now is
 ///   left out, as if it declared none.
 ///
@@ -217,9 +217,12 @@ fn call_providers(
     _facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     let hook = hook_of(parameters)?;
-    let mutation = parameters
-        .get("mutation")
-        .is_some_and(|value| to_plain_string(value) == "true");
+    let is_true = |name: &str| {
+        parameters
+            .get(name)
+            .is_some_and(|value| to_plain_string(value) == "true")
+    };
+    let mutation = is_true("mutation");
     let only = text(parameters, "sourceId");
     check_call(&hook, mutation, only.as_deref())?;
     let input: BTreeMap<String, Value> = match parameters.get("parameters") {
@@ -230,7 +233,7 @@ fn call_providers(
     // caller that disabled authorization, so a provider never reaches past the user.
     let _authz = ExecutionContext::with_current(ExecutionContext::require_authz);
     let factory = factory_now()?;
-    let declared: Vec<_> = crate::screen::shell::declared_providers(&factory, &hook)
+    let declared: Vec<_> = crate::screen::shell::declared_providers(&factory, &hook, is_true("everySuite"))
         .into_iter()
         .filter(|declared| only.as_deref().is_none_or(|only| declared.provider.name == only))
         .collect();

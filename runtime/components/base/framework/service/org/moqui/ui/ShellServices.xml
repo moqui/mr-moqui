@@ -207,7 +207,7 @@ along with this software (see the LICENSE.md file). If not, see
             unless it is one and sourceId names it, and when its service is not authorized as a change.
 
             On a page of a suite (docs/ui/Qvt-Client.md, "Suites") only the providers of its apps and of the apps of no suite are
-            asked, but for sms-consent, of which all are. Of chat-target and call-target refusedUserIdList is whom the providers
+            asked, but for sms-consent, of which all are, and with everySuite. Of chat-target and call-target refusedUserIdList is whom the providers
             refuse together, of the userIdList in parameters: on a page of a suite that has a provider, whom its own refuse; else
             only whom every suite with one refuses. A provider that fails refuses them all in its suite. An app of no suite, and
             a conf's provider, refuse in every one.</description>
@@ -215,6 +215,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="hook" required="true"/>
             <parameter name="parameters" type="Map"/>
             <parameter name="sourceId"/>
+            <parameter name="everySuite" type="Boolean" default="false"><description>Ask the providers of every suite of the user's
+                apps, for what is of no suite itself. It counts for no hook that refuses users (chat-target, call-target)</description></parameter>
             <parameter name="mutation" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>

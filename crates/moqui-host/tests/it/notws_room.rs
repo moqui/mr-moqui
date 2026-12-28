@@ -14,7 +14,8 @@
 
 //! People in one place on the notification socket, with a component's service, real sockets and a database (docs/tools/Comms.md,
 //! Rooms): they see each other move while a notification comes through, one without the grant is not let in, who signs out is out,
-//! and where anyone was is in no table and no line of the log, also when the service fails and says it.
+//! and where anyone was is in no table and no line of the log, also when the service fails and says it. Where calls are built
+//! they talk to each other there, until one blocks the other, and that is kept nowhere either.
 
 #![cfg(all(unix, feature = "embedded-postgres", feature = "axum"))]
 
@@ -56,14 +57,18 @@ const SERVICES: &str = r#"<services>
             admitted = true
             shown = true
             figure = {body: "round"}
+            const chosen = ec.entity.find("moqui.security.UserStatus").condition("userId", ec.user.userId).disableAuthz().one()
+            status = chosen && chosen.statusEnumId === "UpsDnd" ? "busy" : "available"
             bounds = [0, 0, 10, 10]
-            zones = [{id: "all", boxes: [[0, 0, 10, 10]], sees: "full", enters: true}]
+            zones = [{id: "all", boxes: [[0, 0, 10, 10]], sees: "full", enters: true, sound: "sound-q7x9"}]
         ]]></script></actions>
     </service>
 </services>"#;
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.UserGroup userGroupId="ROOM_IN" description="May be in the hall"/>
+    <moqui.security.UserGroup userGroupId="ROOM_OUTSIDE" description="From outside"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="ROOM_OUTSIDE" userGroupId="ROOM_OUTSIDE" userPermissionId="EXTERNAL_USER" fromDate="0"/>
     <moqui.security.ArtifactGroup artifactGroupId="ROOM_GATE" description="The hall"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="ROOM_GATE" artifactName="gate.Room.admit#Person"
         artifactTypeEnumId="AT_SERVICE" nameIsPattern="N" inheritAuthz="Y"/>
@@ -117,6 +122,212 @@ fn changed(factory: &Arc<ExecutionContextFactory>, session: &str, change: impl F
     value.to_string()
 }
 
+/// Call media and TURN on this machine, for the voices of the place.
+const MEDIA: [(&str, &str); 6] = [
+    ("moqui_conf__media_server__enabled", "true"),
+    ("moqui_conf__media_server__port", "0"),
+    ("moqui_conf__media_server__turn_server__enabled", "true"),
+    ("moqui_conf__media_server__turn_server__port", "0"),
+    (
+        "moqui_conf__media_server__turn_server__auth_secret",
+        "notws-room-test-secret",
+    ),
+    ("moqui_conf__media_server__turn_server__relay_ports", "51200-51300"),
+];
+
+/// Pages with a voice: each its line's connection to the media port, beside its notification socket.
+#[cfg(feature = "rtc")]
+mod voices {
+    use std::net::UdpSocket;
+
+    use str0m::change::SdpAnswer;
+    use str0m::media::{Direction, Frequency, MediaKind, MediaTime, Mid};
+    use str0m::net::{Protocol, Receive};
+    use str0m::{Candidate, Event, Input, Output, Rtc};
+
+    use super::*;
+
+    pub(super) struct Voice<'a> {
+        ws: &'a mut Ws,
+        pub(super) line: String,
+        /// The state it was told last, and the ids on its slots.
+        pub(super) state: Json,
+        pub(super) slots: Json,
+        udp: UdpSocket,
+        rtc: Rtc,
+        microphone: Mid,
+        pub(super) heard: usize,
+        said: Instant,
+    }
+
+    impl<'a> Voice<'a> {
+        /// The page wants a voice, is given a line with a credential for TURN, connects it and turns its microphone on.
+        pub(super) fn new(ws: &'a mut Ws) -> Self {
+            send(ws, r#"{"room":"voice","do":"want","listen":true,"no":4}"#);
+            let state = next(ws, "a line", |frame| is("voice")(frame) && frame["state"] == "on");
+            let line = state["line"].as_str().unwrap().to_string();
+            let user = state["ice"][0]["username"].as_str().unwrap();
+            assert!(user.ends_with(&line), "{state}");
+            let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+            udp.set_nonblocking(true).unwrap();
+            let mut rtc = Rtc::builder()
+                .clear_codecs()
+                .enable_opus(true, false)
+                .build(Instant::now());
+            rtc.add_local_candidate(Candidate::host(udp.local_addr().unwrap(), "udp").unwrap());
+            let mut change = rtc.sdp_api();
+            let microphone = change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
+            for _ in 0..8 {
+                change.add_media(MediaKind::Audio, Direction::RecvOnly, None, None, None);
+            }
+            let (offer, pending) = change.apply().unwrap();
+            let sdp = json!(offer.to_sdp_string());
+            assert!(sdp.to_string().len() > 512, "longer than other frames may be");
+            send(
+                ws,
+                &format!(r#"{{"room":"voice","do":"begin","line":"{line}","sdp":{sdp}}}"#),
+            );
+            let answer = next(ws, "an answer", |frame| {
+                is("voice")(frame) && (frame["answer"].is_string() || frame["error"].is_string())
+            });
+            let answer = SdpAnswer::from_sdp_string(answer["answer"].as_str().expect("no error")).unwrap();
+            rtc.sdp_api().accept_answer(pending, answer).unwrap();
+            if let MaybeTlsStream::Plain(tcp) = ws.get_mut() {
+                tcp.set_read_timeout(Some(Duration::from_millis(1))).unwrap();
+            }
+            Self {
+                ws,
+                line,
+                state,
+                slots: Json::Null,
+                udp,
+                rtc,
+                microphone,
+                heard: 0,
+                said: Instant::now(),
+            }
+        }
+
+        fn turn(&mut self) {
+            if let Ok(Message::Text(text)) = self.ws.read() {
+                let frame: Json = serde_json::from_str(&text).unwrap_or_default();
+                if frame["is"] == "connected" {
+                    let stay = &self.state["in"];
+                    let on = format!(r#"{{"room":"voice","do":"mic","on":true,"in":{stay}}}"#);
+                    send(self.ws, &on);
+                } else if frame["slots"].is_array() {
+                    self.slots = frame["slots"].clone();
+                } else if is("voice")(&frame) && frame["state"].is_string() {
+                    self.state = frame;
+                }
+            }
+            if self.state["mic"] == true && self.said.elapsed() >= Duration::from_millis(20) {
+                self.said = Instant::now();
+                let writer = self.rtc.writer(self.microphone).unwrap();
+                let pt = writer.payload_params().next().unwrap().pt();
+                let time = u64::try_from(self.said.duration_since(START.with(|start| *start)).as_millis()).unwrap();
+                let time = MediaTime::new(time * 48, Frequency::FORTY_EIGHT_KHZ);
+                let writer = writer.audio_level(-20, true);
+                writer.write(pt, self.said, time, vec![1, 2, 3]).unwrap();
+            }
+            let mut buf = vec![0; 2_000];
+            while let Ok((n, source)) = self.udp.recv_from(&mut buf) {
+                let Ok(contents) = buf[..n].try_into() else { continue };
+                let destination = self.udp.local_addr().unwrap();
+                let proto = Protocol::Udp;
+                let received = Receive {
+                    proto,
+                    source,
+                    destination,
+                    contents,
+                };
+                self.rtc.handle_input(Input::Receive(Instant::now(), received)).unwrap();
+            }
+            self.rtc.handle_input(Input::Timeout(Instant::now())).unwrap();
+            loop {
+                match self.rtc.poll_output().unwrap() {
+                    Output::Timeout(_) => return,
+                    Output::Transmit(sent) => {
+                        let _ = self.udp.send_to(&sent.contents, sent.destination);
+                    }
+                    Output::Event(Event::MediaData(_)) => self.heard += 1,
+                    Output::Event(_) => {}
+                }
+            }
+        }
+
+        pub(super) fn send(&mut self, text: &str) {
+            send(self.ws, text);
+        }
+    }
+
+    impl Drop for Voice<'_> {
+        fn drop(&mut self) {
+            if let MaybeTlsStream::Plain(tcp) = self.ws.get_mut() {
+                let _ = tcp.set_read_timeout(Some(Duration::from_millis(100)));
+            }
+        }
+    }
+
+    thread_local!(static START: Instant = Instant::now());
+
+    pub(super) fn run(pages: &mut [Voice<'_>], what: &str, done: impl Fn(&[Voice<'_>]) -> bool) {
+        let until = Instant::now() + WAIT;
+        while !done(pages) {
+            assert!(
+                Instant::now() < until,
+                "not {what}: {:?}",
+                pages.iter().map(|page| &page.state).collect::<Vec<_>>()
+            );
+            pages.iter_mut().for_each(Voice::turn);
+        }
+    }
+
+    /// The two talk to each other, until she blocks him.
+    pub(super) fn talk(factory: &Arc<ExecutionContextFactory>, ada: &mut Ws, bob: &mut Ws, his: &Json) -> Vec<String> {
+        let mut pages = [Voice::new(ada), Voice::new(bob)];
+        run(&mut pages, "both heard", |pages| {
+            pages.iter().all(|page| page.heard > 10)
+        });
+        assert_eq!(&pages[0].slots[0], his);
+        // a line of another's
+        let lines: Vec<String> = pages.iter().map(|page| page.line.clone()).collect();
+        pages[1].send(&format!(r#"{{"room":"voice","do":"again","line":"{}"}}"#, lines[0]));
+        {
+            let context = factory.new_context();
+            let _entered = context.enter();
+            user::internal_login_user("room.ada").unwrap();
+            let _authz = context.disable_authz();
+            let blocked = std::collections::BTreeMap::from([("blockedUserId".to_string(), Value::string("ROOM_BOB"))]);
+            moqui_core::service::sync("org.moqui.chat.ChatBlockServices.block#ChatUser", &blocked).unwrap();
+        }
+        run(&mut pages, "apart", |pages| pages.iter().all(|page| page.slots[0] == 0));
+        let heard = [pages[0].heard, pages[1].heard];
+        let since = Instant::now();
+        run(&mut pages, "a while", |_| since.elapsed() > Duration::from_millis(600));
+        assert_eq!([pages[0].heard, pages[1].heard], heard, "not one more");
+        assert!(
+            pages.iter().all(|page| page.state["mic"] == true),
+            "each speaks on, to nobody"
+        );
+        for page in &mut pages {
+            page.send(r#"{"room":"voice","do":"off","no":5}"#);
+        }
+        run(&mut pages, "off", |pages| {
+            pages.iter().all(|page| page.state["state"] == "off")
+        });
+        {
+            let context = factory.new_context();
+            let _entered = context.enter();
+            user::internal_login_user("room.ada").unwrap();
+            let _authz = context.disable_authz();
+            let blocked = std::collections::BTreeMap::from([("blockedUserId".to_string(), Value::string("ROOM_BOB"))]);
+            moqui_core::service::sync("org.moqui.chat.ChatBlockServices.unblock#ChatUser", &blocked).unwrap();
+        }
+        lines
+    }
+}
+
 fn send(socket: &mut Ws, text: &str) {
     socket.send(Message::Text(text.to_string().into())).unwrap();
 }
@@ -158,7 +369,6 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
     // the server's own log, each line above debug
     moqui_host::logging::install_without_console();
     let lines = moqui_host::logging::tap_at(100_000, tracing::Level::INFO);
-    moqui_host::set_recheck_for_tests(Duration::from_secs(1));
     let files = [
         (
             "components/addon/roomgate/component.xml",
@@ -166,19 +376,24 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
         ),
         ("components/addon/roomgate/service/gate/Room.xml", SERVICES),
     ];
-    let gate = crate::common::start_with_conf_files("notws-room", Some(DATA), CONF, &[], &files);
+    let gate = crate::common::start_with_conf_files("notws-room", Some(DATA), CONF, &MEDIA, &files);
     let (address, factory) = (gate.server.address(), Arc::clone(gate.server.factory()));
     {
         let context = factory.new_context();
         let _entered = context.enter();
         let _authz = context.disable_authz();
         let facade = factory.entity().unwrap();
-        for name in ["ada", "bob", "cy"] {
+        for name in ["ada", "bob", "cy", "dee"] {
             let id = format!("ROOM_{}", name.to_uppercase());
             crate::common::add_user_like_john(&facade, &id, &format!("room.{name}"));
-            if name != "cy" {
+            let groups: &[&str] = match name {
+                "cy" => &[],
+                "dee" => &["ROOM_IN", "ROOM_OUTSIDE"],
+                _ => &["ROOM_IN"],
+            };
+            for group in groups {
                 let mut member = facade.make_value("moqui.security.UserGroupMember").unwrap();
-                member.set("userGroupId", Value::string("ROOM_IN"));
+                member.set("userGroupId", Value::string(*group));
                 member.set("userId", Value::string(&*id));
                 member.set("fromDate", Value::Timestamp(jiff::Timestamp::UNIX_EPOCH));
                 member.create(&facade).unwrap();
@@ -222,6 +437,33 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
         assert_eq!(left["why"], "refused", "{who}: {left}");
     }
 
+    // one from outside whom the service lets in is told of her, and not whether she is busy
+    let (mut dee, _) = socket_of(address, "room.dee");
+    send(&mut dee, &join(2.0));
+    let hers = joined["me"].clone();
+    let there = |people: &Json| {
+        people
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|one| one["id"] == hers)
+            .cloned()
+    };
+    let told = next(&mut dee, "her", |frame| {
+        there(&frame["people"]).or_else(|| there(&frame["in"])).is_some()
+    });
+    let card = there(&told["people"]).or_else(|| there(&told["in"])).unwrap();
+    assert_eq!(
+        (&card["figure"], &card["status"]),
+        (&json!({ "body": "round" }), &Json::Null)
+    );
+    let come = next(&mut ada, "people", is("people"));
+    assert_eq!(come["in"][0]["status"], "available");
+    drop(dee);
+    next(&mut ada, "that they went", |frame| {
+        is("people")(frame) && frame["out"] == json!([come["in"][0]["id"]])
+    });
+
     send(&mut bob, &join(3.0));
     let his = next(&mut bob, "joined", is("joined"))["me"].clone();
     assert_eq!(his.as_u64().map(|_| ()), Some(()));
@@ -260,7 +502,28 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
         let at = told(&frame).unwrap();
         waited.remove(at);
     }
-    // he signs out in another page: this one, which says nothing of it, is asked about and ends, and he is out
+    #[cfg(feature = "rtc")]
+    let lines_of_voices = voices::talk(&factory, &mut ada, &mut bob, &his);
+    #[cfg(not(feature = "rtc"))]
+    let lines_of_voices: Vec<String> = Vec::new();
+    // each is told of the other again
+    #[cfg(feature = "rtc")]
+    next(&mut ada, "that he is there again", |frame| {
+        is("people")(frame) && frame["in"][0]["id"] == his
+    });
+    // his status is another, by what his page here says nothing of: the service is asked again before it would be
+    {
+        let context = factory.new_context();
+        let _entered = context.enter();
+        user::internal_login_user("room.bob").unwrap();
+        let _authz = context.disable_authz();
+        let busy = std::collections::BTreeMap::from([("status".to_string(), Value::string("dnd"))]);
+        moqui_core::service::sync("org.moqui.chat.ChatServices.set#UserStatus", &busy).unwrap();
+    }
+    next(&mut ada, "that he is busy", |frame| {
+        is("people")(frame) && frame["in"][0]["status"] == "busy"
+    });
+    // he signs out in another page: he is out here at once, and not only as this page's socket is looked at within a minute
     let cookie = format!("moqui.session={bobs}");
     let request = crate::common::http_request("GET", "/Login/logout", &[("Cookie", &cookie)], "");
     let (status, _, body) = crate::common::exchange(address, &request);
@@ -268,6 +531,10 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
     next(&mut ada, "that he went", |frame| {
         is("people")(frame) && frame["out"] == json!([his])
     });
+    assert_eq!(next(&mut bob, "left", is("left"))["why"], "refused");
+    // nor may he come back on the session that ended
+    send(&mut bob, &join(3.0));
+    assert_eq!(next(&mut bob, "left", is("left"))["why"], "refused");
     // and one whose page goes, with no word
     let (mut bob, _) = socket_of(address, "room.bob");
     send(&mut bob, &join(3.0));
@@ -282,9 +549,12 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
 
     // what the server still writes of the requests is written
     drop((ada, cy));
-    std::thread::sleep(Duration::from_secs(2));
-    let lines: Vec<String> = lines.try_iter().collect();
-    let kept: Vec<&String> = lines.iter().filter(|line| line.contains("q7x9")).collect();
+    let quiet = Duration::from_millis(500);
+    let lines: Vec<String> = std::iter::from_fn(|| lines.recv_timeout(quiet).ok()).collect();
+    let kept: Vec<&String> = lines
+        .iter()
+        .filter(|line| line.contains("q7x9") || lines_of_voices.iter().any(|voice| line.contains(voice)))
+        .collect();
     assert_eq!(kept, Vec::<&String>::new(), "lines that say where they were");
     let failed = lines
         .iter()
@@ -317,4 +587,11 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
         Vec::<String>::new(),
         "tables that kept where they were"
     );
+    for line in &lines_of_voices {
+        assert_eq!(
+            query(&with(line)),
+            Vec::<String>::new(),
+            "tables that kept who had a voice"
+        );
+    }
 }

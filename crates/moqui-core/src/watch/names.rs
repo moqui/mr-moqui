@@ -18,6 +18,7 @@
 //! which are kept here for a while ([`ask`]). The people of a room of the notification socket are named so too ([`known`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -58,7 +59,7 @@ struct Name {
 }
 
 /// What one person is told of another who is in the same place ([`known`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct Known {
     /// Empty for one who is not named to them.
     pub name: String,
@@ -69,12 +70,63 @@ pub struct Known {
     pub apart: bool,
     /// They may start a chat with the other, so they may be given the other's user id.
     pub may_chat: bool,
+    /// When that and the block were asked ([`Known::holds`]).
+    pub asked: Option<Instant>,
+}
+
+/// The same is told, whenever it was asked.
+impl PartialEq for Known {
+    fn eq(&self, other: &Self) -> bool {
+        let told = |known: &Self| (known.apart, known.may_chat);
+        (&self.name, &self.username, told(self)) == (&other.name, &other.username, told(other))
+    }
+}
+
+impl Known {
+    /// Whether it was asked so lately that what needs a word on a block may stand on it.
+    #[must_use]
+    pub fn holds(&self, now: Instant) -> bool {
+        self.asked
+            .is_some_and(|at| now.saturating_duration_since(at) < CHAT_HOLDS)
+    }
 }
 
 /// By who is told and who is named.
 fn kept() -> &'static Mutex<HashMap<(String, String), Name>> {
     static KEPT: OnceLock<Mutex<HashMap<(String, String), Name>>> = OnceLock::new();
     KEPT.get_or_init(Mutex::default)
+}
+
+/// The pairs that were forgotten, by who is told and who is named, and when: an answer to what was asked before says nothing.
+fn forgotten() -> &'static Mutex<HashMap<(String, String), Instant>> {
+    static FORGOTTEN: OnceLock<Mutex<HashMap<(String, String), Instant>>> = OnceLock::new();
+    FORGOTTEN.get_or_init(Mutex::default)
+}
+
+/// How often something was forgotten.
+static TIMES_FORGOTTEN: AtomicU64 = AtomicU64::new(0);
+
+/// Forget what the two are told of each other, as one blocked the other in the chat or no longer does: it is asked anew before
+/// either is told of the other where they meet. Who keeps a copy of [`known`] sees by [`times_forgotten`] that it is old.
+pub fn forget(one: &str, other: &str) {
+    let now = Instant::now();
+    let mut kept = lock(kept());
+    let mut forgotten = lock(forgotten());
+    forgotten.retain(|_, at| now.saturating_duration_since(*at) < FRESH);
+    for key in [
+        (one.to_string(), other.to_string()),
+        (other.to_string(), one.to_string()),
+    ] {
+        kept.remove(&key);
+        forgotten.insert(key, now);
+    }
+    TIMES_FORGOTTEN.fetch_add(1, Ordering::Release);
+}
+
+/// A number that is another one after each [`forget`].
+#[must_use]
+pub fn times_forgotten() -> u64 {
+    TIMES_FORGOTTEN.load(Ordering::Acquire)
 }
 
 fn person(user_id: &str) -> &str {
@@ -131,6 +183,7 @@ pub fn known(viewer: &str, other: &str) -> Option<Known> {
         username: name.who.username.clone(),
         apart: name.who.apart,
         may_chat: name.chat.is_some_and(|(may, at)| may && at.elapsed() < CHAT_HOLDS),
+        asked: name.chat.map(|(_, at)| at),
     })
 }
 
@@ -138,9 +191,17 @@ fn ask_for<'a>(viewer: &str, others: impl IntoIterator<Item = &'a str>, chat: bo
     if viewer.is_empty() {
         return;
     }
+    let others: Vec<&str> = others.into_iter().collect();
+    // again when a pair was forgotten while it was asked
+    let _ = (0..3).any(|_| ask_once(viewer, &others, chat));
+}
+
+/// False when some of the answer was not taken, as it may be of before a [`forget`].
+fn ask_once(viewer: &str, others: &[&str], chat: bool) -> bool {
+    let began = Instant::now();
     let wanted: BTreeSet<&str> = {
         let kept = lock(kept());
-        let others = others.into_iter().map(person);
+        let others = others.iter().copied().map(person);
         others
             .filter(|other| !other.is_empty() && *other != viewer)
             .filter(|other| {
@@ -154,7 +215,7 @@ fn ask_for<'a>(viewer: &str, others: impl IntoIterator<Item = &'a str>, chat: bo
             .collect()
     };
     if wanted.is_empty() {
-        return;
+        return true;
     }
     let ids = wanted.iter().copied().map(Value::string).collect();
     let parameters = BTreeMap::from([
@@ -166,48 +227,56 @@ fn ask_for<'a>(viewer: &str, others: impl IntoIterator<Item = &'a str>, chat: bo
         let _unrecorded = chat.then(crate::telemetry::unrecorded);
         sync_checked(NAMES, &parameters, &CallOptions::default())
     });
-    let (mut reached, mut apart) = (BTreeSet::new(), BTreeSet::new());
-    let mut usernames = None;
-    let names = match answer {
-        Some(Ok(mut out)) => {
-            for (users, name) in [(&mut reached, "chatUserIdList"), (&mut apart, "apartUserIdList")] {
-                if let Some(Value::List(list)) = out.get(name) {
-                    users.extend(list.iter().map(to_plain_string));
-                }
-            }
-            usernames = out.remove("usernameMap");
-            out.remove("nameMap")
-        }
+    let answer = match answer {
+        Some(Ok(out)) => out,
         Some(Err(err)) => {
             tracing::warn!("The names {viewer} sees were not found: {}", err.message());
-            None
+            BTreeMap::new()
         }
-        None => None,
+        None => BTreeMap::new(),
     };
+    keep(viewer, &wanted, answer, chat, began)
+}
+
+/// Keep the service's answer on `wanted`, asked for from `began` on. False when some of it was forgotten since.
+fn keep(viewer: &str, wanted: &BTreeSet<&str>, answer: BTreeMap<String, Value>, chat: bool, began: Instant) -> bool {
+    let users = |name: &str| -> BTreeSet<String> {
+        let Some(Value::List(list)) = answer.get(name) else {
+            return BTreeSet::new();
+        };
+        list.iter().map(to_plain_string).collect()
+    };
+    let (reached, apart) = (users("chatUserIdList"), users("apartUserIdList"));
     let mut kept = lock(kept());
-    let Some(Value::Map(names)) = names else {
+    let Some(Value::Map(names)) = answer.get("nameMap") else {
         // no answer is no word that one may; the name stays, as it did
         for other in wanted.iter().filter(|_| chat) {
             if let Some(name) = kept.get_mut(&(viewer.to_string(), (*other).to_string())) {
                 name.chat = None;
             }
         }
-        return;
+        return true;
     };
     if kept.len() + wanted.len() > MOST {
         kept.clear();
     }
-    let usernames = match usernames {
-        Some(Value::Map(usernames)) => usernames,
-        _ => Default::default(),
-    };
-    for other in wanted {
-        let text = |map: &ValueMap| map.get(other).map(to_plain_string).unwrap_or_default();
-        let (name, at) = (text(&names), Instant::now());
+    let forgotten = lock(forgotten());
+    let mut is_all = true;
+    for other in wanted.iter().copied() {
         let key = (viewer.to_string(), other.to_string());
+        if forgotten.get(&key).is_some_and(|at| *at >= began) {
+            is_all = false;
+            continue;
+        }
+        let text = |map: &ValueMap| map.get(other).map(to_plain_string).unwrap_or_default();
+        let (name, at) = (text(names), Instant::now());
         let before = kept.remove(&key);
         let (who, chat) = if chat {
-            let (username, apart) = (text(&usernames), apart.contains(other));
+            let username = match answer.get("usernameMap") {
+                Some(Value::Map(usernames)) => text(usernames),
+                _ => String::new(),
+            };
+            let apart = apart.contains(other);
             (Who { name, username, apart }, Some((reached.contains(other), at)))
         } else {
             let (who, chat) = before.map(|before| (before.who, before.chat)).unwrap_or_default();
@@ -215,6 +284,18 @@ fn ask_for<'a>(viewer: &str, others: impl IntoIterator<Item = &'a str>, chat: bo
         };
         kept.insert(key, Name { who, at, chat });
     }
+    is_all
+}
+
+/// Let the answer to what was asked from `began` on come, that `viewer` may start a chat with `other`: whether it was kept.
+#[cfg(test)]
+pub(crate) fn answer_for_test(viewer: &str, other: &str, began: Instant) -> bool {
+    let names = BTreeMap::from([(other.to_string(), Value::string("named"))]);
+    let answer = BTreeMap::from([
+        ("nameMap".to_string(), Value::Map(names.into_iter().collect())),
+        ("chatUserIdList".to_string(), Value::List(vec![Value::string(other)])),
+    ]);
+    keep(viewer, &BTreeSet::from([other]), answer, true, began)
 }
 
 /// Let `viewer` be told that `other` is called `name`.

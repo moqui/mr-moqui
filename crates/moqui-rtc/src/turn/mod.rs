@@ -591,7 +591,8 @@ impl Turn {
                 if !self.allocations.contains_key(&(listen, from))
                     && (mine >= self.config.max_per_user || self.allocations.len() >= self.config.max_allocations)
                 {
-                    tracing::debug!("TURN allocation refused for {username}: over its quota");
+                    // not whose: the name of a voice's line stands in no log
+                    tracing::debug!("TURN allocation refused: over its quota");
                     return false;
                 }
                 // remembered only for a request that proves the name's password: a name the server knows can be put

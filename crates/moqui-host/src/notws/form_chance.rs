@@ -628,6 +628,7 @@ impl<'a> World<'a> {
             tx,
             overflow: tokio::sync::Notify::new(),
             latest: crate::notws::room::Latest::default(),
+            voice: crate::notws::room::OfSlot::default(),
         });
         super::super::register(&slot);
         person.socket = Some((slot, rx));

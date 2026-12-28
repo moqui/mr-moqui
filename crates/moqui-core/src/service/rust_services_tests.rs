@@ -53,6 +53,7 @@ fn registry_keys_are_the_function_paths() {
         "moqui_core::service::chat::get_external_users",
         "moqui_core::service::chat::get_guarded_users",
         "moqui_core::service::chat::find_outside_rooms",
+        "moqui_core::service::chat::forget_user_names",
         "moqui_core::service::chat::get_refused_users_as",
         "moqui_core::service::chat::push_signal",
         "moqui_core::service::chat_bridge::check_bridge_token",

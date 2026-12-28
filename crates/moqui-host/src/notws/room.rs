@@ -32,11 +32,12 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::notify;
+use moqui_core::user;
 use moqui_core::watch::names::{self, Known};
 use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
@@ -48,12 +49,18 @@ mod cluster;
 mod latest;
 mod page;
 mod rights;
+#[cfg(feature = "rtc")]
+mod voice;
+#[cfg(not(feature = "rtc"))]
+#[path = "room/voice_off.rs"]
+mod voice;
 
 use asking::{Ask, Asking, Right};
 pub(super) use latest::Latest;
 use latest::{Say, Tab, Veiled, View};
 use page::{point, Inbox, Word};
 use rights::{Look, Rights, Sees};
+pub(super) use voice::OfSlot;
 
 /// How often those in a place are told where the others are.
 const TURN: Duration = Duration::from_millis(200);
@@ -63,6 +70,8 @@ const VEILED_EVERY: Duration = Duration::from_secs(1);
 /// An answer of the service is good for 45 seconds, so it is asked again before, and again so soon after it failed.
 const ASK_AFTER: Duration = Duration::from_secs(35);
 const ASK_AGAIN: Duration = Duration::from_secs(5);
+/// What changed on the user's side makes an answer old: it is asked again at once, but no sooner after the last time than so.
+const ASK_CHANGED: Duration = Duration::from_secs(1);
 /// One without a good answer for this long is out, whatever the reason.
 const LEASE: Duration = Duration::from_secs(60);
 /// A page says where its user is at least every 20 seconds; one that said nothing for this long is out.
@@ -112,6 +121,8 @@ struct Person {
     used: Instant,
     /// The zones they see in full or veiled.
     sees: Arc<[Arc<str>]>,
+    /// They have a line for their voice; none of those on another member.
+    voice: Option<voice::Talk>,
 }
 
 impl Person {
@@ -163,6 +174,8 @@ fn plain(name: &str) -> String {
 struct Card {
     look: Arc<Look>,
     names: u64,
+    /// They listen, and speak.
+    voice: (bool, bool),
     text: Arc<str>,
 }
 
@@ -182,6 +195,8 @@ struct Member {
     good: Instant,
     tried: Instant,
     asking: bool,
+    /// When the user's status changed last: an answer asked before that is old.
+    changed: Option<Instant>,
     /// What its user is told the others are called, how often that changed, and since when it is being asked.
     names: HashMap<Arc<str>, Known>,
     named: u64,
@@ -191,9 +206,22 @@ struct Member {
     near: HashSet<u32>,
     /// The veiled ones it was last told of, by their marks.
     veils: HashMap<u32, [i32; 3]>,
+    voice: voice::Part,
 }
 
 impl Member {
+    /// Whether the service is to be asked of them again.
+    fn is_to_be_asked(&self, now: Instant) -> bool {
+        let past = |since: Instant| now.saturating_duration_since(since);
+        let changed_since = |asked: Instant| self.changed.is_some_and(|changed| changed > asked);
+        let wait = if changed_since(self.tried) {
+            ASK_CHANGED
+        } else {
+            ASK_AGAIN
+        };
+        (past(self.good) >= ASK_AFTER || changed_since(self.good)) && !self.asking && past(self.tried) >= wait
+    }
+
     fn sees_anyone(&self) -> bool {
         self.person.is_there() || self.rights.sees_unshown
     }
@@ -222,6 +250,7 @@ impl Member {
             self.person.moved = now;
             self.person.used = now;
         }
+        self.settle(now);
         true
     }
 
@@ -246,7 +275,7 @@ impl Member {
         self.veils.clear();
         let mut frame = json!({
             "room": "joined", "place": place, "no": self.no, "me": self.person.id,
-            "full": full, "veiled": veiled, "shown": self.rights.shown,
+            "full": full, "veiled": veiled, "shown": self.rights.shown, "voice": self.voice.offered,
         });
         if !self.person.label().is_empty() {
             frame["tab"] = json!(self.person.label());
@@ -323,6 +352,8 @@ struct Joining {
     place: Arc<str>,
     tab: Arc<str>,
     no: Json,
+    /// As a [`Member`]'s.
+    changed: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -338,31 +369,22 @@ struct Held {
     said: HashMap<(Arc<str>, String), Instant>,
     others: cluster::Others,
     visits: u64,
+    voices: voice::Voices,
+    /// How often names were forgotten when they were last looked at ([`names::times_forgotten`]).
+    forgotten: u64,
 }
 
 /// The rooms of a factory.
+#[derive(Default)]
 struct Rooms {
     held: Mutex<Held>,
     inbox: Inbox,
     /// The turns go on: set by who finds them stopped, and unset with the lock when nobody is anywhere.
     running: AtomicBool,
-    subscription: OnceLock<notify::Subscription>,
+    subscriptions: Mutex<Vec<notify::Subscription>>,
     /// In a test, what is to be asked, which it answers itself.
     #[cfg(test)]
     by_hand: Mutex<Option<Vec<Ask>>>,
-}
-
-impl Default for Rooms {
-    fn default() -> Self {
-        Self {
-            held: Mutex::default(),
-            inbox: Inbox::default(),
-            running: AtomicBool::default(),
-            subscription: OnceLock::new(),
-            #[cfg(test)]
-            by_hand: Mutex::default(),
-        }
-    }
 }
 
 fn rooms(factory: &ExecutionContextFactory) -> Arc<Rooms> {
@@ -377,6 +399,10 @@ struct Limits {
     people: usize,
     frame: usize,
     moves: f64,
+    /// The people with a line in one space, and the lines of this server.
+    voices: bool,
+    voice_people: usize,
+    voice_lines: usize,
 }
 
 impl Limits {
@@ -393,6 +419,18 @@ impl Limits {
             people: count("room-people", 200),
             frame: count("room-frame-bytes", 512),
             moves: f64::from(number("room-moves-per-second", 10)),
+            voices: matches!(setting("room-voices").as_str(), "" | "true"),
+            voice_people: count("room-voice-people", 50),
+            voice_lines: count("room-voice-lines", 100),
+        }
+    }
+
+    /// Those of a turn, for which it counts whether this server can have voices now.
+    fn now(factory: &ExecutionContextFactory) -> Self {
+        let limits = Self::of(factory);
+        Self {
+            voices: limits.on && limits.voices && voice::is_open(factory),
+            ..limits
         }
     }
 }
@@ -411,6 +449,7 @@ struct Todo {
     asks: Vec<Ask>,
     unnamed: Vec<Unnamed>,
     posts: Vec<cluster::Post>,
+    voices: voice::Due,
     /// Nobody is anywhere, so the turns end.
     idle: bool,
 }
@@ -452,13 +491,19 @@ pub(super) fn handle(factory: &Arc<ExecutionContextFactory>, slot: &Arc<Slot>, t
     if !text.starts_with("{\"room\":") {
         return false;
     }
-    let limits = Limits::of(factory);
-    if text.len() > limits.frame {
+    let (limits, now) = (Limits::of(factory), Instant::now());
+    let long = text.len() > limits.frame;
+    if long && !voice::takes_long(slot, text, now) {
         return true;
     }
     if let Ok(message) = serde_json::from_str::<Json>(text) {
         let rooms = rooms(factory);
-        if page::receive(factory, &rooms.inbox, &limits, slot, &message, Instant::now()) {
+        let comes = if message["room"] == "voice" {
+            voice::receive(factory, &rooms.inbox, slot, &message, long, now)
+        } else {
+            !long && page::receive(factory, &rooms.inbox, &limits, slot, &message, now)
+        };
+        if comes {
             come(factory, &rooms);
         }
     }
@@ -469,7 +514,7 @@ pub(super) fn handle(factory: &Arc<ExecutionContextFactory>, slot: &Arc<Slot>, t
 fn come(factory: &Arc<ExecutionContextFactory>, rooms: &Arc<Rooms>) {
     let (with, rooms) = (Arc::clone(factory), Arc::clone(rooms));
     let take = move || {
-        let limits = Limits::of(&with);
+        let limits = Limits::now(&with);
         let todo = take_words(&rooms, &limits, Instant::now());
         go(&with, &rooms, todo);
     };
@@ -482,15 +527,54 @@ fn come(factory: &Arc<ExecutionContextFactory>, rooms: &Arc<Rooms>) {
 fn take_words(rooms: &Rooms, limits: &Limits, now: Instant) -> Todo {
     let mut todo = Todo::default();
     let mut held = lock(&rooms.held);
+    held.voices.look(limits, now);
     // with the lock, so that they are taken in the order they came
     for word in rooms.inbox.take() {
         held.take(limits, word, now, &mut todo);
     }
+    held.judge_voices(limits, now, &mut todo.voices);
+    held.tell_voices(now, &mut todo.voices);
     held.ask_next(&mut todo);
     todo
 }
 
 impl Held {
+    /// Let go of what members keep of names that were forgotten: they are asked anew, or were meanwhile, and then the new
+    /// word counts.
+    fn forget_names(&mut self) {
+        let times = names::times_forgotten();
+        if std::mem::replace(&mut self.forgotten, times) == times {
+            return;
+        }
+        for place in self.places.values_mut() {
+            for member in &mut place.members {
+                let user = &member.person.user;
+                let before = member.names.len();
+                let mut changed = false;
+                member.names.retain(|other, known| {
+                    if known.asked.is_none() {
+                        return true;
+                    }
+                    let Some(now) = names::known(user, other).filter(|now| now.asked.is_some()) else {
+                        return false;
+                    };
+                    if now.asked != known.asked {
+                        changed |= now != *known;
+                        *known = now;
+                    }
+                    true
+                });
+                if member.names.len() != before {
+                    (member.naming, place.changed) = (None, true);
+                }
+                if changed {
+                    member.named += 1;
+                    place.changed = true;
+                }
+            }
+        }
+    }
+
     fn take(&mut self, limits: &Limits, word: Word, now: Instant, todo: &mut Todo) {
         match word {
             Word::Join {
@@ -518,12 +602,34 @@ impl Held {
                     place,
                     tab,
                     no,
+                    changed: None,
                 };
                 self.joining.insert(socket, joining);
                 self.asking.join(socket);
             }
             Word::Say { socket, message } => self.say(socket, &message, now, todo),
             Word::Leave { socket } => self.leave(socket, None, now),
+            Word::Closed { socket } => {
+                self.leave(socket, None, now);
+                self.voices.closed(socket, &mut todo.voices);
+            }
+            Word::Status { user } => {
+                let members = self.places.values_mut().flat_map(|place| &mut place.members);
+                let of_user = members.filter(|member| member.person.user == user);
+                of_user.for_each(|member| member.changed = Some(now));
+                let joining = self.joining.values_mut();
+                let of_user = joining.filter(|joining| *joining.slot.user_id == *user);
+                of_user.for_each(|joining| joining.changed = Some(now));
+            }
+            Word::Ended { visits } => {
+                let members = self.places.values().flat_map(|place| &place.members);
+                let ended = members.filter(|member| visits.contains(&member.visit));
+                let sockets: Vec<u64> = ended.map(|member| member.socket).collect();
+                for socket in sockets {
+                    self.leave(socket, Some("refused"), now);
+                }
+            }
+            Word::Voice(word) => self.take_voice(limits, word, now, &mut todo.voices),
             Word::Answer { ask, asked, right } => self.answered(limits, &ask, asked, right, now),
         }
     }
@@ -740,6 +846,7 @@ impl Held {
             place: name,
             tab,
             no,
+            changed,
         } = joining;
         // its socket closed meanwhile: nothing would let it go again
         if slot.tx.is_closed() {
@@ -797,6 +904,7 @@ impl Held {
                 moved: now,
                 used: now,
                 sees: rights.seen(),
+                voice: None,
             },
             rights,
             no,
@@ -804,13 +912,16 @@ impl Held {
             good: asked,
             tried: now,
             asking: false,
+            changed,
             names: HashMap::new(),
             named: 0,
             naming: None,
             cards: HashMap::new(),
             near: HashSet::new(),
             veils: HashMap::new(),
+            voice: voice::Part::new(now),
         };
+        member.voice.offered = self.voices.may_offer(&member.slot, now);
         member.follow(now);
         // whom it was asked about already, with the answer
         for person in place.people() {
@@ -836,7 +947,8 @@ impl Member {
             json!([full, veiled, rights.shown, rights.sees_unshown])
         };
         let sees = seen(&self.rights) != seen(&rights);
-        if (self.rights.user_ids, self.rights.member_ids) != (rights.user_ids, rights.member_ids) {
+        let told = |rights: &Rights| (rights.user_ids, rights.member_ids, rights.statuses);
+        if told(&self.rights) != told(&rights) {
             self.cards.clear();
         }
         self.person.look = Arc::clone(&rights.look);
@@ -850,6 +962,7 @@ impl Member {
                 self.person.zone = Arc::from("");
             }
         }
+        self.settle(now);
         if sees {
             self.tell_joined(place);
         }
@@ -919,7 +1032,9 @@ impl Place {
             beat = true;
         }
         let veiled_now = beat && (self.veiled_due || self.changed);
-        if !self.changed && !veiled_now {
+        // who hears whom stands on words that grow old
+        let voices_due = beat && self.has_voices();
+        if !self.changed && !veiled_now && !voices_due {
             self.members.iter().for_each(|member| member.slot.latest.poke());
             return;
         }
@@ -1000,6 +1115,7 @@ impl Member {
         veiled.sort_by_key(|(_, person, _)| person.veil);
 
         self.near = near.iter().map(|(_, person, _)| person.id).collect();
+        lacking.extend(self.pair(near.iter().map(|(_, person, spot)| (*person, *spot)), now));
         let waits = self
             .naming
             .is_some_and(|since| now.saturating_duration_since(since) < ASK_AGAIN);
@@ -1014,11 +1130,15 @@ impl Member {
         }
         let mut before = std::mem::take(&mut self.cards);
         for (_, person, _) in &near {
+            let voice = self.hears_of(person);
+            let is_same =
+                |card: &Card| Arc::ptr_eq(&card.look, &person.look) && card.names == self.named && card.voice == voice;
             let card = match before.remove(&person.id) {
-                Some(card) if Arc::ptr_eq(&card.look, &person.look) && card.names == self.named => card,
+                Some(card) if is_same(&card) => card,
                 _ => Card {
                     look: Arc::clone(&person.look),
                     names: self.named,
+                    voice,
                     text: self.card(person),
                 },
             };
@@ -1043,6 +1163,12 @@ impl Member {
             user: Arc::clone(&self.person.user),
             people: self.near_cards(&near),
             tabs: self.near_tabs(&near),
+            listeners: self
+                .cards
+                .iter()
+                .filter(|(_, card)| card.voice.0)
+                .map(|(id, _)| *id)
+                .collect(),
             at: near.iter().map(|(_, person, spot)| (person.id, *spot)).collect(),
             veiled: veiled
                 .iter()
@@ -1084,12 +1210,17 @@ impl Member {
     /// A person as this viewer is told of them.
     fn card(&self, person: &Person) -> Arc<str> {
         let known = self.names.get(&person.user).cloned().unwrap_or_default();
+        let is_own = person.user == self.person.user;
         let mut card = json!({
             "id": person.id, "name": Some(plain(&known.name)).filter(|name| !name.is_empty()),
-            "figure": person.look.figure, "status": person.look.status,
+            "figure": person.look.figure, "status": (is_own || self.rights.statuses).then_some(&person.look.status),
         });
-        if person.user == self.person.user {
+        if is_own {
             card["own"] = json!(true);
+        }
+        let (hears, speaks) = self.hears_of(person);
+        for (name, _) in [("hears", hears), ("speaks", speaks)].into_iter().filter(|(_, is)| *is) {
+            card[name] = json!(true);
         }
         // only where they may start a chat with them, whose people search gives it to them as well
         if self.rights.user_ids && known.may_chat {
@@ -1111,18 +1242,28 @@ impl Member {
 fn turn(rooms: &Rooms, limits: &Limits, reach: &cluster::Reach, now: Instant) -> Todo {
     let mut todo = Todo::default();
     let mut held = lock(&rooms.held);
+    held.voices.look(limits, now);
     for word in rooms.inbox.take() {
         held.take(limits, word, now, &mut todo);
     }
+    held.forget_names();
     held.said.retain(|_, until| *until > now);
     held.lately
         .retain(|_, (_, left)| now.saturating_duration_since(*left) < SAME_AGAIN);
     let mut out: Vec<(u64, Option<&str>)> = Vec::new();
-    let Held { places, asking, .. } = &mut *held;
+    let Held {
+        places, asking, voices, ..
+    } = &mut *held;
     for (name, place) in places {
         let mut moved = false;
         for member in &mut place.members {
             moved |= member.follow(now);
+            let is_offered = voices.may_offer(&member.slot, now);
+            if member.voice.offered != is_offered {
+                member.voice.offered = is_offered;
+                member.tell_joined(name);
+                moved = true;
+            }
             let past = |since: Instant| now.saturating_duration_since(since);
             let why = if member.slot.tx.is_closed() {
                 Some(None)
@@ -1137,7 +1278,7 @@ fn turn(rooms: &Rooms, limits: &Limits, reach: &cluster::Reach, now: Instant) ->
             };
             if let Some(why) = why {
                 out.push((member.socket, why));
-            } else if past(member.good) >= ASK_AFTER && !member.asking && past(member.tried) >= ASK_AGAIN {
+            } else if member.is_to_be_asked(now) {
                 member.asking = true;
                 member.tried = now;
                 asking.again(Ask {
@@ -1157,6 +1298,7 @@ fn turn(rooms: &Rooms, limits: &Limits, reach: &cluster::Reach, now: Instant) ->
     for (socket, why) in out {
         held.leave(socket, why, now);
     }
+    held.judge_voices(limits, now, &mut todo.voices);
     held.ask_next(&mut todo);
     let Held { places, others, .. } = &mut *held;
     others.forget(places, now);
@@ -1165,7 +1307,9 @@ fn turn(rooms: &Rooms, limits: &Limits, reach: &cluster::Reach, now: Instant) ->
     }
     others.share(places, reach, now, &mut todo);
     places.retain(|_, place| !place.members.is_empty());
-    if places.is_empty() && held.joining.is_empty() && held.lately.is_empty() && held.others.is_quiet() {
+    held.tell_voices(now, &mut todo.voices);
+    let is_empty = held.places.is_empty() && held.joining.is_empty() && held.lately.is_empty();
+    if is_empty && held.others.is_quiet() && held.voices.is_quiet() {
         rooms.running.store(false, Ordering::Release);
         todo.idle = true;
     }
@@ -1180,10 +1324,12 @@ fn go(factory: &Arc<ExecutionContextFactory>, rooms: &Arc<Rooms>, todo: Todo) {
         return;
     }
     cluster::post(factory, todo.posts);
+    let wakes = !todo.asks.is_empty() || todo.voices.wakes;
+    voice::go(factory, rooms, todo.voices);
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return;
     };
-    if !todo.asks.is_empty() && !rooms.running.swap(true, Ordering::AcqRel) {
+    if wakes && !rooms.running.swap(true, Ordering::AcqRel) {
         runtime.spawn(run(Arc::downgrade(factory)));
     }
     for ask in todo.asks {
@@ -1205,7 +1351,7 @@ async fn run(factory: std::sync::Weak<ExecutionContextFactory>) {
         let turned = tokio::task::spawn_blocking(move || {
             let rooms = rooms(&factory);
             let reach = cluster::Reach::of(&factory);
-            let todo = turn(&rooms, &Limits::of(&factory), &reach, Instant::now());
+            let todo = turn(&rooms, &Limits::now(&factory), &reach, Instant::now());
             let idle = todo.idle;
             go(&factory, &rooms, todo);
             idle
@@ -1234,33 +1380,91 @@ impl Member {
 /// The socket `id` closed: its user is out of the place it was in, and a join on its way is not taken any more.
 pub(super) fn socket_closed(factory: &Arc<ExecutionContextFactory>, id: u64) {
     if let Some(rooms) = factory.extension_if_present::<Rooms>() {
-        if rooms.inbox.put(Word::Leave { socket: id }) {
+        if rooms.inbox.put(Word::Closed { socket: id }) {
             come(factory, &rooms);
         }
     }
 }
 
-/// Hear of the people on the other members of the cluster for as long as the factory is.
+/// What the thread of the voices says of a line: its connection is up, or it is closed.
+#[cfg(feature = "rtc")]
+pub(crate) fn voice_line(factory: &ExecutionContextFactory, line: Arc<str>, is_up: bool) {
+    if let Some(rooms) = factory.extension_if_present::<Rooms>() {
+        voice::line_told(&rooms, line, is_up);
+    }
+}
+
+/// The user whose own status the notification `body` tells their pages, if it is one: `publish#UserStatus` says it as their
+/// status, or whether they are in a call, is another.
+fn status_of(body: &Json) -> Option<Arc<str>> {
+    let message = body.get("message").filter(|_| body["topic"] == "userStatus")?;
+    let user = message["userId"].as_str().filter(|_| message["self"] == true)?;
+    Some(Arc::from(user))
+}
+
+/// Some web session ended: whoever is in a place on one that is no more is out of it at once.
+fn sessions_ended(factory: &Arc<ExecutionContextFactory>) {
+    let Some(rooms) = factory.extension_if_present::<Rooms>() else {
+        return;
+    };
+    let there: Vec<(u64, Arc<Slot>)> = {
+        let held = lock(&rooms.held);
+        let members = held.places.values().flat_map(|place| &place.members);
+        members.map(|member| (member.visit, Arc::clone(&member.slot))).collect()
+    };
+    let is_ended = |slot: &Slot| {
+        let id = user::session::current_id(factory, &slot.session_id);
+        // one that this server does not hold is asked for with the service's answer
+        slot.session_id != super::LOGIN_KEY && user::session::live_session_user_id(factory, &id) == Some(None)
+    };
+    let ended = there.iter().filter(|(_, slot)| is_ended(slot));
+    let visits: Vec<u64> = ended.map(|(visit, _)| *visit).collect();
+    if !visits.is_empty() && rooms.inbox.put(Word::Ended { visits }) {
+        come(factory, &rooms);
+    }
+}
+
+/// Hear, for as long as the factory is, of the people on the other members of the cluster, and of what ends or changes an
+/// answer the people here stand on.
 pub(super) fn start(factory: &Arc<ExecutionContextFactory>) {
-    let weak = Arc::downgrade(factory);
-    let listener: notify::Listener = Arc::new(move |message| {
-        if message.origin_id == notify::origin_id() {
+    let hear = |topic: &'static str, listen: fn(&Arc<ExecutionContextFactory>, &notify::TopicMessage)| {
+        let weak = Arc::downgrade(factory);
+        let listener: notify::Listener = Arc::new(move |message| {
+            if let Some(factory) = weak.upgrade() {
+                listen(&factory, message);
+            }
+        });
+        match notify::subscribe(topic, listener) {
+            Ok(subscription) => lock(&rooms(factory).subscriptions).push(subscription),
+            Err(err) => tracing::error!("Rooms do not hear of {topic}: {}", err.message()),
+        }
+    };
+    hear(notify::ROOM_PRESENCE, |factory, message| {
+        if message.origin_id == notify::origin_id() || !cluster::is_shared() {
             return;
         }
-        if let Some(factory) = weak.upgrade() {
-            if cluster::is_shared() && moqui_core::cluster::for_this_member(&factory, message) {
-                let rooms = rooms(&factory);
-                let limits = Limits::of(&factory);
-                lock(&rooms.held).hear(&limits, &message.body, Instant::now());
-            }
+        if moqui_core::cluster::for_this_member(factory, message) {
+            let rooms = rooms(factory);
+            let limits = Limits::of(factory);
+            lock(&rooms.held).hear(&limits, &message.body, Instant::now());
         }
     });
-    match notify::subscribe(notify::ROOM_PRESENCE, listener) {
-        Ok(subscription) => {
-            let _ = rooms(factory).subscription.set(subscription);
+    hear(notify::NOTIFICATION_MESSAGE, |factory, message| {
+        let Some(user) = status_of(&message.body) else { return };
+        let rooms = rooms(factory);
+        // with nobody anywhere there is no answer that could be old
+        if rooms.running.load(Ordering::Acquire) && rooms.inbox.put(Word::Status { user }) {
+            come(factory, &rooms);
         }
-        Err(err) => tracing::error!("Rooms are not shared across the cluster: {}", err.message()),
-    }
+    });
+    hear(notify::SESSION_END, |factory, _| {
+        // not on the thread that ended it, which may not wait for a turn
+        let with = Arc::clone(factory);
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => drop(runtime.spawn_blocking(move || sessions_ended(&with))),
+            Err(_) => sessions_ended(&with),
+        }
+    });
 }
 
 #[cfg(test)]

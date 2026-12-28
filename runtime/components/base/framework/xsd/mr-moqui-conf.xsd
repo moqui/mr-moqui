@@ -807,6 +807,15 @@ along with this software (see the LICENSE.md file). If not, see
                             /notws: the longest room frame of a page; a longer one is not taken.</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="room-moves-per-second" type="xs:positiveInteger" default="10"><xs:annotation><xs:documentation>
                             /notws: the positions of one page taken in a second.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="room-voices" type="boolean" default="true"><xs:annotation><xs:documentation>
+                            /notws: whether the people of a place talk to each other in the zones its component gives a sound;
+                            false silences everyone at once. There are none without call media (media-server) on this
+                            server, nor beside another live member of a cluster.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="room-voice-people" type="xs:positiveInteger" default="50"><xs:annotation><xs:documentation>
+                            /notws: the most pages with a voice line in one space.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="room-voice-lines" type="xs:positiveInteger" default="100"><xs:annotation><xs:documentation>
+                            /notws: the most voice lines of this server. They do not count among its
+                            calls.</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="enabled" type="switch" default="true"><xs:annotation><xs:documentation>
                             true, false, or dev: on only on a dev instance (the default of /agentws, plans/agent-code/14-Security.md
                             section 1); empty is the endpoint's own default. Any other value is logged as an error and

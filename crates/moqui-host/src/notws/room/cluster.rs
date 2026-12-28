@@ -275,6 +275,7 @@ fn person_of(one: &Json, before: Option<&Person>, now: Instant) -> Option<Person
         moved,
         used: moved,
         sees: sees.filter_map(Json::as_str).map(Arc::from).collect(),
+        voice: None,
     })
 }
 
