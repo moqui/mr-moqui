@@ -675,6 +675,14 @@ impl Subscriber for LineSubscriber {
 
     fn event(&self, event: &Event<'_>) {
         let metadata = event.metadata();
+        let mut level = *metadata.level();
+        // what may say of a person what is kept nowhere is not above debug, whoever writes the line
+        if level < Level::DEBUG && moqui_core::telemetry::is_unrecorded() {
+            level = Level::DEBUG;
+            if !log_filter::current().enabled(metadata.target(), level) {
+                return;
+            }
+        }
         let mut fields = Fields::default();
         event.record(&mut fields);
         let thread = std::thread::current();
@@ -684,7 +692,7 @@ impl Subscriber for LineSubscriber {
             actor: moqui_core::user::try_current_log_actor(),
             suppressed: moqui_core::telemetry::is_suppressed(),
         };
-        write_entry(*metadata.level(), metadata.target(), fields, origin, self.color);
+        write_entry(level, metadata.target(), fields, origin, self.color);
     }
 
     fn enter(&self, _span: &Id) {}

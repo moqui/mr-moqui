@@ -152,6 +152,7 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, shutdown: tokio::syn
     let waker = Arc::clone(&waiting);
     facade.watches().set_waker(Some(Arc::new(move || waker.notify_one())));
     super::form::start(factory);
+    super::room::start(factory);
     tokio::spawn(run(Arc::downgrade(factory), waiting, shutdown));
 }
 

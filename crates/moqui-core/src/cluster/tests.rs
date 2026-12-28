@@ -1408,6 +1408,106 @@ fn a_direct_send_goes_to_its_member_only_and_to_this_member_locally() {
     assert!(!super::for_this_member(ctx.factory(), &message("inst-direct-media")));
 }
 
+/// Of what changes all the time a member gets the newest: one of a key that waits takes the place of the one before. A member
+/// whose posts are slow or fail holds up neither the others nor what is sent directly, and is sent nothing for a while.
+#[test]
+fn the_newest_of_a_key_is_sent_and_a_slow_member_holds_up_no_other() {
+    /// Holds the posts to one member until it is let go, and fails those to another.
+    struct Slow {
+        posts: Mutex<Vec<(String, serde_json::Value)>>,
+        held: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+    impl Sender for Slow {
+        fn post(&self, base_url: &str, _topic: &str, payload: &[u8]) -> Result<super::PostOutcome, Error> {
+            let body: serde_json::Value = serde_json::from_slice(payload).unwrap();
+            sync::lock(&self.posts).push((base_url.to_string(), body["body"]["n"].clone()));
+            if base_url.contains("slow") {
+                let _ = sync::lock(&self.held).recv();
+            }
+            if base_url.contains("down") {
+                return Err(Error::new("down"));
+            }
+            Ok(super::PostOutcome::Accepted)
+        }
+    }
+    let _lock = lock();
+    let _clean = Clean;
+    preset("inst-latest");
+    let fingerprints = super::configured_fingerprints().unwrap();
+    let (ctx, facade) = open_facade();
+    let (release, held) = std::sync::mpsc::channel();
+    let sender = Arc::new(Slow {
+        posts: Mutex::default(),
+        held: Mutex::new(held),
+    });
+    super::install_sender(ctx.factory(), Arc::clone(&sender) as Arc<dyn Sender>);
+    let _entered = ctx.enter();
+    for name in ["slow", "well", "down"] {
+        let (id, url) = (format!("inst-latest-{name}"), format!("https://{name}.example:8444"));
+        put_member(
+            &facade,
+            &id,
+            &url,
+            now_value(),
+            &fingerprints.session,
+            &fingerprints.cert,
+        );
+    }
+    super::start(ctx.factory()).unwrap();
+    let send = |member: &str, key: &str, n: u32| {
+        let message = TopicMessage {
+            origin_id: notify::origin_id().to_string(),
+            message_id: format!("latest-{member}-{key}-{n}"),
+            body: serde_json::json!({ "n": n }),
+        };
+        let member = format!("inst-latest-{member}");
+        super::send_latest(&facade, &member, notify::ROOM_PRESENCE, key, &message).unwrap();
+    };
+    let sent = |name: &str| -> Vec<u64> {
+        let posts = sync::lock(&sender.posts);
+        let to = posts.iter().filter(|(base, _)| base.contains(name));
+        to.filter_map(|(_, n)| n.as_u64()).collect()
+    };
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(std::time::Instant::now() < until, "{what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    send("slow", "hall", 1);
+    wait("the first post", &|| sent("slow") == [1]);
+    for n in 2..=9 {
+        send("slow", "hall", n);
+        send("slow", "yard", n + 100);
+    }
+    send("well", "hall", 1);
+    wait("the other member", &|| sent("well") == [1]);
+    release.send(()).unwrap();
+    wait("the newest of the first key", &|| sent("slow") == [1, 9]);
+    release.send(()).unwrap();
+    wait("the newest of the second", &|| sent("slow") == [1, 9, 109]);
+    drop(release);
+    send("down", "hall", 1);
+    wait("the failed post", &|| sent("down") == [1]);
+    std::thread::sleep(Duration::from_millis(50));
+    send("down", "hall", 2);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(sent("down"), [1], "not at once again");
+    assert!(super::send_latest(
+        &facade,
+        "inst-latest-none",
+        notify::ROOM_PRESENCE,
+        "hall",
+        &TopicMessage {
+            origin_id: String::new(),
+            message_id: String::new(),
+            body: serde_json::json!({}),
+        }
+    )
+    .is_err());
+}
+
 fn invalidation(entity: &str, key: Option<&str>) -> TopicMessage {
     let primary_key = key.map_or_else(|| serde_json::json!({}), |id| serde_json::json!({ "enumId": id }));
     TopicMessage {

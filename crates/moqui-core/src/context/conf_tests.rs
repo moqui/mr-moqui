@@ -212,6 +212,7 @@ fn a_components_conf_providers_merge_by_hook_and_name() {
             <sms-consent name="other.consent" service="other.B.check#Two" sequence="-1"/>
             <sms-consent name="mantle.consent" service="mantle.A.check#Again"/>
             <inbox-source name="other.inbox" service="other.B.get#Inbox"/>
+            <socket-room name="other" service="other.B.admit#Person"/>
         </shell-providers></screen-facade></moqui-conf>"#,
     )
     .unwrap();
@@ -227,7 +228,8 @@ fn a_components_conf_providers_merge_by_hook_and_name() {
         found,
         [
             ("other.consent".to_string(), "other.B.check#Two".to_string()),
-            ("mantle.consent".to_string(), "mantle.A.check#Again".to_string())
+            ("mantle.consent".to_string(), "mantle.A.check#Again".to_string()),
+            ("other".to_string(), "other.B.admit#Person".to_string())
         ]
     );
 }
@@ -493,7 +495,7 @@ fn every_keyed_merge_has_its_key_in_the_conf_schema() {
                 <user-agent-rule name="u"/></web-protection>
         </webapp></webapp-list>
         <artifact-execution-facade><artifact-execution type="AT_SERVICE"/></artifact-execution-facade>
-        <user-facade><authz><sealed-permission name="s"/><privileged-group name="g"/><recent-auth-job name="j"/></authz></user-facade>
+        <user-facade><authz><sealed-permission name="s"/><privileged-group name="g"/><recent-auth-job name="j"/><own-preference name="o"/></authz></user-facade>
         <resource-facade><resource-reference scheme="s"/><template-renderer extension="e"/><script-runner extension="e"/></resource-facade>
         <screen-facade><screen-text-output type="t"/><screen-output type="t"/>
             <screen location="l"><subscreens-item name="i"/></screen><custom-field-record type="CftUser"/></screen-facade>

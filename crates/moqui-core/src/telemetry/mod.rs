@@ -213,6 +213,7 @@ thread_local! {
     static CURRENT: RefCell<Option<TraceContext>> = const { RefCell::new(None) };
     static SUPPRESSED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static ARTIFACT_SUPPRESSED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static UNRECORDED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// The first reason a store gave for not persisting part of the batch this thread is exporting.
     static WRITE_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
 }
@@ -295,6 +296,32 @@ impl Drop for SuppressionGuard {
 pub fn is_suppressed() -> bool {
     // asked in the panic hook too, which may run while the thread ends
     SUPPRESSED.try_with(|depth| depth.get() != 0).unwrap_or(false)
+}
+
+/// Until it is dropped, nothing of what this thread does is recorded: no span, no measurement, and its log lines are at
+/// debug whatever level they have (`moqui_host::logging`), so none is above it in a file or in the telemetry.
+pub struct UnrecordedGuard {
+    _suppressed: SuppressionGuard,
+}
+
+/// For work whose errors may say of a person what is kept nowhere: where they are (`screen::shell::ask_room`). Who asks for
+/// the work logs that it failed, in words of its own.
+pub fn unrecorded() -> UnrecordedGuard {
+    UNRECORDED.with(|depth| depth.set(depth.get().saturating_add(1)));
+    UnrecordedGuard {
+        _suppressed: suppress(),
+    }
+}
+
+impl Drop for UnrecordedGuard {
+    fn drop(&mut self) {
+        UNRECORDED.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
+
+/// Whether this thread's log lines are at debug now ([`unrecorded`]).
+pub fn is_unrecorded() -> bool {
+    UNRECORDED.try_with(|depth| depth.get() != 0).unwrap_or(false)
 }
 
 #[derive(Clone, Debug)]

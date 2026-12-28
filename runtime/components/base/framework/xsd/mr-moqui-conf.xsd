@@ -794,6 +794,19 @@ along with this software (see the LICENSE.md file). If not, see
                             executionContextFactory, and maxIdleTimeout (set to value of @timeout).</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="timeout" type="xs:integer"><xs:annotation><xs:documentation>
                             Milliseconds with nothing from the client before the socket closes.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="rooms" type="boolean" default="true"><xs:annotation><xs:documentation>
+                            /notws: whether people see each other in the places of the shell-providers' socket-room; false puts
+                            everyone out at once. This and the limits below are read while the server runs. No Java
+                            counterpart.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="rooms-open" type="xs:positiveInteger" default="200"><xs:annotation><xs:documentation>
+                            /notws: the most places with people in them on this server.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="room-people" type="xs:positiveInteger" default="200"><xs:annotation><xs:documentation>
+                            /notws: the most pages in one place, those on the other members of the cluster
+                            counted.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="room-frame-bytes" type="xs:positiveInteger" default="512"><xs:annotation><xs:documentation>
+                            /notws: the longest room frame of a page; a longer one is not taken.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="room-moves-per-second" type="xs:positiveInteger" default="10"><xs:annotation><xs:documentation>
+                            /notws: the positions of one page taken in a second.</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="enabled" type="switch" default="true"><xs:annotation><xs:documentation>
                             true, false, or dev: on only on a dev instance (the default of /agentws, plans/agent-code/14-Security.md
                             section 1); empty is the endpoint's own default. Any other value is logged as an error and
@@ -1262,8 +1275,8 @@ along with this software (see the LICENSE.md file). If not, see
     <xs:element name="authz">
         <xs:annotation><xs:documentation>Grants that only a holder may make. No Java counterpart. The attributes hold the
             framework's lists; a component adds to them with privileged-group and sealed-permission elements, and names its
-            services that ask for a recent sign-in and run as a job with recent-auth-job elements, which the
-            conf merge adds to the others by name and never replaces. Setting an attribute replaces its list.
+            services that ask for a recent sign-in and run as a job with recent-auth-job elements and the preferences
+            that only their user sets with own-preference elements, which the conf merge adds to the others by name and never replaces. Setting an attribute replaces its list.
         </xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:choice minOccurs="0" maxOccurs="unbounded">
@@ -1280,6 +1293,20 @@ along with this software (see the LICENSE.md file). If not, see
                         (UserSecurityChecks.assertRecentAuth) and also runs as a job, whose run has no session to ask: who
                         starts or changes a job of it is asked instead. The schedule is not asked.</xs:documentation></xs:annotation>
                     <xs:complexType><xs:attribute name="name" type="xs:string" use="required"/></xs:complexType>
+                </xs:element>
+                <xs:element name="own-preference">
+                    <xs:annotation><xs:documentation>The key of a user preference that is a consent or a decision of the
+                        person's own, such as who may see them. ec.user.setPreference, and what calls it
+                        (/apps/setPreference), refuses it in what an agent does for the user, under an access token, an app
+                        password or a key made for one use, in a presenter's session, and in the session of someone who
+                        signed in as another user (Login as). A write of the entity UserPreference by anybody else is
+                        refused it too, but for a load, an import and an entity sync.</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="name" type="xs:string" use="required"/>
+                        <xs:attribute name="others-may-set" type="xs:string" default=""><xs:annotation><xs:documentation>
+                            Comma separated values that all of these may set for the user too, such as the one that shares
+                            nothing.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
                 </xs:element>
             </xs:choice>
             <xs:attribute name="queued-context-service" type="xs:string" default="">
@@ -1693,7 +1720,8 @@ along with this software (see the LICENSE.md file). If not, see
                         with no user included, registered by a component apart from any app root (an app root's
                         shell-providers are in mr-xml-screen.xsd): asked by call#Providers after the apps' providers, for
                         every caller, with authorization disabled, since this conf names them. Only sms-consent,
-                        shell-indicator and same-organization; another element is logged and left out. Merged by hook and name. No Java
+                        shell-indicator, same-organization and socket-room, which alone runs as the user with authorization on
+                        and is asked by the notification socket; another element is logged and left out. Merged by hook and name. No Java
                         counterpart.</xs:documentation></xs:annotation>
                     <xs:sequence>
                         <xs:element minOccurs="0" maxOccurs="unbounded" name="sms-consent"><xs:complexType>
@@ -1719,6 +1747,16 @@ along with this software (see the LICENSE.md file). If not, see
                                 (org.moqui.comms.ProviderInterfaces.same#Organization), for whom their full names are shown.
                                 Run with authorization disabled, so its service answers only ids it was asked of. Mantle
                                 answers from who works for which internal organization.</xs:documentation></xs:annotation>
+                            <xs:attribute name="name" type="xs:string" use="required"/>
+                            <xs:attribute name="service" type="xs:string" use="required"/>
+                            <xs:attribute name="sequence" type="xs:integer"/>
+                        </xs:complexType></xs:element>
+                        <xs:element minOccurs="0" maxOccurs="unbounded" name="socket-room"><xs:complexType>
+                            <xs:annotation><xs:documentation>Who may be in the places name/... of the notification socket, where in
+                                them, and what they see of the others there (org.moqui.comms.ProviderInterfaces.socket#Room). Run as
+                                the user with authorization on, unlike the other hooks here, and asked again within a
+                                minute for as long as they are there. Only here: an app root does not declare
+                                it.</xs:documentation></xs:annotation>
                             <xs:attribute name="name" type="xs:string" use="required"/>
                             <xs:attribute name="service" type="xs:string" use="required"/>
                             <xs:attribute name="sequence" type="xs:integer"/>

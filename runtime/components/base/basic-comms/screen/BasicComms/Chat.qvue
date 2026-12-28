@@ -274,7 +274,7 @@ along with this software (see the LICENSE.md file). If not, see
             <div class="row items-center no-wrap q-pa-sm">
                 <q-btn v-if="stacked" flat round dense icon="sym_o_arrow_back" :aria-label="t('Back to chats')" @click="closeRoom"></q-btn>
                 <q-icon name="sym_o_person_add" size="22px" class="q-mx-sm m-muted"></q-icon>
-                <div class="col text-subtitle1 ellipsis">{{pendingDirect.name || t('New direct message')}}</div>
+                <div class="col text-subtitle1 ellipsis m-chat-pending-name" dir="auto">{{pendingDirect.name || t('New direct message')}}</div>
             </div>
             <q-separator></q-separator>
             <!-- the label of the room the first send makes (encryptionDefault: everyone in it has a crypto device, §6.5) -->
@@ -7143,7 +7143,11 @@ module.exports = {
                 const pending = { userIds: ids, name, text: kept, busy: false, encrypted: null };
                 this.pendingDirect = pending;
                 this.get('encryptionDefault', { userIds: ids.join(',') }).then((json) => {
-                    if (this.pendingDirect && this.pendingDirect.userIds.join(',') === ids.join(',')) this.pendingDirect.encrypted = json.encrypted === true;
+                    const now = this.pendingDirect;
+                    if (!now || now.userIds.join(',') !== ids.join(',')) return;
+                    now.encrypted = json.encrypted === true;
+                    // what the server calls them goes before what the link says, and a link needs to say nothing
+                    if (json.names && json.names.length) now.name = json.names.join(', ');
                 }, () => null);
             });
         },

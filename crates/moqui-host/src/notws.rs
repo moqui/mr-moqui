@@ -50,6 +50,7 @@ pub(crate) mod calc;
 pub(crate) mod collab;
 mod form;
 pub(crate) mod link;
+mod room;
 #[cfg(feature = "rtc")]
 pub(crate) mod rtc;
 #[cfg(not(feature = "rtc"))]
@@ -189,6 +190,8 @@ struct Slot {
     tx: tokio::sync::mpsc::Sender<Push>,
     /// Set when the queue overflowed, so the socket loop closes the socket.
     overflow: tokio::sync::Notify,
+    /// What it is to be sent of the people in its place, the newest alone and never in the queue ([`room`]).
+    latest: room::Latest,
 }
 
 struct Push {
@@ -331,6 +334,9 @@ fn reserve(slot_id: u64, room: &str, members: usize, max: usize) -> Option<Reser
     Some(Reserved(key))
 }
 
+/// The session id of a socket that a login key opened: it has no web session.
+const LOGIN_KEY: &str = "login-key";
+
 /// Subscribe once to `notification-message`. A second boot keeps the first listener.
 pub(crate) fn install_push() -> Result<(), CoreError> {
     if PUSH.get().is_some() {
@@ -387,7 +393,7 @@ pub(crate) async fn upgrade(
             };
             let from = client.clone();
             (
-                "login-key".to_string(),
+                LOGIN_KEY.to_string(),
                 Credential::LoginKeyHash(hashed),
                 Ok::<_, tokio::task::JoinError>(on_pool(&factory, move || key_login(&key, &from)).await),
             )
@@ -608,6 +614,7 @@ async fn run_socket(
         topics: Mutex::default(),
         tx,
         overflow: tokio::sync::Notify::new(),
+        latest: room::Latest::default(),
     });
     register(&slot);
     tracing::debug!(session_id = %slot.session_id, user_id = %slot.user_id, "notification socket open");
@@ -670,6 +677,16 @@ async fn run_socket(
                 // Marking it sent is a database write; it does not hold up the next notification.
                 mark_after_send(&factory, &slot.user_id, push.message_id);
             }
+            // after the queue: where people are waits for what is not to be lost
+            () = slot.latest.ready() => {
+                let mut open = true;
+                for frame in slot.latest.take(std::time::Instant::now()) {
+                    open = open && send_within(&mut socket, frame).await;
+                }
+                if !open {
+                    break;
+                }
+            }
             _ = ping.tick() => {
                 if last_heard.elapsed() >= idle {
                     tracing::debug!(session_id = %slot.session_id, "notification socket idle, closed");
@@ -701,6 +718,7 @@ fn end_socket(factory: &Arc<ExecutionContextFactory>, id: u64, rx: &mut tokio::s
     collab::socket_closed(factory, id);
     calc::socket_closed(factory, id);
     rtc::socket_closed(factory, id);
+    room::socket_closed(factory, id);
 }
 
 /// The `webroot` webapp's `/notws` `endpoint` `timeout` in milliseconds, else an hour.
@@ -722,6 +740,10 @@ async fn handle_incoming(
 ) -> bool {
     match incoming {
         Some(Ok(Message::Text(text))) => {
+            // where the page's user is among others (JSON with `room` first), ten times a second
+            if room::handle(factory, slot, &text) {
+                return true;
+            }
             // a co-editing frame (JSON with `collab`)
             if collab::handle(factory, slot, &text, None).await {
                 return true;
@@ -746,6 +768,10 @@ async fn handle_incoming(
             if let Some((command, names)) = parse_command(&text) {
                 apply_command(slot, command, names);
             }
+            true
+        }
+        Some(Ok(Message::Pong(payload))) => {
+            slot.latest.heard(&payload);
             true
         }
         Some(Ok(Message::Ping(payload))) => send_within(socket, Message::Pong(payload)).await,

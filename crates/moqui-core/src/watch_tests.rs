@@ -42,3 +42,25 @@ fn a_tab_header_is_read_in_the_form_the_client_writes() {
     assert!(!valid_tab(&"a".repeat(65)) && valid_tab(&"a".repeat(64)));
     assert!(!valid_scope(&"a".repeat(201)) && valid_scope(&"a".repeat(200)));
 }
+
+/// The word that one may start a chat with another, on which the other's user id is given, holds two minutes at most, and
+/// ends when it cannot be asked again; the name stays.
+#[test]
+fn the_word_that_one_may_chat_ends_when_it_cannot_be_asked_again() {
+    use std::time::Duration;
+    let known = |other: &str| names::known("chat-ada", other).unwrap();
+    for other in ["chat-bob", "chat-cy"] {
+        names::put_person_for_test("chat-ada", other, other, true);
+        assert!(known(other).may_chat);
+    }
+    names::age_for_test("chat-ada", "chat-bob", Duration::from_secs(121));
+    assert!(!known("chat-bob").may_chat, "nobody asked");
+    names::age_for_test("chat-ada", "chat-cy", Duration::from_secs(61));
+    assert!(known("chat-cy").may_chat, "not asked again yet");
+    // no context on this thread, so no answer comes
+    names::ask_people("chat-ada", ["chat-cy"]);
+    assert_eq!(
+        (known("chat-cy").may_chat, known("chat-cy").name.as_str()),
+        (false, "chat-cy")
+    );
+}

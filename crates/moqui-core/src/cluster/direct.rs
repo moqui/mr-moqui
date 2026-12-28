@@ -112,7 +112,7 @@ pub fn for_this_member(factory: &ExecutionContextFactory, message: &TopicMessage
     }
 }
 
-fn member_url(
+pub(super) fn member_url(
     state: &ClusterState,
     factory: &ExecutionContextFactory,
     facade: &EntityFacade,

@@ -122,6 +122,34 @@ feature("where a document is edited together one is told the others' names, not 
     }
 })
 
+feature("in a room one is also told with whom one may start a chat, which nobody invisible is and no user that does not exist", {
+    when() {
+        const ask = (userId, chat) => as(userId, () => ec.service.sync().name("org.moqui.ui.WatchServices.get#UserNames")
+            .parameters({userIdList: [B, HIDDEN, "NOBODY"], chat}).call())
+        const [inside, outside, without] = [ask(A, true), ask(OUTSIDE, true), ask(A, false)]
+        // a block keeps the two apart, whichever of them made it
+        const block = (verb) => as(B, () => ec.service.sync().name("org.moqui.chat.ChatBlockServices." + verb + "#ChatUser").parameters({blockedUserId: A}).call())
+        block("block")
+        const apart = [ask(A, true), ask(B, true)].map((one) => one.apartUserIdList)
+        const other = as(B, () => ec.service.sync().name("org.moqui.ui.WatchServices.get#UserNames").parameters({userIdList: [A], chat: true}).call())
+        block("unblock")
+        return {inside, outside: outside.chatUserIdList, without: without.chatUserIdList, apart, other: other.apartUserIdList}
+    },
+    then({inside, outside, without, apart, other}) {
+        apart == [[B], []]
+        other == [A]
+        inside.apartUserIdList == []
+        inside.usernameMap == {[B]: username(B), [HIDDEN]: null}
+        inside.errors == ""
+        inside.chatUserIdList.includes(B)
+        !inside.chatUserIdList.includes(HIDDEN)
+        !inside.chatUserIdList.includes("NOBODY")
+        // one from outside reaches only the people of their own rooms
+        outside == []
+        without == null
+    }
+})
+
 feature("one the app does not let see the record, or not any more, sees nobody", {
     when() {
         maySee(C, false)

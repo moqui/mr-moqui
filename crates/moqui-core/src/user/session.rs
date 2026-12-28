@@ -2455,8 +2455,7 @@ pub fn session_attribute_values() -> BTreeMap<String, Json> {
 
 /// Replace one session attribute with a JSON value, a map or list kept as one. `None` removes it.
 pub fn set_session_attribute_json(name: &str, value: Option<Json>) {
-    if name == PRESENTER_MARK {
-        tracing::warn!("{PRESENTER_MARK} is set only by a presenter's sign-in");
+    if is_of_the_sign_in(name) {
         return;
     }
     match value {
@@ -2470,6 +2469,19 @@ pub fn set_session_attribute_json(name: &str, value: Option<Json>) {
 /// `picture:<thru>:<id>` for the browser that takes a picture of a page as its user ([`picture_mark`]). Only
 /// [`set_presenter_mark`] sets it: the attribute setters app code reaches leave it alone.
 pub const PRESENTER_MARK: &str = "moqui.presenter";
+
+/// The session attribute that says whose sign-in a web session goes on from while it is another user's: who used Login as,
+/// or whoever else a service made this user of with no credential of theirs. [`note_signed_in_by`] alone sets it.
+const SIGNED_IN_BY: &str = "moquiSignedInBy";
+
+/// Whether the session attribute `name` is one that only the sign-in sets, which is logged where app code tries to.
+fn is_of_the_sign_in(name: &str) -> bool {
+    let is = [PRESENTER_MARK, SIGNED_IN_BY].contains(&name);
+    if is {
+        tracing::warn!("{name} is set only by a sign-in");
+    }
+    is
+}
 
 /// How long the web session of a picture may be used, from when its key was made: a turn to wait for and the page
 /// in several looks take over a minute at the most (`moqui-host`'s `browser_worker/picture.rs`), and one whose browser or
@@ -2569,10 +2581,40 @@ pub fn presenter_mark() -> Option<String> {
 /// (plans/archive/Assist-Presenter.md §2.3; a screen request of it runs in the read fence instead).
 #[must_use]
 pub fn presenter_mark_of(factory: &ExecutionContextFactory, session_id: &str) -> Option<String> {
+    read_attributes(factory, session_id, presenter_mark_in)?
+}
+
+fn presenter_mark_in(attributes: &BTreeMap<String, Json>) -> Option<String> {
+    attribute_text(attributes.get(PRESENTER_MARK)).filter(|mark| !mark.is_empty())
+}
+
+/// Whether the session with these attributes is its user's own, who signed in to it.
+fn is_own_in(attributes: &BTreeMap<String, Json>) -> bool {
+    presenter_mark_in(attributes).is_none() && !attributes.contains_key(SIGNED_IN_BY)
+}
+
+/// Whether the web session `session_id`, live on this node or else in its row, is its user's own: no presenter's, and of
+/// nobody who signed in as them. False for one that is not there. What shows people to each other by an open socket asks.
+#[must_use]
+pub fn session_is_own(factory: &ExecutionContextFactory, session_id: &str) -> bool {
+    read_attributes(factory, session_id, is_own_in).unwrap_or(false)
+}
+
+/// [`session_is_own`] of this context's session; true where there is no web session.
+pub(crate) fn is_own() -> bool {
+    with_session(|session| is_own_in(&session.attributes))
+}
+
+/// What `read` makes of the attributes of the web session `session_id`, or none for one that is not there.
+fn read_attributes<T>(
+    factory: &ExecutionContextFactory,
+    session_id: &str,
+    read: impl Fn(&BTreeMap<String, Json>) -> T,
+) -> Option<T> {
     {
         let table = lock_sessions(factory);
         if let Some(live) = table.sessions.get(session_id) {
-            return attribute_text(live.attributes.get(PRESENTER_MARK)).filter(|mark| !mark.is_empty());
+            return Some(read(&live.attributes));
         }
     }
     let facade = factory.entity()?;
@@ -2583,14 +2625,8 @@ pub fn presenter_mark_of(factory: &ExecutionContextFactory, session_id: &str) ->
         .eq("sessionId", Value::string(session_id))
         .list()
         .ok()?;
-    let text = rows
-        .iter()
-        .next()?
-        .get("attributes")
-        .and_then(Value::as_str)?
-        .to_string();
-    let attributes = parse_attributes(&text).ok()?;
-    attribute_text(attributes.get(PRESENTER_MARK)).filter(|mark| !mark.is_empty())
+    let text = rows.iter().next()?.get("attributes").and_then(Value::as_str)?;
+    Some(read(&parse_attributes(text).ok()?))
 }
 
 /// One session attribute as text. Maps and lists are returned as JSON.
@@ -2600,8 +2636,7 @@ pub fn session_attribute(name: &str) -> Option<String> {
 
 /// Replace one session attribute. `None` removes it.
 pub fn set_session_attribute(name: &str, value: Option<&str>) {
-    if name == PRESENTER_MARK {
-        tracing::warn!("{PRESENTER_MARK} is set only by a presenter's sign-in");
+    if is_of_the_sign_in(name) {
         return;
     }
     with_session(|session| match value {
@@ -2623,8 +2658,7 @@ pub fn set_session_attribute(name: &str, value: Option<&str>) {
 /// copy takes the result but is not marked changed, so its write-back at the end of the request
 /// does not put an older value back.
 pub fn update_session_attribute(name: &str, update: impl FnOnce(Option<String>) -> Option<String>) {
-    if name == PRESENTER_MARK {
-        tracing::warn!("{PRESENTER_MARK} is set only by a presenter's sign-in");
+    if is_of_the_sign_in(name) {
         return;
     }
     let (bound, own) = with_session(|session| {
@@ -3236,8 +3270,12 @@ pub fn clear_login() {
             hold.user_id = None;
             hold.username = None;
             hold.anonymous = false;
-        } else if session.attributes.remove(SIGNED_IN).is_some() && session.bound_id.is_some() {
-            session.dirty_json.insert(SIGNED_IN.to_string());
+        } else {
+            for name in [SIGNED_IN, SIGNED_IN_BY] {
+                if session.attributes.remove(name).is_some() && session.bound_id.is_some() {
+                    session.dirty_json.insert(name.to_string());
+                }
+            }
         }
         session.narrowed_callers = session.narrowed_callers();
         session.user_id = None;
@@ -3401,6 +3439,7 @@ pub struct Identity {
     /// The key that began the session's login (`login.rs`), which a local login by another key leaves as it was.
     key_login: Option<Json>,
     signed_in: Option<Json>,
+    signed_in_by: Option<Json>,
     /// The recent sign-in stamps (`login.rs` `SIGN_IN_STAMPS`), so a local login does not take or drop the session user's.
     stamps: [Option<Json>; super::login::SIGN_IN_STAMPS.len()],
     login_key_kind: Option<super::login::LoginKeyKind>,
@@ -3428,6 +3467,7 @@ pub fn identity() -> Identity {
         factor_required: session.attributes.get(super::pre_authc::AUTHC_FACTOR_REQUIRED).cloned(),
         key_login: session.attributes.get(super::login::KEY_LOGIN).cloned(),
         signed_in: session.attributes.get(SIGNED_IN).cloned(),
+        signed_in_by: session.attributes.get(SIGNED_IN_BY).cloned(),
         stamps: super::login::SIGN_IN_STAMPS.map(|name| session.attributes.get(name).cloned()),
         login_key_kind: session.login_key_kind,
         login_key_id: session.login_key_id.clone(),
@@ -3464,6 +3504,7 @@ pub fn restore_identity(identity: &Identity) {
             (super::pre_authc::AUTHC_FACTOR_REQUIRED, &identity.factor_required),
             (super::login::KEY_LOGIN, &identity.key_login),
             (SIGNED_IN, &identity.signed_in),
+            (SIGNED_IN_BY, &identity.signed_in_by),
         ]
         .into_iter()
         .chain(super::login::SIGN_IN_STAMPS.into_iter().zip(&identity.stamps))
@@ -3729,6 +3770,29 @@ pub(crate) fn note_signed_in(same_user: bool, borrowed: bool) {
         return;
     }
     set_signed_in_at(now_millis());
+}
+
+/// Note whose sign-in this web session goes on from as `before` becomes `user_id` in it ([`SIGNED_IN_BY`]). `borrowed`: with
+/// no credential of `user_id`. Going back to the one who signed in, and a sign-in of one's own, end it. Not under a
+/// scoped key's request, whose login is not the session's, and not in the work of no web session.
+pub(crate) fn note_signed_in_by(before: Option<&str>, user_id: &str, borrowed: bool) {
+    if identity_held() || (borrowed && before == Some(user_id)) {
+        return;
+    }
+    with_session(|session| {
+        if session.bound_id.is_none() {
+            return;
+        }
+        let by = attribute_text(session.attributes.get(SIGNED_IN_BY)).or_else(|| before.map(str::to_string));
+        match by.filter(|by| borrowed && by != user_id) {
+            Some(by) => put_json(session, SIGNED_IN_BY, Json::String(by)),
+            None => {
+                if session.attributes.remove(SIGNED_IN_BY).is_some() {
+                    session.dirty_json.insert(SIGNED_IN_BY.to_string());
+                }
+            }
+        }
+    });
 }
 
 pub(crate) fn set_signed_in_at(at: i64) {
@@ -5150,8 +5214,9 @@ fn stage_rotated(
         Some(_) if table.has_moved(old_id) => {
             // the sign-in's time beside what was written: Login as leaves the one there is ([`note_signed_in`])
             let signed_in = signed_in_here(&view);
-            view.attributes
-                .retain(|name, _| view.dirty_json.contains(name) || (signed_in && name == SIGNED_IN));
+            view.attributes.retain(|name, _| {
+                view.dirty_json.contains(name) || (signed_in && [SIGNED_IN, SIGNED_IN_BY].contains(&name.as_str()))
+            });
             if !signed_in {
                 view.user_id = None;
                 view.username = None;

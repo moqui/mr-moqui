@@ -1143,6 +1143,7 @@ mod tests {
                 topics: Mutex::new(Default::default()),
                 tx,
                 overflow: tokio::sync::Notify::new(),
+                latest: crate::notws::room::Latest::default(),
             });
             (slot, rx)
         };
@@ -1225,6 +1226,7 @@ mod tests {
             topics: Mutex::new(Default::default()),
             tx,
             overflow: tokio::sync::Notify::new(),
+            latest: crate::notws::room::Latest::default(),
         });
         let doc = "oversized-regression";
         lock(members()).insert(
@@ -1271,6 +1273,7 @@ mod tests {
             topics: Mutex::new(Default::default()),
             tx,
             overflow: tokio::sync::Notify::new(),
+            latest: crate::notws::room::Latest::default(),
         });
         let doc = "refused-often-regression";
         let member = Member {
@@ -1314,6 +1317,7 @@ mod tests {
             topics: Mutex::new(Default::default()),
             tx,
             overflow: tokio::sync::Notify::new(),
+            latest: crate::notws::room::Latest::default(),
         });
         let member = || Member {
             slot: Arc::downgrade(&slot),
@@ -1361,6 +1365,7 @@ mod tests {
             topics: Mutex::new(Default::default()),
             tx,
             overflow: tokio::sync::Notify::new(),
+            latest: crate::notws::room::Latest::default(),
         });
         let doc = "presence-bounds";
         let member = |client: &str| Member {
@@ -1404,6 +1409,7 @@ mod tests {
             topics: Mutex::new(Default::default()),
             tx,
             overflow: tokio::sync::Notify::new(),
+            latest: crate::notws::room::Latest::default(),
         });
         let doc = "revoked-in-host";
         lock(members()).insert(
@@ -1457,6 +1463,7 @@ mod tests {
             topics: Mutex::new(Default::default()),
             tx,
             overflow: tokio::sync::Notify::new(),
+            latest: crate::notws::room::Latest::default(),
         });
         let doc = "closed-before-joined";
         let member = Member {
@@ -1491,6 +1498,7 @@ mod tests {
             topics: Mutex::new(Default::default()),
             tx,
             overflow: tokio::sync::Notify::new(),
+            latest: crate::notws::room::Latest::default(),
         });
         super::super::end_socket(&factory, slot.id, &mut rx);
         let doc = "joined-while-ending";
@@ -1527,6 +1535,7 @@ mod tests {
             topics: Mutex::new(Default::default()),
             tx,
             overflow: tokio::sync::Notify::new(),
+            latest: crate::notws::room::Latest::default(),
         });
         let mut caps = super::super::PresenceCaps::of(&factory);
         caps.updates_per_minute = 2;

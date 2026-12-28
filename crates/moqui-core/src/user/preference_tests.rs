@@ -133,6 +133,52 @@ fn set_and_get_preference_with_group_and_default_fallback() {
 }
 
 /// A secret of the process or of `.env` is no preference, by any of its names; another property still overrides as in Java.
+/// A preference that the conf names as the user's own (`own-preference`) is set by nobody and nothing else: no agent for
+/// them, no narrow credential, nobody signed in as them. What others may set all the same is in the conf too.
+#[test]
+fn a_preference_of_the_users_own_is_set_by_the_user_alone() {
+    session::reset_session();
+    let conf = r#"<moqui-conf><user-facade><authz><own-preference name="SEEN" others-may-set="none"/></authz></user-facade>
+        </moqui-conf>"#;
+    let ctx = ExecutionContextFactory::test_context_with_conf(conf);
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    seed(&facade);
+    let _entered = ctx.enter();
+    session::set_user("ada", "ada");
+    let sets = || {
+        let set = |key: &str, value| set_preference(key, value).is_ok();
+        [
+            set("SEEN", Some("all")),
+            set("SEEN", None),
+            set("SEEN", Some("none")),
+            set("theme.dark", Some("true")),
+        ]
+    };
+    let others = [false, false, true, true];
+    assert_eq!(sets(), [true; 4]);
+    set_preference("SEEN", Some("all")).unwrap();
+    ctx.set_agent_origin(Some(crate::context::AgentOrigin {
+        agent_id: "helper".to_string(),
+        run_id: None,
+        withheld: None,
+        floor_scope: None,
+        mesh_session: None,
+    }));
+    assert!(set_preference("SEEN", Some("")).is_err());
+    assert_eq!(get_preference("SEEN").unwrap().as_deref(), Some("all"));
+    assert_eq!(sets(), others, "an agent");
+    ctx.set_agent_origin(None);
+    // nor by another user, who may write the row: the rule of the entity asks for whoever writes it
+    let gives =
+        |user: &str| [Some("all"), None, Some("none")].map(|value| assert_own_preference(user, "SEEN", value).is_ok());
+    assert_eq!((gives("ada"), gives("bob")), ([true; 3], [false, false, true]));
+    assert!(assert_own_preference("bob", "theme.dark", Some("true")).is_ok());
+    session::set_narrow_scope(Some("rest"));
+    assert_eq!(sets(), others, "an access token");
+    assert_eq!(gives("ada"), [false, false, true]);
+}
+
 #[test]
 fn a_secret_of_the_environment_is_no_preference() {
     let (ctx, _facade) = open_ctx();

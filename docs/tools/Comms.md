@@ -853,13 +853,14 @@ records drive's folders by their records.
 | `custom-field-screens` | Not a Comms hook: the screens of the app whose custom fields the current user manages, and the groups a field may be limited to (no parameters; answers `screenList`, `groupList` and `recordLabels`: [Custom-Fields](../data/Custom-Fields.md#who-defines-a-field)) |
 | `same-organization` | Not a Comms hook: which users are of the current user's organization (`userIdList`; answers `sameUserIdList`), who then see each other's full names at a record both have open ([Entity-Watch](../logic/Entity-Watch.md#who-else-is-here)). Mantle answers it from its conf |
 | `shell-indicator` | Not a Comms hook: the status chips of the shell's app bar for the current user (called with no parameters; answers `indicators` and `refreshOn`), asked by the shell's `/shellIndicators` ([Qvt-Client, Shell indicators](../ui/Qvt-Client.md)). Maps answers "Sharing location" while the user shares theirs |
+| `socket-room` | Not a Comms hook, and only in a component's conf: who may be in a place where people see each other, and what they see there ([Rooms](#rooms)) |
 | `world-source` | Not a Comms hook: a reading of the app's data for a place outside the app's screens (the village of IronStone THREE, which says what the service takes and answers). Its `screen`, a path in the app that declares it, guards it: one without a screen is refused, one whose screen the user may not view is left out, and the service runs as that screen, with its grant and entity filters. It is refused as a `mutation` |
 | `world-act` | Not a Comms hook: an act on the app's data from such a place, guarded by its `screen` as a `world-source` is. It runs only with `mutation` and the `sourceId` of one act, in the caller's transaction, so nothing runs all acts of an app. Who may only view the screen is refused: an act whose service is authorized as a view (its verb or `authz-action`), or asks for no sign-in, does not run |
 
 A provider runs with the app's authorization and entity filters; a read that fails is left out and named, and a mutation that fails is an error.
 
 A hook the framework asks for whoever acts, the system with no user included, may also be answered by a component
-with no app root, in its `MoquiConf.xml` (`sms-consent`, `shell-indicator` and `same-organization`; another element there is logged and left out):
+with no app root, in its `MoquiConf.xml` (`sms-consent`, `shell-indicator`, `same-organization` and `socket-room`; another element there is logged and left out):
 
 ```xml
 <screen-facade><shell-providers>
@@ -870,6 +871,8 @@ with no app root, in its `MoquiConf.xml` (`sms-consent`, `shell-indicator` and `
 `call#Providers` asks such a provider after the apps' ones, for every caller, with authorization disabled (the conf
 that names it is trusted, so its service reads only what the hook asks), even when an app's provider has the same
 name, and `get#Providers` lists it with no app. For `sms-consent` a provider that fails refuses the text, as a no does.
+`socket-room` is the exception: the notification socket asks it, never `call#Providers`, and it runs as the user with
+authorization on ([Rooms](#rooms)).
 
 **The contacts hook of chat's people.** Which of a user's rooms are one person is asked of one service (not a provider:
 the framework keeps no contacts), named by the `chat@contact-service` property, else the theme value
@@ -927,6 +930,114 @@ To show a link only for a time, the app sets the list again without it.
 
 IronStone BOSS is the worked example: `runtime/components/addon/mr-boss/screen/Comms.xml` (the mounts and providers) and
 `screen-extend/basic-comms/`.
+
+### Rooms
+
+People who have the same place open see each other move there, wave, and say short things. A place is a component's: a room
+of a 3D page, a floor plan, a board game. The framework carries who is where, decides by the component's answer who sees
+whom, and keeps nothing: no row, no line of the log above debug and no statistic has a person with a place. These rooms are
+not chat rooms.
+
+A component names a service in its `MoquiConf.xml`, and its places are then `<name>/<whatever it calls them>`:
+
+```xml
+<screen-facade><shell-providers>
+    <socket-room name="acme" service="acme.HallServices.admit#Person"/>
+</shell-providers></screen-facade>
+```
+
+The service implements `org.moqui.comms.ProviderInterfaces.socket#Room`. It runs as the user with authorization on, unlike the
+other providers of a conf, so the user needs a grant to it (for all actions, unless its `authz-action` or verb says view);
+without one they are refused, and the refusal is kept as every missing grant is, with the user and the service and not the
+place. A call of it is not recorded: it has no trace, and what it logs, or the framework logs of it, its errors too, is at debug
+whatever its level. Above debug the log says only that the provider failed. The service answers for this user alone, and cannot
+see who opened the socket. So the framework refuses first, at the join and each time it asks again, whoever is not that user: the
+session of somebody who signed in as them (Login as), and a presenter's. An agent has no socket, and no access token, app
+password or key made for one use opens one.
+
+The service's answer:
+
+| Out | |
+|---|---|
+| `admitted` | anything but true refuses them |
+| `shown` | whether the others see them. **One who is not shown is told of nobody**, unless `sees` is `all` |
+| `figure`, `status` | how they look to the others: a map passed on as it is (1,024 bytes at most), and `available`, `away`, `busy` or `call` |
+| `bounds`, `zones` | in metres: where a position may be, and the zones in it, `{id, boxes: [[x0, z0, x1, z1]], sees, enters}`. The first zone that has a position counts. `enters` is whether this user may be in it, and `sees` how they see those who are: `full`, `veiled` or `none` |
+| `says` | by word `{crosses, text, seconds}`: whether those who see the zone veiled are told that it was said, whether it may carry a text (80 characters), and the least time between two of one person. `wave`, `nod`, `shrug`, `point`, `follow`, `unfollow`, `knock` and `bell` need no entry |
+| `userIds` | whether the page gets the user id of those this user may start a chat with |
+
+**Nobody watches unseen.** Besides `shown`, a user is told of another, and hears them, only if the other's answer has the zone the
+user is in as `full` or `veiled`: one who stands in a zone that the other's answer has as `none`, or not at all, sees nobody who is not to know
+that somebody can be there. `sees` `all` is without this rule too.
+
+**One user is one person** in a place, however many of their pages are in it: at the page they used last. The id they have there is random and
+says nothing of them; it stays through a renewal, a reload and a connection that was lost, and is another when they come back after more than ten
+seconds.
+
+**A block of the chat** between two people, whichever of them made it, holds in a place: neither is told of the other in a zone they see in
+full, nor hears them. It holds within two minutes of being set or lifted. In a zone seen veiled a mark is still told of, as it names nobody.
+
+**An answer lasts.** It is asked again every 35 seconds, and what is another then holds at once: a zone the user lost is one
+they are not in and do not see into, a refusal puts them out. A failure lengthens nothing: 60 seconds after the last good answer
+was asked, the user is out. Answers are asked again on workers of their own (four at once), so that no crowd of joins makes the
+time of those who are in a place run out. Of joins four are asked at once, one a person, and only the last one of a page, if it
+still stands by then: one who opens several pages in slow places waits for one after the other.
+
+**Veiled**: those who see a zone so are told, once a second, where somebody is and whether they move, and not who. The
+id is random, another one at each change of zone, and never told beside that person's own: one who walks from a zone seen in full
+into a veiled one goes, and a mark appears a second later at the earliest; one who comes out is told of a second after their mark
+went at the earliest. A mark hides who somebody is, not that they are there and where. **Whoever watches the border can often
+tell**: the mark that appears by the door just after Ann walked in is hers, and Ann who comes out of it was the mark that went
+there, along the way it was seen to take. So does whoever sees her in another place at the same time, on a second page: the mark that appears here
+as she leaves there is hers. Where that is too much, give the zone as `none`.
+
+**The frames** are JSON text on the notification socket, `room` the first member. How a page speaks them is in
+[Qvt-Client](../ui/Qvt-Client.md#people-in-one-place).
+
+| From the page | |
+|---|---|
+| `{"room":"join","place":"acme/hall","at":[x,z],"turn":0,"no":1}` | in metres and degrees; `no` comes back in the answer. A socket is in one place: the join leaves the one before. A join of the same place asks the service anew at once, as when what it says of the user is another, and they are there as they were until it answers |
+| `{"room":"at","at":[x,z],"turn":90,"gait":1}` | `gait` 0 stands, 1 walks, 2 runs, 3 sits. One that is out of bounds, in no zone or in one the user may not enter is not taken, and they stay where they were. At least every 20 seconds, also when they stand: after 90 seconds of nothing they are out |
+| `{"room":"say","what":"wave","to":id,"at":[x,z],"text":"..."}` | the last three optional; `to` is one the page is told of |
+| `{"room":"leave"}` | |
+
+| To the page | |
+|---|---|
+| `joined` `{place, no, me, full, veiled, shown, people}` | `me` is the user's own id there, `full` and `veiled` the zones they see so. It comes again when those change |
+| `people` `{place, in, out}` | who came, or is told otherwise (`{id, name, figure, status, userId, username}`; `name` null for one who is not named to this user; `username` with a `userId`, where it is not the name), and the ids of who went |
+| `snap` `{place, at: [[id,x,z,turn,gait]], veiled: [[id,x,z,moving]], more}` | up to five times a second, as somebody moves: all whom the page sees, in whole centimetres and degrees. The nearest 50 are told and the others counted in `more` |
+| `say` `{place, from, what, to, at, text}` | as positions are told; `from` and `to` null where the zone is seen veiled, and not told at all there within a second of the sender's crossing. What is said to one person is told to those who are told of that person too, its `text` to that person alone |
+| `left` `{place, why}` | of the page's place, or of one it asked to join and is not in: then it is still where it was. `refused`; `gone`: nothing was heard of the page; `full`: the place, or the server, is, or the page joins too often; `elsewhere`: the page joined another place, or the person has more than four pages in this one; `off` |
+
+Names are those `WatchServices.get#UserNames` gives the viewer, as where people edit a document together, and nobody is told of before theirs
+was asked for. A name is what its owner typed: line breaks, control characters, those that turn the direction of text and those without a width are
+taken out, and it is cut at 60 characters. Two people can have the same name, so a page shows the username where it offers to write or call.
+
+**A slow client** never loses a notification or a call to them, nor its socket: positions are not in the socket's queue. The
+newest waits beside it in place of the one before, and while the client has more than 16 kB of them unread it is sent none. Nor
+does a notification wait for a place: what a page says is left for the next turn, which works out what everyone sees on a
+thread of its own.
+
+**On a cluster** the members that have people in the same place tell each other of them ([what they believe of one
+another](../security/Attack-Surface-Cluster-Edge.md)). With the `notify` transport they do not, as that goes through the
+database: people then see those on their own server.
+
+**Settings** are attributes of the `webroot` webapp's `/notws` `endpoint`, and hold as soon as they are changed: `rooms` (`true`;
+`false` puts everyone out), `rooms-open` (200 places on a server), `room-people` (200 pages in a place), `room-frame-bytes` (512)
+and `room-moves-per-second` (10).
+
+**What it takes.** People who walk in one place, ten positions a second each, on one core of an Apple M1 Pro in a debug build:
+
+| People | Of the core | A turn | To a page | In all |
+|---|---|---|---|---|
+| 50 | 5% | 5 ms | 7 kB/s, 5 frames/s | 345 kB/s |
+| 200 | 29% | 36 ms (68 at most) | 8 kB/s, 7 frames/s | 1.5 MB/s |
+
+That is the deciding and the JSON, without the sockets' own writes and TLS (`room_tests.rs` `a_crowd_that_walks_in_one_place`,
+by hand). The bytes grow with the square of the people up to 50 in sight, then with their number. The places of a server take
+their turns one after the other, five times a second: when all of them together need more than 200 ms, positions and joins come
+later, and nothing else on the sockets waits. All that the settings allow at first, 200 places of 200 people, was not measured,
+and is by these numbers more than one server does at that pace.
 
 ### Invite-only rooms
 

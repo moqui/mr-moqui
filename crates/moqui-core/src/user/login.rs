@@ -3533,6 +3533,7 @@ fn finish_login(
             before.as_deref() == Some(user_id.as_str()),
             before.is_some() && credential == Credential::Internal,
         );
+        session::note_signed_in_by(before.as_deref(), &user_id, credential == Credential::Internal);
         // a sign-in that proved the password holds the user's full authority again: the floor a narrow credential's
         // earlier sign-in on this context set goes (Sealed-Secrets §3.6)
         if credential.clears_lock() {
