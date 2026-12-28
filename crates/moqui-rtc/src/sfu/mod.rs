@@ -14,7 +14,8 @@
 
 //! The selective forwarding unit: rooms of legs, one str0m [`Rtc`] per leg, and the forwarding between them
 //! (plans/archive/Comms-Framework.md §6.2). A room is a call (its `callSessionId`), a leg a `callLegId`. Each leg's peer is an
-//! ICE-lite endpoint on the node's shared media sockets; datagrams are routed to the peer whose ICE session accepts them.
+//! ICE-lite endpoint on the node's shared media sockets; datagrams are routed by the connection a STUN check names
+//! and otherwise by the address they come from ([`addresses`]).
 //!
 //! - A published track opens a send-only track on every other peer of the room, which the SFU offers to that peer
 //!   ([`SfuEvent::Offer`]); the peer's answer comes back by [`Sfu::handle_answer`]. A peer may offer too (ICE restart,
@@ -27,6 +28,7 @@
 //! - A room may span media nodes (W7, [`relay`]): a relay link to another node is a peer of the room too, whose tracks in
 //!   are that node's legs' tracks.
 
+mod addresses;
 mod peer;
 mod relay;
 
@@ -45,6 +47,8 @@ use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Input, Rtc};
 
 use crate::tap::{Kind, MediaTap, TapFrame};
+use crate::voices::{checked_name, is_check};
+use addresses::{Address, Addresses, Learned};
 use peer::{Peer, Propagated, TrackIn};
 
 /// A leg of a room: the call and the leg ids.
@@ -419,8 +423,7 @@ const SPEAKER_FLOOR: f32 = 67.0;
 const SPEAKER_LOOKS: u8 = 2;
 
 /// Counts of the SFU's per-packet work since it started (plans/archive/High-Level-Review.md HL-008), to size the node-wide
-/// passes before changing them: each received datagram is offered to peers until one accepts it, and each accepted
-/// datagram, timeout and signalling input drives every peer of the node.
+/// passes before changing them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SfuStats {
     /// Datagrams [`Sfu::handle_receive`] was given.
@@ -443,7 +446,7 @@ pub struct SfuStats {
 ///
 /// Only the peers with work are polled (plans/archive/High-Level-Review.md HL-008): the peer a datagram or a command was for,
 /// the peers a peer's output fans out to, and the peers whose deadline (str0m's timeout, or the next look at the
-/// layers) has come. A datagram is offered first to the peer that last took one on its addresses.
+/// layers) has come.
 pub struct Sfu {
     config: Arc<SfuConfig>,
     rooms: HashMap<Arc<str>, Room>,
@@ -465,9 +468,8 @@ pub struct Sfu {
     /// Each polled peer's deadline, and the peers by deadline.
     deadline_of: HashMap<PeerId, Instant>,
     deadlines: BTreeSet<(Instant, PeerId)>,
-    /// The peer that last accepted a datagram of each transport and address pair. Only a first guess: the peer's own
-    /// ICE session still decides, and a datagram it does not take is offered to every peer.
-    by_addr: HashMap<(Proto, SocketAddr, SocketAddr), PeerId>,
+    /// The peer that has each address. Its own ICE session still decides whether it takes what comes from there.
+    addresses: Addresses,
 }
 
 /// A peer's deadline this close is due now. str0m's pacer asks to be woken a microsecond after each packet it sends;
@@ -500,7 +502,7 @@ impl Sfu {
             pending: HashSet::new(),
             deadline_of: HashMap::new(),
             deadlines: BTreeSet::new(),
-            by_addr: HashMap::new(),
+            addresses: Addresses::default(),
         }
     }
 
@@ -727,7 +729,11 @@ impl Sfu {
         let offer = SdpOffer::from_sdp_string(&offer).map_err(|e| SfuError::BadSdp(e.to_string()))?;
         self.pending.insert(id);
         let peer = self.peers.get_mut(&id).ok_or(SfuError::UnknownLeg)?;
+        let name = peer.ice_name.clone();
         let answer = peer.handle_offer(offer)?;
+        if peer.ice_name != name {
+            self.addresses.restarted(id);
+        }
         self.drive(now);
         Ok(answer.to_sdp_string())
     }
@@ -980,7 +986,7 @@ impl Sfu {
         self.drive(now);
     }
 
-    /// A datagram arrived on one of the media sockets. False when no peer's ICE session takes it.
+    /// A datagram arrived on one of the media sockets. False when it is no peer's.
     pub fn handle_receive(
         &mut self,
         now: Instant,
@@ -989,6 +995,8 @@ impl Sfu {
         destination: SocketAddr,
         contents: &[u8],
     ) -> bool {
+        let from = (proto, source);
+        let check = is_check(contents).then(|| checked_name(contents));
         let Ok(contents) = contents.try_into() else {
             return false;
         };
@@ -1002,49 +1010,61 @@ impl Sfu {
             },
         );
         self.stats.received += 1;
-        let Some(id) = self.accepting_peer(proto, source, destination, &input) else {
+        let checked = check.and_then(|name| self.checked_peer(from, name.as_deref(), &input));
+        let Some(id) = checked.or_else(|| self.holder(from, &input)) else {
             return false;
         };
-        if let Some(peer) = self.peers.get_mut(&id) {
-            if peer.relay.is_none() && !peer.allowance.take(self.config.leg_packets_per_second, now) {
-                self.stats.over_allowance += 1;
-                return true;
+        let holder = self.addresses.holder(from).and_then(|id| self.peers.get(&id));
+        let is_legs = holder.is_some_and(|holder| holder.relay.is_none());
+        let Some(peer) = self.peers.get_mut(&id) else {
+            return false;
+        };
+        let is_link = peer.relay.is_some();
+        if !is_link && !peer.allowance.take(self.config.leg_packets_per_second, now) {
+            self.stats.over_allowance += 1;
+            return true;
+        }
+        let learned = if checked.is_some() {
+            self.addresses.learn(from, id, is_link && is_legs, now)
+        } else {
+            self.addresses.heard(from, now);
+            Learned::Own
+        };
+        match learned {
+            Learned::Own => {
+                self.stats.accepted += 1;
+                peer.handle_input(input);
             }
-            self.stats.accepted += 1;
-            peer.handle_input(input);
+            // its ICE session is not told of an address that is somebody else's: it would send the leg's media there
+            Learned::Anothers => return true,
+            Learned::TooMany => peer.end("it was checked from too many addresses"),
         }
         self.pending.insert(id);
         self.drive(now);
         true
     }
 
-    /// The peer whose ICE session takes `input`: first the one that took the last datagram on these addresses, else
-    /// any, which the addresses then lead to (a peer that moved to a new address, an ICE restart, a relay change).
-    fn accepting_peer(
-        &mut self,
-        proto: Proto,
-        source: SocketAddr,
-        destination: SocketAddr,
-        input: &Input,
-    ) -> Option<PeerId> {
-        let addresses = (proto, source, destination);
-        if let Some(id) = self.by_addr.get(&addresses).copied() {
-            self.stats.accept_checks += 1;
-            if self.peers.get(&id).is_some_and(|p| p.rtc.accepts(input)) {
-                return Some(id);
-            }
-        }
+    /// The peer a STUN message is for: a check's by the name of the ICE session in it, wherever it came from. One without a
+    /// name is the answer to a check of this node's, and only a link sends any.
+    fn checked_peer(&mut self, from: Address, name: Option<&str>, input: &Input) -> Option<PeerId> {
         let checks = &mut self.stats.accept_checks;
-        let id = self
-            .peers
-            .values()
-            .find(|p| {
+        let mut takes = |peer: &&Peer| {
+            let is_meant = name.map_or(peer.relay.is_some(), |name| peer.ice_name == name);
+            is_meant && {
                 *checks += 1;
-                p.rtc.accepts(input)
-            })
-            .map(|p| p.id)?;
-        self.by_addr.insert(addresses, id);
-        Some(id)
+                peer.rtc.accepts(input)
+            }
+        };
+        let holder = self.addresses.holder(from).and_then(|id| self.peers.get(&id));
+        let peer = holder.filter(&mut takes);
+        peer.or_else(|| self.peers.values().find(&mut takes)).map(|p| p.id)
+    }
+
+    /// The peer that has the address, when its ICE session takes what came from there.
+    fn holder(&mut self, from: Address, input: &Input) -> Option<PeerId> {
+        let id = self.addresses.holder(from)?;
+        self.stats.accept_checks += 1;
+        self.peers.get(&id).filter(|p| p.rtc.accepts(input)).map(|p| p.id)
     }
 
     /// Time passed.
@@ -1119,7 +1139,7 @@ impl Sfu {
             self.deadlines.remove(&(old, id));
         }
         self.pending.remove(&id);
-        self.by_addr.retain(|_, peer| *peer != id);
+        self.addresses.forget(id);
     }
 
     /// Every peer of the node has work: for the commands that may change any of them (relay links).
@@ -1406,3 +1426,6 @@ mod relay_tests;
 
 #[cfg(test)]
 mod network_tests;
+
+#[cfg(test)]
+mod address_tests;

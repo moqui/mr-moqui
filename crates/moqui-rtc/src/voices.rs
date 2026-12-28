@@ -869,7 +869,8 @@ impl Voices {
     }
 }
 
-fn ice_name(rtc: &mut Rtc) -> String {
+/// The name of the ICE session at this end.
+pub(crate) fn ice_name(rtc: &mut Rtc) -> String {
     rtc.direct_api().local_ice_credentials().ufrag
 }
 

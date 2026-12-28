@@ -34,8 +34,11 @@ use std::collections::{HashMap, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::time::{Duration, Instant};
 
+use hmac::{Hmac, KeyInit, Mac};
+use sha1::Sha1;
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::format::Codec;
+use str0m::ice::{StunMessage, TransId};
 use str0m::media::{Direction, Frequency, MediaData, MediaKind, MediaTime, Mid, Simulcast, SimulcastLayer};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, Input, Output, Rtc};
@@ -552,6 +555,35 @@ impl Net {
         })?;
         let p = self.to_sfu.remove(at)?;
         Some((p.source, p.contents))
+    }
+
+    /// A STUN check of `leg` for its connection at the origin, as whoever is at the leg can make one and send it from any
+    /// address. A browser's first ones do not nominate; str0m's clients here nominate with their first.
+    pub fn check_of(&mut self, leg: &str, nominates: bool) -> Vec<u8> {
+        let c = self.client_mut(leg);
+        let theirs = c.rtc.direct_api().local_ice_credentials();
+        let key = c.key.clone();
+        let id = self.sfu.by_leg[&key];
+        let peer = self.sfu.peers.get_mut(&id).expect("a peer");
+        let ours = peer.rtc.direct_api().local_ice_credentials();
+        let name = format!("{}:{}", ours.ufrag, theirs.ufrag);
+        let check = StunMessage::binding_request(&name, TransId::new(), true, 1, u32::MAX >> 1, nominates);
+        let mut bytes = vec![0; 500];
+        let len = check
+            .to_bytes(Some(ours.pass.as_bytes()), &mut bytes, |key, parts| {
+                let mut mac = Hmac::<Sha1>::new_from_slice(key).expect("any length is a key");
+                parts.iter().for_each(|part| mac.update(part));
+                mac.finalize().into_bytes().into()
+            })
+            .expect("it fits");
+        bytes.truncate(len);
+        bytes
+    }
+
+    /// A datagram said to come from `source` reaches the origin now. False when nobody took it.
+    pub fn forge(&mut self, source: SocketAddr, contents: &[u8]) -> bool {
+        self.sfu
+            .handle_receive(self.now, Proto::Udp, source, self.sfu_addr, contents)
     }
 
     pub fn received(&self, at: &str, from: &str, kind: MediaKind) -> usize {

@@ -672,7 +672,8 @@ between the edge node and a local media node is later work.
   node, and a recording made on the edge node whose segments reach the local node. About 6 seconds.
 - `cargo test -p moqui-rtc`: the media gate on an in-memory network with simulated time. It covers two and five parties,
   simulcast layers following the bandwidth estimate, audio only below the floor, renegotiation both ways and glare, ICE
-  restart, ICE-TCP, generations, and media taken out and put in.
+  restart, ICE-TCP, generations, media taken out and put in, and whose the
+  datagrams from an address are (`sfu::address_tests`: checks with a forged source, a phone that moves, too many addresses).
 - `cargo test -p moqui-rtc --lib voices`, `cargo test -p moqui-host --lib -- room:: place_voices` and `cargo test -p moqui-host --test it notws_room`: the voices of a
   place: who is sent whose on the in-memory network, who may sound where, and two pages that talk over a real server until one blocks the other.
 - `cargo test -p moqui-host --test it rtc::`: a direct call on a real server, with str0m peers on loopback UDP signaling
