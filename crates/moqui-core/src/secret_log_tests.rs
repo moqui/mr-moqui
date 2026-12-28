@@ -165,14 +165,14 @@ fn with_the_store_down_a_required_read_fails_and_others_leave_a_gap() {
     assert_eq!(rows(&facade, "decrypt").len(), 1, "the required read's own line");
 }
 
-/// A write that fails once keeps its lines for the next: nothing is lost and no gap is written.
+/// A write that fails once keeps its lines for the next: nothing is lost and no gap is written. One write is told to fail, and
+/// not all for a while: the writer writes every log when the test beside this one flushes its own.
 #[test]
 fn a_failed_write_keeps_its_lines_for_the_next() {
     let (facade, log) = logged();
     assert_eq!(read(&facade, "loggedText"), "logged");
-    log.fail_writes(true);
+    log.fail_one_write();
     log.flush();
-    log.fail_writes(false);
     log.flush();
     assert_eq!(rows(&facade, "decrypt").len(), 1);
     assert!(rows(&facade, "gap").is_empty());
