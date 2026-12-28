@@ -8,12 +8,14 @@
     <service verb="create" noun="IngestKey" type="rust" location="moqui_core::monitor::create_key"><in-parameters><parameter name="source" required="true"/><parameter name="expireDays" type="Double"/></in-parameters><out-parameters><parameter name="keyId"/><parameter name="accessToken"/></out-parameters></service>
     <service verb="get" noun="BrowserSettings" type="rust" location="moqui_core::monitor::browser_settings">
         <description>What a signed-in qvt page sends (telemetry/browser): its sample ratios and the replay settings; empty settings when RUM is off or no one is signed in.
-            level is the session's client telemetry level (telemetry/client): the conf's ceiling, lowered by the user's telemetry.client.level preference, off with no one signed in.</description>
-        <out-parameters><parameter name="settings" type="Map"/><parameter name="level"/></out-parameters></service>
+            level is the session's client telemetry level (telemetry/client): the conf's ceiling, lowered by the user's telemetry.client.level preference, off with no one signed in.
+            privatePaths are the parts of the site where the page sends nothing whatever these say (telemetry/private-path).</description>
+        <out-parameters><parameter name="settings" type="Map"/><parameter name="level"/><parameter name="privatePaths" type="List"/></out-parameters></service>
     <!-- hemp: framework:interface/TelemetryIngest framework:process/CollectTelemetry -->
     <service verb="receive" noun="BrowserTelemetry" type="rust" location="moqui_core::monitor::receive_browser">
         <description>A signed-in page's OTLP/JSON spans or logs, from /rum/traces and /rum/logs (webroot rum.xml). The page's
-            identity is replaced with the session's, and only CLIENT and INTERNAL spans are kept.</description>
+            identity is replaced with the session's, only CLIENT and INTERNAL spans are kept, and what names a private path
+            (telemetry/private-path) is dropped.</description>
         <in-parameters><parameter name="signal" required="true"/><parameter name="bodyText" required="true" allow-html="any"/></in-parameters>
         <out-parameters><parameter name="rejected" type="Long"/></out-parameters></service>
     <service verb="receive" noun="BrowserReplay" type="rust" location="moqui_core::monitor::receive_replay">

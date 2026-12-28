@@ -485,7 +485,8 @@ fn every_keyed_merge_has_its_key_in_the_conf_schema() {
     let text = r#"<moqui-conf>
         <tools><tool-factory class="t"/></tools>
         <cache-list><cache name="c"/></cache-list>
-        <telemetry><artifact type="AT_SERVICE"/><operations><operation service="s"/></operations></telemetry>
+        <telemetry><artifact type="AT_SERVICE"/><operations><operation service="s"/></operations>
+            <private-path path="/apps/x"/></telemetry>
         <webapp-list><webapp name="webroot">
             <root-screen host=".*" location="l"/><error-screen error="e"/><token-route name="r"/>
             <token-path pattern="p"/><public-site host="h"/><listener class="l"/><endpoint path="/x"/>
