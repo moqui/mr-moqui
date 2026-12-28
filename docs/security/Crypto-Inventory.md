@@ -136,6 +136,7 @@ crypto_inventory`, write what the new row is for, and add a new key or algorithm
 | `crates/moqui-vault/src/personal.rs` | encrypt, derive | A person's key pairs, sealed under the vault password |
 | `crates/moqui-vault/src/recovery.rs` | encrypt, derive, hash | The organization's recovery key |
 | `crates/moqui-vault/src/sign.rs` | sign | Ed25519 signatures over statements |
+| `crates/moqui-vault/src/stream.rs` | encrypt, derive, hash | A large file sealed in chunks (AES-256-GCM under a key of its own, by HKDF-SHA256) |
 | `crates/moqui-vault/src/vault.rs` | encrypt, derive, hash | The keys of a vault and of its items |
 | `crates/moqui-vault/src/vectors.rs` | encrypt, derive | Tests only: the known-answer vectors |
 | `crates/moqui-xmpp/src/client.rs` | mac, derive, hash | SCRAM as a client of another XMPP server |
@@ -183,8 +184,8 @@ tokens, nonces), by directory.
 - `crates/moqui-core/src/seal`: `origin.rs` hash
 - `crates/moqui-core/src/seal/methods`: `kms.rs` hash
 - `crates/moqui-core/src/search/postgres`: `mod.rs` random
-- `crates/moqui-core/src/service`: `chat_bridge.rs` hash; `chat_bridge_relay.rs` hash; `chat_link.rs` hash; `images.rs` random; `replay_store.rs` hash; `semaphore.rs` hash; `sip_credential.rs` hash, random; `speech.rs` hash; `sso_app.rs` hash; `user_keys.rs` hash, random; `web_push.rs` hash
-- `crates/moqui-core/src/telemetry`: `ingest.rs` hash; `mod.rs` hash, random; `volume.rs` random
+- `crates/moqui-core/src/service`: `chat_bridge.rs` hash; `chat_bridge_relay.rs` hash; `chat_link.rs` hash; `images.rs` random; `object_store.rs` hash, random; `replay_store.rs` hash; `semaphore.rs` hash; `sip_credential.rs` hash, random; `speech.rs` hash; `sso_app.rs` hash; `user_keys.rs` hash, random; `web_push.rs` hash
+- `crates/moqui-core/src/telemetry`: `ingest.rs` hash; `maintenance.rs` hash; `mod.rs` hash, random; `volume.rs` random
 - `crates/moqui-core/src/user`: `factor.rs` random; `login.rs` random; `screen.rs` hash; `totp.rs` hash
 - `crates/moqui-core/src/user/filter`: `maps.rs` hash
 - `crates/moqui-core/src/web`: `multipart.rs` hash
