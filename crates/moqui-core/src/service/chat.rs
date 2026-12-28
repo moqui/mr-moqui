@@ -37,6 +37,8 @@
 //!   out of record rooms, record folders and others' presence.
 //! - `get#GuardedUsers` names the users of a list around whom no agent, captions or transcript may be
 //!   ([`crate::user::no_models_around`]).
+//! - `get#ModelsRefused` of `org.moqui.llm.ModelGatewayServices` answers whether no model works for a user
+//!   ([`crate::user::models_refused`]), for a script that asks a model by a way of its own.
 //! - `find#OutsideRooms` names the rooms of a list that agents keep out of ([`rooms_without_agents`]): those people from
 //!   outside the organization are in or get, and those a guarded account is in.
 //! - `forget#UserNames` of `org.moqui.ui.WatchServices`, for a block written or lifted.
@@ -66,6 +68,7 @@ pub(in crate::service) fn register(
     rust_service!(map, check_record_visible)?;
     rust_service!(map, get_external_users)?;
     rust_service!(map, get_guarded_users)?;
+    rust_service!(map, get_models_refused)?;
     rust_service!(map, find_outside_rooms)?;
     rust_service!(map, get_refused_users_as)?;
     rust_service!(map, forget_user_names)?;
@@ -282,6 +285,20 @@ fn get_guarded_users(
         ("anyGuarded".to_string(), Value::Bool(!guarded.is_empty())),
         ("guardedUserIdList".to_string(), Value::List(guarded)),
     ]))
+}
+
+/// `get#ModelsRefused`: whether the models are refused to `userId`, else to the current user, for a text
+/// ([`crate::user::models_refused`]). Nobody signed in is a job or the system, and is not refused.
+fn get_models_refused(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let user = match parameters.get("userId").map(to_plain_string) {
+        Some(user) if !user.is_empty() => user,
+        _ => crate::user::current_user_id()?.unwrap_or_default(),
+    };
+    let refused = !user.is_empty() && crate::user::models_refused(&user, crate::user::ModelUse::Text);
+    Ok(BTreeMap::from([("refused".to_string(), Value::Bool(refused))]))
 }
 
 /// `find#OutsideRooms`: the rooms of `chatRoomIdList` agents keep out of ([`rooms_without_agents`]): those with a guarded

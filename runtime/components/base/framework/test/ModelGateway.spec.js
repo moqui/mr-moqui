@@ -16,13 +16,6 @@ spec({
 })
 
 const SVC = "org.moqui.llm.ModelGatewayServices."
-const SCRIPT = "component://framework/service/org/moqui/llm/ModelGateway.js"
-const OP_MAP = {
-    "call#Model": "callModel",
-    "check#ModelReadiness": "checkReadiness",
-    "clear#ModelGatewayCache": "clearCache"
-}
-
 function envOrProp(name) {
     try {
         if (typeof System !== "undefined" && System && typeof System.getProperty === "function") {
@@ -38,15 +31,10 @@ const LIVE_UNREACHABLE_URL = envOrProp("MOQUI_LLM_GATEWAY_UNREACHABLE_URL") || "
 const LIVE_KEY = envOrProp("MOQUI_LLM_GATEWAY_API_KEY") || "test-gateway-key"
 
 function invoke(op, params) {
-    try {
-        const out = ec.resource.script(SCRIPT).execute(OP_MAP[op], params || {}) || {}
-        const error = ec.message.hasError() ? ec.message.getErrorsString() : ""
-        ec.message.clearErrors()
-        return Object.assign({}, out, {error})
-    } catch (e) {
-        ec.message.clearErrors()
-        return {error: String(e && e.message || e)}
-    }
+    const out = ec.service.sync().name(SVC + op).parameters(params || {}).disableAuthz().call() || {}
+    const error = ec.message.hasError() ? ec.message.getErrorsString() : ""
+    ec.message.clearErrors()
+    return Object.assign({}, out, {error})
 }
 
 function liveStats() {
@@ -125,19 +113,6 @@ function ensureFixtures() {
 
 const BASE = () => { ensureFixtures(); return LIVE_URL || FIXTURE_BASE }
 const UNREACHABLE = () => { ensureFixtures(); return LIVE_URL ? LIVE_UNREACHABLE_URL : FIXTURE_UNREACHABLE }
-
-feature("ModelGatewayServices XML service definitions are loaded and registered by the framework", {
-    when() {
-        return {
-            hasCall: !!ec.service.getServiceDefinition(SVC + "call#Model"),
-            hasReadiness: !!ec.service.getServiceDefinition(SVC + "check#ModelReadiness"),
-            hasClear: !!ec.service.getServiceDefinition(SVC + "clear#ModelGatewayCache")
-        }
-    },
-    then({hasCall, hasReadiness, hasClear}) {
-        hasCall === true && hasReadiness === true && hasClear === true
-    }
-})
 
 feature("check#ModelReadiness lists configured aliases and reports ready true when all required aliases exist", {
     when() {
@@ -230,15 +205,53 @@ feature("call#Model validates responseSchema and enforces one-run-per-key idempo
             apiKey: LIVE_KEY
         })
         const afterSecond = liveStats()
-        return {first, second, before, afterFirst, afterSecond}
+        // the key again, for something else
+        const other = invoke("call#Model", {
+            alias: "structured-scorer",
+            messages: [{role: "user", content: "Score item 2"}],
+            idempotencyKey: "spec-idem-key-1",
+            gatewayBaseUrl: BASE(),
+            apiKey: LIVE_KEY
+        })
+        return {first, second, other, before, afterFirst, afterSecond}
     },
-    then({first, second, before, afterFirst, afterSecond}) {
+    then({first, second, other, before, afterFirst, afterSecond}) {
+        /MODEL_INVALID_REQUEST/.test(other.error) && !other.content
         first.error === "" && second.error === ""
         first.cached === false && second.cached === true
         first.parsed.score === 9 && first.parsed.label === "fit"
         second.parsed.score === 9 && second.parsed.label === "fit"
         first.usage.total_tokens === 60
         !LIVE_URL || ((afterFirst.chatCalls - before.chatCalls) === 1 && (afterSecond.chatCalls - before.chatCalls) === 1)
+    }
+})
+
+feature("call#Model asks the conf's gateway when the call names none, and says so when there is none", {
+    when() {
+        const ask = () => invoke("call#Model", {alias: "structured-scorer", messages: [{role: "user", content: "Score item 3"}], apiKey: LIVE_KEY})
+        const none = ask()
+        return {none, configured: withConf("llm-facade/gateway@client-url", BASE(), ask)}
+    },
+    then({none, configured}) {
+        /MODEL_INVALID_REQUEST.*client-url/.test(none.error)
+        configured.error === "" && configured.parsed.score === 9
+    }
+})
+
+feature("call#Model is refused with a transaction open", {
+    when() {
+        let out = null
+        // its own transaction, which the refusal marks to be rolled back
+        const began = ec.transaction.begin(30)
+        try {
+            out = invoke("call#Model", {alias: "structured-scorer", messages: [{role: "user", content: "Score item 4"}], gatewayBaseUrl: BASE(), apiKey: LIVE_KEY})
+        } finally {
+            ec.transaction.rollback(began, "end of the check", null)
+        }
+        return out
+    },
+    then(out) {
+        /MODEL_INVALID_REQUEST.*transaction/.test(out.error)
     }
 })
 

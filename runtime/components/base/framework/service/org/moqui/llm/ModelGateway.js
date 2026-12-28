@@ -1,48 +1,29 @@
 // Shared single-shot model gateway client over /llm/v1 (org.moqui.llm.ModelGatewayServices).
-// Keeps one-run-per-key idempotency, validates JSON responses against responseSchema, and reports
+// Gives the kept answer of a repeated idempotency key, validates JSON responses against responseSchema, and reports
 // loud readiness warnings for unbound aliases or unreachable gateways instead of silent failures.
 
 const CACHE_NAME = "llm.gateway.idempotency"
-const DEFAULT_BASE_URL = "http://127.0.0.1:8080/llm/v1"
 const DEFAULT_CALL_TIMEOUT_MS = 60000
 const DEFAULT_READINESS_TIMEOUT_MS = 10000
 
 const memoryFallback = new Map()
 
-function prop(name) {
-    try {
-        if (typeof System !== "undefined" && System && typeof System.getProperty === "function") {
-            const v = System.getProperty(name)
-            if (v != null && String(v).trim() !== "") return String(v).trim()
-        }
-    } catch (e) { /* ignore */ }
-    try {
-        if (typeof process !== "undefined" && process && process.env && process.env[name]) {
-            const v = String(process.env[name]).trim()
-            if (v) return v
-        }
-    } catch (e) { /* ignore */ }
-    return ""
-}
-
-function defaultGatewayBaseUrl() {
-    return (
-        prop("moqui.llm.gateway.baseUrl") ||
-        prop("MOQUI_LLM_GATEWAY_BASE_URL") ||
-        DEFAULT_BASE_URL
-    ).replace(/\/+$/, "")
-}
-
-function defaultApiKey() {
-    return prop("moqui.llm.gateway.apiKey") || prop("MOQUI_LLM_GATEWAY_API_KEY") || ""
-}
-
-function normalizeBaseUrl(url) {
-    const raw = String(url || defaultGatewayBaseUrl()).trim().replace(/\/+$/, "")
-    if (!raw || !/^https?:\/\//i.test(raw)) {
-        throw codedError("MODEL_INVALID_REQUEST", "gatewayBaseUrl must be an http(s) URL")
-    }
+function gatewayUrl(url) {
+    const raw = String(url || "").trim().replace(/\/+$/, "")
+    if (!/^https?:\/\//i.test(raw)) throw codedError("MODEL_INVALID_REQUEST", "gatewayBaseUrl must be an http(s) URL")
     return raw
+}
+
+// The gateway the conf names (llm-facade/gateway@client-url), empty when it names none.
+function configuredUrl() {
+    if (typeof ec === "undefined" || !ec || !ec.factory || typeof ec.factory.getConfValue !== "function") return ""
+    return String(ec.factory.getConfValue("llm-facade/gateway@client-url") || "").trim()
+}
+
+function baseUrlOf(params) {
+    const url = params && params.gatewayBaseUrl || configuredUrl()
+    if (!url) throw codedError("MODEL_INVALID_REQUEST", "No model gateway: set llm-facade/gateway@client-url or give gatewayBaseUrl")
+    return gatewayUrl(url)
 }
 
 function codedError(code, message) {
@@ -75,8 +56,16 @@ function cacheStore() {
     }
 }
 
+// The answers of an idempotency key are each user's own.
 function cacheKeyOf(alias, idempotencyKey) {
-    return String(alias).trim() + "::" + String(idempotencyKey).trim()
+    const userId = typeof ec !== "undefined" && ec && ec.user && ec.user.userId || ""
+    return JSON.stringify([String(userId), String(alias).trim(), String(idempotencyKey).trim()])
+}
+
+// What an answer was given for: the gateway and the whole request.
+function requestDigest(baseUrl, requestBody) {
+    const text = baseUrl + "\n" + JSON.stringify(requestBody)
+    return typeof ec !== "undefined" && ec && ec.resource && ec.resource.digestText ? ec.resource.digestText(text) : text
 }
 
 function logWarn(msg) {
@@ -87,10 +76,13 @@ function logWarn(msg) {
     } catch (e) { /* ignore */ }
 }
 
-// Execute an HTTP request via ec.service.rest() (with allowInternal for local /llm/v1 gateway).
+// Execute an HTTP request via ec.service.rest(). An internal address is for the gateway the conf names: any other has the
+// server's own rule for scripts' requests.
 function httpRequest({method, url, headers, body, timeoutMs}) {
     const seconds = Math.max(1, Math.ceil((Number(timeoutMs) || DEFAULT_CALL_TIMEOUT_MS) / 1000))
-    let req = ec.service.rest().method(method).uri(url).allowInternal().addHeader("Accept", "application/json").timeout(seconds)
+    let req = ec.service.rest().method(method).uri(url).addHeader("Accept", "application/json").timeout(seconds)
+    const configured = configuredUrl()
+    if (configured && url.startsWith(gatewayUrl(configured) + "/")) req = req.allowInternal()
     for (const [k, v] of Object.entries(headers || {})) {
         if (v != null && String(v) !== "") req = req.addHeader(k, String(v))
     }
@@ -221,18 +213,18 @@ function classifyHttpFailure(alias, status, jsonBody, rawText) {
     return codedError("MODEL_UNAVAILABLE", "Model gateway failed for alias '" + alias + "' with HTTP " + status + ": " + errMsg)
 }
 
-// Whether no model works for the current user: from outside, or a guarded account (docs/ai/Guarded-Accounts.md). The gateway
-// knows only the key's user, so it is asked here. Nobody signed in is a job or the system.
+// Whether no model works for the current user (docs/ai/Guarded-Accounts.md). The gateway knows only the key's user, so it is
+// asked here, of the one place that decides it.
 function modelsRefused() {
     if (typeof ec === "undefined" || !ec || !ec.user || !ec.user.userId) return false
-    if (ec.user.hasPermission("GUARDED_ACCOUNT")) return true
-    const out = ec.service.sync().name("org.moqui.chat.ChatServices.get#ExternalUsers")
-        .parameter("userIdList", [ec.user.userId]).disableAuthz().call()
-    return !out || out.anyExternal !== false
+    const out = ec.service.sync().name("org.moqui.llm.ModelGatewayServices.get#ModelsRefused").disableAuthz().call()
+    return !out || out.refused !== false
 }
 
 function callModel(params) {
     if (modelsRefused()) throw codedError("MODEL_REFUSED", "The models are not available to this user")
+    if (typeof ec !== "undefined" && ec && ec.transaction && ec.transaction.isTransactionInPlace())
+        throw codedError("MODEL_INVALID_REQUEST", "a model is called outside a transaction, whose locks would wait for the answer")
     const alias = String(params && params.alias || "").trim()
     if (!alias) throw codedError("MODEL_INVALID_REQUEST", "alias is required")
 
@@ -244,23 +236,10 @@ function callModel(params) {
     const idempotencyKey = params && params.idempotencyKey != null && String(params.idempotencyKey).trim() !== ""
         ? String(params.idempotencyKey).trim()
         : null
-    const baseUrl = normalizeBaseUrl(params && params.gatewayBaseUrl)
-    const apiKey = params && params.apiKey != null && String(params.apiKey).trim() !== ""
-        ? String(params.apiKey).trim()
-        : defaultApiKey()
+    const baseUrl = baseUrlOf(params)
+    const apiKey = String(params && params.apiKey || "").trim()
     const timeoutMs = Number(params && params.timeoutMs) || DEFAULT_CALL_TIMEOUT_MS
     const transport = typeof (params && params.http) === "function" ? params.http : httpRequest
-
-    // One-run-per-key idempotency check
-    const store = cacheStore()
-    const cacheKey = idempotencyKey ? cacheKeyOf(alias, idempotencyKey) : null
-    if (cacheKey) {
-        const hit = store.get(cacheKey)
-        if (hit) {
-            const parsedHit = typeof hit === "string" ? JSON.parse(hit) : toPlain(hit)
-            return Object.assign({}, parsedHit, {cached: true, idempotencyKey})
-        }
-    }
 
     const requestBody = {
         model: alias,
@@ -277,9 +256,24 @@ function callModel(params) {
             type: "json_schema",
             json_schema: {
                 name: "structured_output",
-                strict: true,
+                // an endpoint that is strict takes no schema with an optional property; the answer is checked below either way
+                strict: false,
                 schema: responseSchema
             }
+        }
+    }
+
+    // An answer kept for the key, when it is the answer of this request
+    const store = cacheStore()
+    const cacheKey = idempotencyKey ? cacheKeyOf(alias, idempotencyKey) : null
+    const digest = cacheKey ? requestDigest(baseUrl, requestBody) : null
+    if (cacheKey) {
+        const hit = store.get(cacheKey)
+        if (hit) {
+            const kept = JSON.parse(hit)
+            if (kept.digest !== digest)
+                throw codedError("MODEL_INVALID_REQUEST", "idempotencyKey was used for another request of alias '" + alias + "'")
+            return Object.assign({}, kept.result, {cached: true, idempotencyKey})
         }
     }
 
@@ -342,7 +336,7 @@ function callModel(params) {
     }
 
     if (cacheKey) {
-        store.put(cacheKey, JSON.stringify(result))
+        store.put(cacheKey, JSON.stringify({digest, result}))
     }
 
     return result
@@ -351,10 +345,8 @@ function callModel(params) {
 function checkReadiness(params) {
     const rawRequired = params && params.requiredAliases
     const requiredAliases = Array.from(rawRequired || []).map(a => String(a || "").trim()).filter(Boolean)
-    const baseUrl = normalizeBaseUrl(params && params.gatewayBaseUrl)
-    const apiKey = params && params.apiKey != null && String(params.apiKey).trim() !== ""
-        ? String(params.apiKey).trim()
-        : defaultApiKey()
+    const baseUrl = baseUrlOf(params)
+    const apiKey = String(params && params.apiKey || "").trim()
     const timeoutMs = Number(params && params.timeoutMs) || DEFAULT_READINESS_TIMEOUT_MS
     const transport = typeof (params && params.http) === "function" ? params.http : httpRequest
 

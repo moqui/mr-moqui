@@ -266,6 +266,7 @@ tokens, nonces), by directory.
 - `runtime/components/base/framework/service/org/moqui/call`: `CallRecordings.js` hash; `Calls.js` hash, random; `MeetingBoardAccess.js` hash
 - `runtime/components/base/framework/service/org/moqui/chat`: `ChatBlocks.js` hash; `ChatInvites.js` hash, random; `ChatKeys.js` random; `ChatServices.xml` hash; `ChatSticker.js` hash; `IMessage.js` random; `Mesh.js` hash, random; `Sim.js` hash; `XmppServices.xml` hash, random
 - `runtime/components/base/framework/service/org/moqui/impl`: `AccountNotice.js` hash
+- `runtime/components/base/framework/service/org/moqui/llm`: `ModelGateway.js` hash
 - `runtime/components/base/framework/service/org/moqui/maps`: `LocationShares.js` hash, random; `MapGeocoders.js` hash; `MapOgc.js` hash; `MapOverlays.js` hash; `MapPackages.js` hash, random; `MapProviders.js` hash; `MapSources.js` hash
 - `runtime/components/base/framework/service/org/moqui/resource`: `DocumentSources.js` random; `WikiImport.js` random; `WikiServices.xml` hash
 - `runtime/components/base/framework/service/org/moqui/ui`: `UnitPolicy.js` hash

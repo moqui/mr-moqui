@@ -447,7 +447,8 @@ pub static CATALOG: &[Unit] = &[
             ("security-address", Class::Live),
         ]),
         single("constitution", LLM).attrs(&[("compact-below-tokens", Class::Live)]),
-        single("gateway", LLM).attrs(&[("enabled", ROUTES)]),
+        // client-url: read by ModelGateway.js at each call
+        single("gateway", LLM).attrs(&[("enabled", ROUTES), ("client-url", Class::Live)]),
     ]),
     // the built-in engine, started with the agent runtime from these settings (plans/archive/Machine-Learning.md
     // §2.1.4), in its helper process (ml@helper, ml@helper-idle-exit-minutes; plans/archive/ML-Helper.md §2.1)
