@@ -9,7 +9,9 @@ and [Built-in models, A mirror](../docs/ai/Built-In-Models.md#a-mirror).
 **State.** Built: the list of homes and its check, the torrents, `ml@download-endpoint`. Open, and the project owner's
 to do: the second home itself (Cloudflare R2 at `downloads.moqui.org`: a subscription, a bucket, the domain, a token for
 that bucket), its line in `docs/release-homes`, first in the list, and the release's key in `docs/release-signers`.
-Until the second home is listed no torrents are made; until the key is there nothing can be signed.
+Until the second home is listed no torrents are made; until the key is there nothing can be signed. The steps for R2 are
+in [Dogfood](Dogfood.md#dg9-the-group-server-rehearsals-and-cutover) (DG9 C), and the keys in
+[Release-Checks §7](Release-Checks.md#7-signing-keys).
 
 ## What it is for
 

@@ -4,7 +4,8 @@ Status 2026-11-30: plan, first pass; nothing built. It came out of [Autofill-Too
 tabs make the desktop app a browser that must keep up with Chromium's security fixes, and it stands alone: it serves
 servers that never open a web tab. It is short on purpose and is worth expanding before it is built: the feed's exact
 format and signing, the pipeline's sources, the component cases and the screens are outlined here, not designed. The
-release indexes named for Chromium and CEF are from memory and are checked first.
+release indexes named for Chromium and CEF are from memory and are checked first. [§7](#7-signing-keys), the signing
+keys a release needs, was added on 2026-12-28 and is a list to work through, not part of that plan.
 
 The goal: someone learns of a new release without having to go and look. Three things can be behind: the Chromium
 inside the desktop app, MR Moqui itself, and each installed component, which may be released more often than the
@@ -17,7 +18,7 @@ read of a public file that says nothing about who asks.
 Sections: [1 what is there](#1-what-is-there) · [2 design](#2-design) ([2.1 the feed](#21-the-release-feed),
 [2.2 the project's watch](#22-who-watches-chromium), [2.3 apps](#23-in-the-apps), [2.4 servers](#24-on-a-server),
 [2.5 components](#25-installed-components)) · [3 phases](#3-phases) · [4 tests](#4-tests) ·
-[5 decisions](#5-decisions) · [6 open points](#6-open-points)
+[5 decisions](#5-decisions) · [6 open points](#6-open-points) · [7 signing keys](#7-signing-keys)
 
 ## 1. What is there
 
@@ -217,3 +218,50 @@ D2, D3 and D7 are the user's of 2026-11-30, D8 and D9 of 2026-12-17; the rest ar
    files alone, and what "behind" can say without a fetch.
 5. **A release that needs a newer framework** without a feed: whether the check reads the tag's `component.xml`.
 6. **Managed instances:** whether the manager's Instances screen shows components too.
+
+## 7. Signing keys
+
+The keys and certificates the project's own releases are or could be signed with, as of 2026-12-28. The private half of
+each is with whoever makes the release, in no repository and on no server
+([Key-Policy](../docs/security/Key-Policy.md)), and needs a copy offline. How each is used is in
+[Build-Test](../docs/Build-Test.md#release-archives).
+
+**Official Android and Mac builds are open** (the user, 2026-12-28). Most who use Moqui customize it, and package and
+deploy it in their own ways; much of that is in XML, JavaScript and the like, with the binary unchanged, so an official
+signed binary can serve them too. Its main reason, though, would be other people than in the past: those who download it
+and use it as it is. They may not be in 0.1.0, and may come soon after. A custom build is signed with its maker's own
+keys, by the same variables.
+
+| Key | Signs | State | To do, and what to know |
+|---|---|---|---|
+| **The release's SSH key** (the owner's decision, 2026-12-22) | `SHA256SUMS`, and with it every file of a release and its torrents | **0.1.0 needs it**, and it is not in place yet: `./moq release-archives --sign` refuses without it | Make it, and commit its public line to [`release-signers`](../docs/release-signers) before the tag, as a release is made from clones at the tag. If it is lost, a new key's line goes beside the old one, and earlier releases still verify |
+| **The Android app's key** | An official APK, `org.moqui.mobile` | Needed for the first official APK, as an APK with no signature does not install. rc1 and rc2 have a throwaway key and an id of their own | Make it with Build-Test's `keytool` command. **If it is lost, nobody who installed the APK can be given an update**: they remove the app, with its data. Build-Test calls it the upload key, which Google can reset, but that is so only for Google Play. Before Play: give Play this same key, or its installs and the downloaded APK cannot update each other |
+| **An Apple Developer ID** (Developer ID Application), and a login to notarize with | The Mac app, its server and its helpers | Needed for an official signed Mac app. The dmg of today is signed ad hoc, so the user has to choose Open Anyway in System Settings | Apple's Developer Program, 99 USD a year (a nonprofit that is a legal entity can ask for a waiver). The certificate has the name of the person or organization that joins, only the Account Holder can make it, and since the change of 2026 it lasts **one year**: released apps go on working when it ends, and stop when it is revoked. The Mac's server archive has no signing step, so it keeps its `xattr` instruction |
+| **The desktop app's update key** (Tauri's) | The packages the app installs as updates | Not in use: no build of the project's has an updater, and the daily check links to the release page | Waits for a place to serve the feed ([§6](#6-open-points) item 3). The public half is built into the app, so an app built without it is updated by hand, and a lost key ends the updates of every app that has it |
+| **A Windows certificate** (Authenticode) | A Windows installer | No Windows download | Nothing in the build reads one. It comes with the Windows bundle ([Remaining-Work](Remaining-Work.md)) |
+
+Nothing else of a release is signed by a key of its own: `SHA256SUMS` vouches for the `.deb` and the archives, and no
+container image is published. A tag can be signed with the git key of who makes it (`./moq release-tag --sign`).
+
+**With the keys, though they sign nothing:**
+
+- **Android developer verification**, for whoever distributes an APK. Google starts it worldwide in January 2027, first
+  for apps from the larger stores and then for every source, downloaded APKs with them (it tells stores March 1, 2027).
+  An app is registered by its id and the fingerprint of its key, from a verified account (25 USD once; a Play Console
+  account does for both): `org.moqui.mobile` by the project, and a custom build by its maker, under an id of its own
+  (`MOQUI_ANDROID_APP_ID`). An app that is not registered is then blocked from installing and updating, unless the user
+  goes through a setting that takes a day.
+- **Firebase** is an option for custom builds, with their makers' own project and key, and no official build has it (the
+  user's decision, 2026-12-28; [Build-Test](../docs/Build-Test.md#release-builds-and-google-play)). An official APK gets
+  its pushes by UnifiedPush. `./moq release-archives` refuses a `google-services.json`.
+- **The R2 token** for the upload: [Dogfood](Dogfood.md#dg9-the-group-server-rehearsals-and-cutover), DG9 C.
+
+**Open:**
+
+1. **Whether 0.1.0 has an official APK and Mac app.** The release's list of files is fixed
+   (`release_archive_files` in `scripts/moq/release.sh`): without the APK or the dmg, `--sign`, `--check` and
+   `--check-homes` call the release incomplete, so leaving one out changes that list and
+   [Downloads](../docs/Downloads.md).
+2. **In whose name** the project joins Apple's and Google's programs, once there are official builds: a person's or an
+   organization's. An organization is a legal entity with a D-U-N-S number, which takes days to weeks to get, and it is
+   the name users see.
