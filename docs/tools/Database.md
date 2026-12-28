@@ -417,8 +417,11 @@ What a person reads there is set in the authorization data, not in a document. A
   last in its menu, as a copy. A sheet from a file is a scratch workbook: its changes are the room's until they are saved,
   and the server drops a room after 20 minutes without a request (`room.rs` `IDLE`) or when it restarts. While it has
   changes that are not saved the page asks for it every four minutes, until twelve hours after the last change, and the
-  terminal every five minutes while its screen is open. When the page is left for another screen the room stays, and
-  CalcGrid opened again in the same app within those 20 minutes offers the sheet; closing the tab asks first.
+  terminal every five minutes while its screen is open. The page asks as a check
+  ([Entity Watch](../logic/Entity-Watch.md)), which is no use of the sign-in: a sign-in nobody uses still ends at
+  `session-config@timeout`, and the sheet 20 minutes after it. When the page is left for another screen the room stays, and
+  CalcGrid opened again in the same app and tab within 20 minutes offers the sheet. The list of such sheets is in the
+  tab's memory: closing or reloading the tab loses it, and only the CalcGrid page asks first.
 - **Add to dashboard** puts the cells selected (or the sheet's used area) of a saved document on one of the viewer's
   own dashboards, as a table, bars, a pie or a number: a panel over the dataset `calcgrid` (below). For a document
   with charts it also offers a chart of this document: the panel names the chart by its id and is drawn as the chart

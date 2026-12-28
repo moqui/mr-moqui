@@ -43,11 +43,11 @@
     </div>
     <div v-if="aside.length" class="row items-center q-gutter-xs q-mb-xs text-caption text-warning m-calc-aside" role="status">
         <span>Left with changes that are not saved:</span>
-        <q-btn v-for="left in aside" :key="left.room.roomId" outline dense no-caps size="sm" icon="sym_o_draft" :label="left.name" :disable="busy" @click="takeUp(left)"></q-btn></div>
+        <q-btn v-for="left in aside" :key="left.room.roomId" outline dense no-caps size="sm" style="max-width:100%;overflow-wrap:anywhere" icon="sym_o_draft" :label="left.name" :disable="busy" @click="takeUp(left)"></q-btn></div>
     <div v-if="room && room.truncated && room.truncated.length" class="text-caption q-mb-xs text-warning">
         {{room.truncated.join(', ')}}: only the first {{Number(room.maxDataRows).toLocaleString()}} rows are in the sheet.</div>
     <div v-if="room && lossText" class="text-caption q-mb-xs text-warning m-calc-loss">Not in this sheet: {{lossText}}</div>
-    <component v-if="room && calcSheet" :is="calcSheet" :room="room" :cells-url="url('calcCells')" :params="requestParams"
+    <component v-if="room && calcSheet" ref="sheet" :is="calcSheet" :room="room" :cells-url="url('calcCells')" :params="requestParams"
             :edit-url="canEdit ? url('calcEdit') : ''" :content-url="url('calcContent')" :state-url="url('calcState')" :revert-url="canEdit ? url('calcRevert') : ''"
             @gone="reopen" @changed="changed" @selection="selected = $event"></component>
     <div v-else-if="busy" class="text-body2 q-pa-md" :class="mutedClass">Opening…</div>
@@ -136,6 +136,7 @@
 // A sheet that is no document is only in its room, which the server drops after 20 minutes without a request (moqui_calc
 // room.rs IDLE): while it has changes that are not saved it is asked for every few minutes, until half a day after the last.
 const ROOM_MS = 20 * 60 * 1000, KEEP_EVERY_MS = 4 * 60 * 1000, KEEP_FOR_MS = 12 * 60 * 60 * 1000;
+const LOST = 'This spreadsheet is no longer open on the server. Changes that were not saved are lost.';
 module.exports = {
     data() {
         return {
@@ -248,28 +249,37 @@ module.exports = {
         },
         // go on, after the user agreed to lose edits that are saved nowhere
         leave(go) {
-            if (!this.unsaved) { go(); return; }
+            if (!this.atRisk()) { go(); return; }
             this.$q.dialog({ title: 'Changes are not saved', message: 'Your changes to ' + ((this.file && this.file.name) || this.room.title || 'this spreadsheet') + ' are lost if you go on.',
                 ok: { label: 'Go on', noCaps: true, flat: true }, cancel: { label: 'Stay', noCaps: true, flat: true } }).onOk(go);
         },
-        beforeUnload(event) { if (this.unsaved) { event.preventDefault(); event.returnValue = ''; } },
+        // whether leaving loses something: an edit the server has not answered yet is not in unsaved
+        atRisk() { return this.unsaved || !!(this.room && !this.room.definitionId && this.$refs.sheet && this.$refs.sheet.editsOut > 0); },
+        beforeUnload(event) { if (this.atRisk()) { event.preventDefault(); event.returnValue = ''; } },
+        // Ask for a sheet so that the server keeps it; whether it is gone. As a check (docs/logic/Entity-Watch.md) the request
+        // is no use of the sign-in, which still ends when nobody is at the page.
+        askRoom(roomId) {
+            return moqui.request(this.url('calcState'), { params: Object.assign({}, this.requestParams, { roomId }), headers: { 'X-Moqui-Watch-Check': '1' } })
+                .then((result) => moqui.calc.roomGone(result.json || {}), () => false /* asked again at the next turn */);
+        },
         keepRoom() {
             if (!this.unsaved || Date.now() - this.editedAt > KEEP_FOR_MS) return;
             const roomId = this.room.roomId;
-            moqui.request(this.url('calcState'), { params: Object.assign({}, this.requestParams, { roomId }) }).then((result) => {
-                if (moqui.calc.roomGone(result.json || {}) && this.room && this.room.roomId === roomId) this.reopen();
-            }, () => { /* asked again at the next turn */ });
+            this.askRoom(roomId).then((gone) => { if (gone && this.room && this.room.roomId === roomId) this.reopen(); });
         },
         // The page is left with changes that are not saved: the sheet stays on the server for a while, and this screen offers it
-        // when it is opened again. It is kept in the page's memory alone, as closing the tab asks first.
+        // when it is opened again. What was left is known in the tab's memory alone.
         putAside() {
-            const { room, opened, file, profileId, edits, savedEdits } = this;
+            const { room, opened, file, profileId } = this;
             const name = (file && file.name) || room.title || 'Spreadsheet';
             moqui.calc.aside = (moqui.calc.aside || []).filter((left) => Date.now() - left.at < ROOM_MS);
             moqui.calc.aside.push({ at: Date.now(), path: this.path, userId: this.access.userId, name,
-                room: Object.assign({}, room), opened, file, profileId, edits, savedEdits });
+                room: Object.assign({}, room), opened, file, profileId });
             moqui.notifyMessages('Your changes to ' + name + ' are not saved. Open CalcGrid again within 20 minutes to go on with them.');
+            // the server counts them from its last request for the sheet, which was some minutes ago
+            this.askRoom(room.roomId).then((gone) => { if (gone) { this.dropAside(room.roomId); moqui.notifyMessages(null, LOST); } });
         },
+        dropAside(roomId) { moqui.calc.aside = (moqui.calc.aside || []).filter((left) => left.room.roomId !== roomId); },
         readAside() {
             this.aside = (moqui.calc.aside || []).filter((left) => left.path === this.path && left.userId === this.access.userId && Date.now() - left.at < ROOM_MS);
         },
@@ -279,14 +289,16 @@ module.exports = {
                 this.busy = true;
                 moqui.request(this.url('calcState'), { params: Object.assign(left.profileId ? { profileId: left.profileId } : {}, { roomId: left.room.roomId }) }).then((result) => {
                     this.busy = false;
+                    // the page was left meanwhile: the sheet is still offered at the next one
+                    if (!this.keepTimer) return;
                     const state = result.json || {};
                     if (!state.roomId && !moqui.calc.roomGone(state)) { moqui.notifyMessages(null, state.errors); return; }
-                    moqui.calc.aside = moqui.calc.aside.filter((other) => other.room.roomId !== left.room.roomId);
+                    this.dropAside(left.room.roomId);
                     this.readAside();
-                    if (!state.roomId) { moqui.notifyMessages(null, 'This spreadsheet is no longer open on the server. Changes that were not saved are lost.'); return; }
+                    if (!state.roomId) { moqui.notifyMessages(null, LOST); return; }
                     this.closeRoom();
                     Object.assign(this, { profileId: left.profileId, documentId: null, unavailable: '', opened: left.opened, file: left.file,
-                        edits: left.edits, savedEdits: left.savedEdits, editedAt: Date.now(), room: Object.assign({}, left.room, state) });
+                        edits: 1, savedEdits: 0, editedAt: Date.now(), room: Object.assign({}, left.room, state) });
                 }, (err) => { this.busy = false; moqui.handleAjaxError(err); });
             });
         },
@@ -313,7 +325,7 @@ module.exports = {
         saveFile() {
             const edits = this.edits, replace = this.fileMode === 'replace', file = this.file;
             this.busy = true;
-            this.call('calcSaveFile', Object.assign({ roomId: this.room.roomId, fileSource: file ? file.fileSource : '', mode: this.fileMode },
+            this.saving = this.call('calcSaveFile', Object.assign({ roomId: this.room.roomId, fileSource: file ? file.fileSource : '', mode: this.fileMode },
                 replace ? { expectedDigest: (this.conflict && this.conflict.currentDigest) || file.digest } : { name: this.fileName }), 'POST').then((out) => {
                 this.busy = false;
                 if (!out) return;
@@ -428,7 +440,7 @@ module.exports = {
         },
         save() {
             this.busy = true;
-            this.call('calcSave', Object.assign({ roomId: this.room.roomId, title: this.saveTitle },
+            this.saving = this.call('calcSave', Object.assign({ roomId: this.room.roomId, title: this.saveTitle },
                 // the group as it is chosen, where the one it had is shown
                 this.access.canShare && this.shareGroups.length && this.saveGroupKnown ? { userGroupId: this.saveGroup || '' } : {}), 'POST').then((out) => {
                 this.busy = false;
@@ -498,7 +510,12 @@ module.exports = {
     beforeUnmount() {
         window.removeEventListener('beforeunload', this.beforeUnload);
         window.clearInterval(this.keepTimer);
-        if (this.unsaved) this.putAside(); else this.closeRoom();
+        this.keepTimer = 0;
+        // the answer of an edit on its way does not come to this page any more
+        if (this.atRisk() && !this.unsaved) this.edits++;
+        // a save on its way is waited for: after it the sheet is saved, or under another id
+        const left = () => { if (this.unsaved) this.putAside(); else this.closeRoom(); };
+        if (this.saving) this.saving.then(left); else left();
     }
 };
 </script>
