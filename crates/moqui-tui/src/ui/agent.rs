@@ -153,6 +153,7 @@ impl<L: ScreenLink> Agent<L> {
         view.set_theme(Theme::default());
         view.session_mut().resize(columns, rows);
         view.session_mut().set_pushed(subscription.is_some());
+        view.session_mut().set_assist_links(false);
         // Classic keys whatever the user chose, so an agent's `key Right` and the documented steps mean one thing.
         view.session_mut().set_key_scheme_override(Some(KeyScheme::Classic));
         let mut agent = Self {

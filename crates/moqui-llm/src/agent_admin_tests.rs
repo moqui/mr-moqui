@@ -46,6 +46,11 @@ fn each_field_is_stored_as_the_runtime_reads_it() {
         Some("component://framework/prompt/plan.md".to_string())
     );
     assert_eq!(ok("a2aSkillsJson", "[]"), Some("[]".to_string()));
+    assert_eq!(ok("isListed", "N"), Some("N".to_string()));
+    assert_eq!(
+        ok("screenPaths", "/qapps/Warehouse/, /apps/Shipping,/apps/Warehouse"),
+        Some("/apps/Warehouse,/apps/Shipping".to_string())
+    );
     // an empty text is the field's default
     assert_eq!(ok("surfaces", "  "), None);
     assert_eq!(ok("instructions", "Be brief."), Some("Be brief.".to_string()));
@@ -63,6 +68,10 @@ fn a_value_the_runtime_would_not_read_is_refused_naming_it() {
         ("maxTokens", "-5", "above 0"),
         ("maxCost", "free", "an amount"),
         ("localOnly", "yes", "Y or N"),
+        ("isListed", "no", "Y or N"),
+        ("screenPaths", "/", "paths of screens"),
+        ("screenPaths", "/apps/Warehouse,apps/x", "not apps/x"),
+        ("screenPaths", "/apps/../x", "paths of screens"),
         ("startPath", "apps", "a path on this server"),
         ("startPath", "//evil.example/x", "a path on this server"),
         ("startPath", "/apps/../x", "a path on this server"),

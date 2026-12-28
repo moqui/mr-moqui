@@ -81,7 +81,8 @@ const APPROVAL_INPUT: &str = "approval";
 /// How the reference of a call's run begins; the client's name is the rest.
 const CLIENT: &str = moqui_core::watch::OUTSIDE_CLIENT;
 
-/// The agent the server works as (the conf's `agent`), while it is there, enabled, exposed over MCP and serves it.
+/// The agent the server works as for `user_id` (the conf's `agent`), while it is there, enabled, exposed over MCP,
+/// serves it and is offered to them.
 ///
 /// # Errors
 ///
@@ -89,12 +90,14 @@ const CLIENT: &str = moqui_core::watch::OUTSIDE_CLIENT;
 pub(crate) fn server_agent(
     factory: &ExecutionContextFactory,
     facade: &EntityFacade,
+    user_id: &str,
 ) -> Result<Option<AgentDef>, Error> {
     let agent = AgentDef::load(facade, &crate::facade(factory).conf().mcp.agent)?;
     Ok(agent.filter(|agent| {
         !agent.disabled
             && agent.serves(Surface::Mcp)
             && agent.row.as_ref().and_then(|row| flag_of(row, "exposeMcp")) == Some(true)
+            && agent.offered_to(user_id)
     }))
 }
 
@@ -121,21 +124,23 @@ impl<'a> Ctx<'a> {
     ///
     /// # Errors
     ///
-    /// An internal error when the MCP agent is missing, disabled, not exposed over MCP or does not serve `mcp`.
+    /// An internal error when the MCP agent is missing, disabled, not exposed over MCP, does not serve `mcp` or is not
+    /// offered to the caller.
     pub fn new(factory: &'a Arc<ExecutionContextFactory>, caller: &'a Caller) -> Result<Self, McpError> {
         let facade = factory
             .entity()
             .ok_or_else(|| McpError::internal("the entity facade is not available"))?;
         let agent_id = crate::facade(factory).conf().mcp.agent.clone();
-        let agent = quietly(|| server_agent(factory, &facade))
+        let agent = quietly(|| server_agent(factory, &facade, &caller.user_id))
             .map_err(|error| {
                 tracing::error!("the MCP agent {agent_id} could not be read: {error}");
                 McpError::internal("the MCP agent could not be read")
             })?
             .ok_or_else(|| {
                 tracing::error!(
-                    "the MCP agent {agent_id} is missing, disabled, not exposed over MCP (exposeMcp) or does not \
-                     serve mcp"
+                    "the MCP agent {agent_id} is missing, disabled, not exposed over MCP (exposeMcp), does not serve \
+                     mcp, or is not offered to user {} (usePermissionId)",
+                    caller.user_id
                 );
                 McpError::internal(format!("the MCP agent {agent_id} is not set up on this server"))
             })?;

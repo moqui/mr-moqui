@@ -160,6 +160,10 @@ fn marks(history: &History) -> Vec<&Json> {
 impl ScreenNotes<'_> {
     /// The tools of `page` for this user and agent; None when there is none, or the page cannot be read.
     fn offered(&self, page: &ScreenBinding) -> Option<Offered> {
+        // the user's page may be one its own screen may not be at (`screenPaths`)
+        if !self.agent.may_be_at(&page.path) {
+            return None;
+        }
         let screen = match page.tools(self.factory) {
             Ok(screen) => screen,
             Err(error) => {

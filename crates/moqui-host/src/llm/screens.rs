@@ -756,6 +756,7 @@ fn answer_of(held: &Held, answer: &AgentAnswer, before: &moqui_tui::AgentSnapsho
         path: session.path().to_string(),
         parameters: session.parameters().clone(),
         title: session.crumbs().join(" ▸ "),
+        over: session.shows_other_screens(),
         held: pending,
         follow,
         state: ScreenState {

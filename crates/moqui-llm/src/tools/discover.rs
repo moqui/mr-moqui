@@ -894,11 +894,12 @@ impl DevTools {
             .filter(|spec| spec.needs.iter().any(|need| need == caps::DEV))
             .map(|spec| (spec.name.clone(), spec.description.clone()))
             .collect();
-        let agents = crate::assist::surface_agents(facade, ctx.surface)
+        let agents = crate::assist::surface_agents(facade, ctx.surface, &ctx.user.user_id)
             .ok()?
             .into_iter()
             .map(|(agent, _)| agent)
-            .filter(|agent| agent.agent_id != ctx.agent.agent_id)
+            // one the picker does not show is no agent to switch to
+            .filter(|agent| !agent.unlisted && agent.agent_id != ctx.agent.agent_id)
             .filter(|agent| {
                 crate::run::quietly(|| ToolPolicy::load(facade, &agent.agent_id))
                     .is_ok_and(|policy| tools.iter().any(|(name, _)| policy.pins(name)))

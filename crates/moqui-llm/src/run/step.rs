@@ -1337,7 +1337,7 @@ pub(crate) fn seen_references(facade: &EntityFacade, conversation_id: &str) -> R
 
 /// Whether `user_id` is an agent's own account (some agent's `runAsUserId` or `chatUserId`): a service user a trigger
 /// runs as, not a person. One that cannot be read is not.
-fn agent_account(facade: &EntityFacade, user_id: &str) -> bool {
+pub(super) fn agent_account(facade: &EntityFacade, user_id: &str) -> bool {
     quietly(|| {
         facade
             .find("moqui.agent.AgentDefinition")?
@@ -1352,9 +1352,10 @@ fn agent_account(facade: &EntityFacade, user_id: &str) -> bool {
 }
 
 /// Why a run may not take another step, checked at each step as `start_run` and its callers check at the start: its
-/// agent was disabled, or its user became external or a guarded account, or lost `AgentUse`. A trigger's run as an agent's
-/// own account ([`agent_account`]) is that service user's, whose `AgentUse` is the trigger's to check; a trigger that
-/// runs as a person is held to theirs. The code and the text of the run's end, or `None`.
+/// agent was disabled, or its user became external or a guarded account, or lost `AgentUse` or the permission by
+/// which the agent is offered to them ([`super::offer_asked`]), which reads as an agent that is not there. A trigger's
+/// run as an agent's own account ([`agent_account`]) is that service user's, whose `AgentUse` is the trigger's to
+/// check; a trigger that runs as a person is held to theirs. The code and the text of the run's end, or `None`.
 fn lost_standing(facade: &EntityFacade, run: &RunRow, agent: &AgentDef) -> Option<(&'static str, String)> {
     if agent.disabled {
         return Some(("agent_disabled", format!("agent {} is disabled", agent.agent_id)));
@@ -1368,6 +1369,10 @@ fn lost_standing(facade: &EntityFacade, run: &RunRow, agent: &AgentDef) -> Optio
             "not_permitted",
             "the run's user no longer has the AgentUse permission".to_string(),
         ));
+    }
+    if super::offer_asked(run.surface, run.parent_run_id.as_deref(), || service_user) && !agent.offered_to(&run.user_id)
+    {
+        return Some(("no_agent", format!("there is no agent {}", agent.agent_id)));
     }
     None
 }

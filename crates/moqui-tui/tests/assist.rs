@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use moqui_tui::{AppView, FakeLink, Key, KeyPress, LinkCall, Push, Reply, ScreenModel};
+use moqui_tui::{AppView, FakeLink, Key, KeyPress, LinkCall, Overlay, Push, Reply, ScreenModel};
 use serde_json::{json, Value};
 
 const TASKS: &str = r#"{
@@ -1660,4 +1660,53 @@ fn a_private_conversation_is_chosen_from_the_menu_and_marked() {
     assert_eq!(assist_calls(&link, "private")[0]["private"], "false");
     assert!(view.session().message().contains("No longer private"));
     assert!(!view.screen_text(180, 40).contains("Private ·"));
+}
+
+/// A link to a page that names an agent (`assistAgent`) opens the pane at it beside the page, with nothing sent: only
+/// an agent the user is offered, once for the link, and one the Agent menu does not show too.
+#[test]
+fn a_link_opens_the_pane_at_the_agent_it_names() {
+    let tasks = |agent: &str| TASKS.replace("taskId=T1\"", &format!("taskId=T1&assistAgent={agent}\""));
+    let opened = |agent: &str| {
+        let tasks = tasks(agent);
+        let link = FakeLink::from_json(&[&tasks, EDIT]).unwrap();
+        link.answer_json(
+            "/assist/bootstrap",
+            BTreeMap::new(),
+            json!({"agents": [{"agentId": "assist", "name": "Assist"}, {"agentId": "helper", "name": "Helper", "listed": false}],
+                   "defaultAgentId": "assist", "features": {"enabled": true}, "limits": {"maxMessageChars": 16000}}),
+        );
+        let mut view = AppView::new(ScreenModel::from_json(&tasks).unwrap(), link.clone());
+        press(&mut view, Key::Enter);
+        assert_eq!(view.session().path(), "/apps/tasks/EditTask");
+        assert_eq!(
+            view.session().parameters(),
+            &params(&[("taskId", "T1")]),
+            "the agent is not the page's"
+        );
+        (view, link)
+    };
+    let menu = |view: &mut AppView| {
+        press(view, Key::F(10));
+        press(view, Key::Char('a'));
+        press(view, Key::Enter);
+        let Some(Overlay::Menu(menu)) = view.session().top_overlay() else {
+            panic!("no Agent menu");
+        };
+        let names: Vec<String> = menu.items.iter().map(|item| item.label.clone()).collect();
+        press(view, Key::Escape);
+        names
+    };
+
+    let (mut view, link) = opened("helper");
+    assert!(view.session().assist_focused());
+    assert_eq!(view.session().assist().agent_id, "helper");
+    assert!(assist_calls(&link, "turn").is_empty(), "nothing is sent");
+    assert_eq!(menu(&mut view), ["Assist", "Helper"], "the current one is listed");
+
+    let (mut view, _) = opened("missing");
+    assert!(!view.session().assist().open, "an agent the user is not offered");
+    assert_eq!(view.session().assist().agent_id, "assist", "and no other in its place");
+    press(&mut view, Key::F(2));
+    assert_eq!(menu(&mut view), ["Assist"]);
 }

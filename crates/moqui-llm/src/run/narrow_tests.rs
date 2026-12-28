@@ -305,6 +305,27 @@ fn a_drawer_run_is_narrowed_and_a_job_run_is_not() {
     );
 }
 
+/// The permission by which an agent is offered is read as granted though the user turned it off for agents: the run it
+/// starts is narrowed, and does not end at its first step for want of it.
+#[test]
+fn a_permission_turned_off_for_agents_still_offers_the_agent() {
+    let bed = bed("offered", "", "");
+    let _entered = bed.ctx.enter();
+    let mut agent = bed
+        .facade
+        .find("moqui.agent.AgentDefinition")
+        .unwrap()
+        .eq("agentId", Value::string("assist"))
+        .one()
+        .unwrap()
+        .unwrap();
+    agent.set("usePermissionId", Value::string(PERMISSION));
+    agent.update(&bed.facade).unwrap();
+    withhold(&bed, AWT_PERMISSION, PERMISSION);
+    let (_, results, _) = turn(&bed, &request(Surface::Drawer, None), &[("p1", "narrow_probe")]);
+    assert_eq!(results, ["narrowed=true holds=false"]);
+}
+
 #[test]
 fn parallel_reads_are_narrowed_as_the_step_is() {
     // room for one agent worker and one more read beside its own (run/tests.rs, the parallel reads)

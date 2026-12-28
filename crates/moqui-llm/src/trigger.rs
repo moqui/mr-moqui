@@ -740,6 +740,7 @@ pub fn fire(factory: &Arc<ExecutionContextFactory>, trigger_id: &str, cause: &st
                 text: message_of(&trigger, &events, cause),
                 client_request_id: Some(format!("trigger:{}:{token}", trigger.trigger_id)),
                 extra_caps,
+                by_trigger: true,
                 // its records and instructions are the site's; a cause of a caller's own words is not
                 answers_all: CAUSES.contains(&cause),
                 defer_submit: true,

@@ -252,8 +252,10 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Make or change an agent (System > LLM > Agents). A field left out keeps its value; one given empty
             takes its default. Each field is checked as the runtime reads it: surfaces, tier, reasoning level, canvas
             dialects (of this server; vue-sfc saves with a warning, the worker renderer not being built), Constitution
-            domains, budgets above 0, Y or N flags, a start path on this server, instructionsLocation and
-            planInstructionsLocation a component's Markdown file (they are read into its prompts), the modes known, a2aSkillsJson a JSON list, the role group and users existing.
+            domains, budgets above 0, Y or N flags, a start path on this server
+            and under the screen paths when those are given, instructionsLocation and
+            planInstructionsLocation a component's Markdown file (they are read into its prompts), the modes known,
+            a2aSkillsJson a JSON list, the role group, permission and users existing.
             A run-as or chat user other than the caller acts as that account (a trigger may run as any agent's service
             user), so naming one needs ADMIN_LOGIN_AS and an account holding nothing the caller lacks; a change of
             either is logged to moqui.monitor.audit. A new agent's id is a letter, then letters, digits, _ and -.
@@ -277,6 +279,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reasoningLevel"/>
             <parameter name="surfaces"/>
             <parameter name="startPath"/>
+            <parameter name="screenPaths"><description>The screens its screen tool may be at: path prefixes, comma separated;
+                empty is any</description></parameter>
             <parameter name="maxSteps"/>
             <parameter name="maxToolCalls"/>
             <parameter name="maxTokens"/>
@@ -291,7 +295,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="exposeMcp"/>
             <parameter name="a2aSkillsJson" allow-html="any"/>
             <parameter name="disabled"/>
-            <parameter name="usePermissionId"><description>A presenter profile: who may pick it besides AgentUse</description></parameter>
+            <parameter name="usePermissionId"><description>Who it is offered to besides AgentUse: the holders of this
+                permission; empty is all. For a presenter profile, who may pick it</description></parameter>
+            <parameter name="isListed"><description>N: reached by its name only, in no list of agents</description></parameter>
             <parameter name="sessionMaxTokens"/>
             <parameter name="sessionMaxCost"/>
             <parameter name="sessionCapMaxTokens"/>

@@ -755,6 +755,17 @@ fn deliver_chat_turn(parameters: &Parameters, facade: &EntityFacade) -> Out {
         ));
         return Ok(BTreeMap::new());
     }
+    // and offered this one: to anyone else it is as a member that is no agent, as the chat agent's is
+    let offered = quietly(|| crate::run::AgentDef::load(facade, &prepared.agent_id))?
+        .is_some_and(|agent| agent.offered_to(&prepared.sender));
+    if !offered {
+        tracing::info!(
+            "remote agent {} is not offered to user {} (usePermissionId), so it was not woken in room {room_id}",
+            prepared.agent_id,
+            prepared.sender
+        );
+        return Ok(BTreeMap::new());
+    }
     // nor is an outside agent handed a room the chat agent keeps out of
     match quietly(|| chat::kept_from(facade, &room_id)) {
         Ok(None) => {}

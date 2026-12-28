@@ -63,6 +63,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="reasoningLevel" type="text-short"/>
         <field name="surfaces" type="text-long"/>
         <field name="startPath" type="text-medium"/>
+        <field name="screenPaths" type="text-long"><description>The screens its screen tool may be at, a comma list of path
+            prefixes by whole names (/apps/Warehouse; /qapps and /tapps count as /apps); empty is any the user may see. It
+            keeps the agent to its work, and is no limit on what the user may see</description></field>
         <field name="maxSteps" type="number-integer"/>
         <field name="maxToolCalls" type="number-integer"/>
         <field name="maxTokens" type="number-integer"/>
@@ -81,9 +84,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="a2aSkillsJson" type="text-very-long"/>
         <field name="isSystem" type="text-indicator"/>
         <field name="disabled" type="text-indicator"/>
-        <!-- A presenter profile (surfaces has presenter; plans/archive/Assist-Presenter.md §2.1): who may pick it besides AgentUse,
-            and the cap of one presenter session over all its requests, which a host may raise once up to the max -->
-        <field name="usePermissionId" type="id"/>
+        <field name="usePermissionId" type="id"><description>Who it is offered to besides AgentUse: the holders of this
+            permission, whatever they withheld from agents; empty is all. To anyone else it is as an agent that does not
+            exist. A presenter's asks who may pick it for a call, a worker's nobody</description></field>
+        <field name="isListed" type="text-indicator"><description>N: no list to pick an agent from shows it, and none starts
+            with it; it is reached by its name, as from a page that opens Assist at it</description></field>
+        <!-- A presenter profile (surfaces has presenter; plans/archive/Assist-Presenter.md §2.1): the cap of one presenter
+            session over all its requests, which a host may raise once up to the max -->
         <field name="sessionMaxTokens" type="number-integer"/>
         <field name="sessionMaxCost" type="currency-amount"/>
         <field name="sessionCapMaxTokens" type="number-integer"/>

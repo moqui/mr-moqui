@@ -53,7 +53,7 @@
         agent() {
             const agents = (S().bootstrap && S().bootstrap.agents) || [];
             const id = (S().convo && S().convo.agentId) || S().agentId;
-            return agents.find((one) => one.agentId === id) || agents[0] || null;
+            return agents.find((one) => one.agentId === id) || assist.firstAgent(agents);
         },
         // the modes the user may choose: the conversation's (none for a chat's), else the picked agent's
         list() {
