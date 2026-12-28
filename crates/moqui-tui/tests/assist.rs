@@ -1689,7 +1689,6 @@ fn a_link_opens_the_pane_at_the_agent_it_names() {
     let menu = |view: &mut AppView| {
         press(view, Key::F(10));
         press(view, Key::Char('a'));
-        press(view, Key::Enter);
         let Some(Overlay::Menu(menu)) = view.session().top_overlay() else {
             panic!("no Agent menu");
         };

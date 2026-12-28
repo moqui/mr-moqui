@@ -295,7 +295,7 @@ fn the_drawer_calls_over_http_on_postgres() {
     assert_eq!(mentions["items"], json!([]), "{mentions}");
     let labels = |client: &Client| client.get("prompts", "path=/qapps&agentId=ast-keeper").1["prompts"].to_string();
     assert!(labels(&john).contains("What is kept") && !labels(&ann).contains("What is kept"));
-    let to = |agent: &str| json!({"text": "What is kept?", "clientMessageId": format!("to-{agent}"), "agentId": agent});
+    let to = |agent: &str| json!({"text": "What is kept?", "clientMessageId": format!("to-{agent}"), "clientId": "tab-k", "agentId": agent});
     let (status, refused) = ann.post("turn", &to("ast-keeper"));
     let (unknown_status, unknown) = ann.post("turn", &to("ast-nobody"));
     assert_eq!((status, unknown_status), (404, 404), "{refused} {unknown}");
