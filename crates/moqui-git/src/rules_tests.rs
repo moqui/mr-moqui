@@ -63,7 +63,11 @@ fn a_protected_branch_takes_changes_by_its_rule() {
     // a push group's members merge; others once a rule asks for an approval; anyone where there is no group
     let main = "refs/heads/main";
     assert!(check_merger(&pushers, main, &releaser).is_ok());
-    assert!(check_merger(&pushers, main, &none).unwrap_err().contains("RELEASERS"));
+    let refused = check_merger(&pushers, main, &none).unwrap_err();
+    assert!(
+        refused.contains("only members of the group the branch rule names may merge into main"),
+        "{refused}"
+    );
     let reviewed = vec![BranchRule {
         required_approvals: 1,
         ..pushers[0].clone()
@@ -119,13 +123,16 @@ fn a_protected_path_needs_a_group_approval_of_the_current_head() {
             },
         )
     };
-    // no approval, and one of a user outside the group: refused, naming the path and the group
+    // no approval, and one of a user outside the group: refused, naming the path and that a group approves it
     let refused = check(&[]).unwrap_err();
     assert!(
         refused.starts_with("GitProtectedPath: test/journeys/Sales/Lead.desktop.transcript.txt"),
         "{refused}"
     );
-    assert!(refused.contains("RELEASE_OWNERS"), "{refused}");
+    assert!(
+        refused.ends_with("needs an approval of the head from a member of the group the branch rule names"),
+        "{refused}"
+    );
     assert!(!refused.contains("src/a.rs"), "{refused}");
     assert!(check(&[("writer".into(), "c2".into())]).is_err());
     // the owner's approval of an older head does not count, though the rule keeps stale approvals

@@ -1220,7 +1220,17 @@ fn set_repository_path(parameters: &Parameters, facade: &EntityFacade) -> Out {
 
 // ---- branch rules ----
 
-fn rule_value(rule: &BranchRule) -> Value {
+/// Whether the caller is told which user groups the branch rules of repository `id` name: who maintains it (the delete
+/// right on it, which changes its rules), and a call with authorization disabled. Anyone else who views it is told that a
+/// group is set. Every answer that has a group asks this, and only when it has one, as a refused right is recorded
+/// (docs/interfaces/Git-Hosting.md, "Branch rules").
+fn tells_groups(id: &str) -> bool {
+    ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false) || may(id, "delete")
+}
+
+/// A rule as `get#GitBranchRules` answers it; `told`: with the ids of its groups ([`tells_groups`]).
+fn rule_value(rule: &BranchRule, told: bool) -> Value {
+    let group = |group: &Option<String>| opt(group.clone().filter(|_| told));
     map([
         ("branchRuleId", Value::string(&rule.id)),
         ("refPattern", Value::string(&rule.pattern)),
@@ -1238,18 +1248,21 @@ fn rule_value(rule: &BranchRule) -> Value {
             "allowedMergeMethods",
             Value::List(rule.allowed_methods.iter().map(Value::string).collect()),
         ),
-        ("pushUserGroupId", opt(rule.push_group.clone())),
+        ("pushUserGroupId", group(&rule.push_group)),
+        ("pushGroupSet", Value::Bool(rule.push_group.is_some())),
         (
             "protectedPaths",
             Value::List(rule.protected_paths.iter().map(Value::string).collect()),
         ),
-        ("pathApproverGroupId", opt(rule.path_group.clone())),
+        ("pathApproverGroupId", group(&rule.path_group)),
+        ("pathApproverGroupSet", Value::Bool(rule.path_group.is_some())),
     ])
 }
 
 /// `get#GitBranchRules`: the branch rules of a repository that name a ref (all of them without one), and what they
 /// ask together. Out: `ruleList`, `protected`, `requireMergeRequest`, `requiredApprovals`, `dismissStaleApprovals`,
 /// `excludePusherApprovals`, `requiredStatusContexts`, `allowedMergeMethods` (empty: any), `mayPushDirectly`, `mayMerge`.
+/// A rule's groups are named to who maintains the repository ([`tells_groups`]).
 fn get_branch_rules(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some((_, id)) = viewable(parameters) else {
         return none();
@@ -1302,8 +1315,15 @@ fn get_branch_rules(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let merger = full
         .as_ref()
         .is_none_or(|full| rules::check_merger(&found, full, &rules::current_user_in).is_ok());
+    let told = found
+        .iter()
+        .any(|rule| rule.push_group.is_some() || rule.path_group.is_some())
+        && tells_groups(&id);
     Ok(out([
-        ("ruleList", Value::List(found.iter().map(rule_value).collect())),
+        (
+            "ruleList",
+            Value::List(found.iter().map(|rule| rule_value(rule, told)).collect()),
+        ),
         ("protected", Value::Bool(!found.is_empty())),
         (
             "requireMergeRequest",
@@ -2421,8 +2441,9 @@ fn user_in_group(user: &str, group: &str) -> bool {
 /// `get#MergeRequestApprovals`: for a viewer of the merge request's repository, the approvals that count toward the
 /// target's branch rules ([`counted_approvals`]; of the current head when the rules dismiss stale approvals). Out:
 /// `approvalCount`, `approverUserIdList`, `pusherUserIdList` (who approved and pushed what no other approval covers),
-/// `protectedPathRefusal`, with the files that wait for an approval as `protectedPathList` and the group that gives it as
-/// `protectedPathGroupId` (none: a maintainer of the repository).
+/// `protectedPathRefusal`, with the files that wait for an approval as `protectedPathList`, whether the rule names a group
+/// that gives it as `protectedPathGroupSet` (else a maintainer of the repository does), and that group as
+/// `protectedPathGroupId` for who is told of it ([`tells_groups`]).
 fn get_merge_request_approvals(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(mr_id) = text(parameters, "mergeRequestId") else {
         add_error("mergeRequestId is required");
@@ -2477,6 +2498,7 @@ fn get_merge_request_approvals(parameters: &Parameters, facade: &EntityFacade) -
         Err(err) => Some(err.message().to_string()),
     };
     let locked = rules::locked_paths(&found, &review);
+    let group = locked.as_ref().and_then(|locked| locked.group);
     Ok(out([
         ("approvalCount", Value::I64(approvals.counted.len() as i64)),
         (
@@ -2500,8 +2522,9 @@ fn get_merge_request_approvals(parameters: &Parameters, facade: &EntityFacade) -
         ),
         (
             "protectedPathGroupId",
-            opt(locked.and_then(|locked| locked.group.map(str::to_string))),
+            opt(group.filter(|_| tells_groups(&id)).map(str::to_string)),
         ),
+        ("protectedPathGroupSet", Value::Bool(group.is_some())),
     ]))
 }
 

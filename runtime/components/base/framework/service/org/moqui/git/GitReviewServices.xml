@@ -423,10 +423,11 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="mergeMethodEnumId"/>
             <parameter name="missingList" type="List"><description>Why it cannot merge now; empty when it can</description></parameter>
             <parameter name="protectedPathReason"><description>The one of missingList that says which protected files wait
-                for an approval and names the group that gives it, for an application that says it in words of its own;
-                empty when none waits</description></parameter>
+                for an approval and who gives it, for an application that says it in words of its own; empty when none
+                waits. It names the group to who maintains the repository only (protectedPathGroupId)</description></parameter>
             <parameter name="protectedPathList" type="List"/>
-            <parameter name="protectedPathGroupId"/>
+            <parameter name="protectedPathGroupSet" type="Boolean"><description>As get#MergeRequestApprovals'</description></parameter>
+            <parameter name="protectedPathGroupId"><description>As get#MergeRequestApprovals'</description></parameter>
             <parameter name="canEdit" type="Boolean"/>
             <parameter name="canMerge" type="Boolean"/>
         </out-parameters>
@@ -491,12 +492,15 @@ along with this software (see the LICENSE.md file). If not, see
                     'An approval of who pushed commits counts once another person approves these commits'))
                 if (approvals.protectedPathRefusal) {
                     protectedPathList = Array.from(approvals.protectedPathList || [])
+                    protectedPathGroupSet = approvals.protectedPathGroupSet === true
+                    // answered to who maintains the repository only; the others are told that the rule names one
                     protectedPathGroupId = approvals.protectedPathGroupId || null
                     const files = protectedPathList.join(', ')
                     const groupId = protectedPathGroupId
                     const group = groupId ? ec.entity.find('moqui.security.UserGroup').condition('userGroupId', groupId).useCache(true).disableAuthz().one() : null
                     protectedPathReason = !files ? ec.l10n.localize('What it changes cannot be compared with the protected files of the target')
-                        : !groupId ? ec.resource.expand('${files} needs an approval of the newest commit by a maintainer of the repository', '', {files})
+                        : !protectedPathGroupSet ? ec.resource.expand('${files} needs an approval of the newest commit by a maintainer of the repository', '', {files})
+                        : !groupId ? ec.resource.expand('${files} needs an approval of the newest commit by a member of the group the branch rule names', '', {files})
                         : ec.resource.expand('${files} needs an approval of the newest commit by a member of ${group}', '',
                             {files, group: group?.description || groupId})
                     missingList.push(protectedPathReason)
@@ -786,11 +790,14 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="approverUserIdList" type="List"/>
             <parameter name="pusherUserIdList" type="List"><description>Who approved and is not counted, for the commits
                 they pushed</description></parameter>
-            <parameter name="protectedPathRefusal"><description>GitProtectedPath: the paths and who approves; empty when
-                no protected path waits for an approval; why, when what it changes cannot be compared</description></parameter>
+            <parameter name="protectedPathRefusal"><description>GitProtectedPath: the paths and who approves (a member of
+                the rule's group, which it does not name, or a maintainer); empty when no protected path waits for an
+                approval; why, when what it changes cannot be compared</description></parameter>
             <parameter name="protectedPathList" type="List"><description>The files that wait for it</description></parameter>
-            <parameter name="protectedPathGroupId"><description>The rule's pathApproverGroupId, whose member approves
-                them; none: a maintainer of the repository</description></parameter>
+            <parameter name="protectedPathGroupSet" type="Boolean"><description>Whether the rule names a group, whose member
+                approves them; false: a maintainer of the repository</description></parameter>
+            <parameter name="protectedPathGroupId"><description>That group (pathApproverGroupId), for who maintains the
+                repository (delete) and a call with authorization disabled; empty for anyone else</description></parameter>
         </out-parameters>
     </service>
 

@@ -1105,14 +1105,17 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- Branch rules: moqui.resource.GitBranchRule, enforced by the git server and the ref services -->
     <service verb="get" noun="GitBranchRules" type="rust" location="moqui_git::service::hosting::get_branch_rules">
         <description>The branch rules of a repository that name a ref (every rule without one), and what they ask
-            together. For its viewers.</description>
+            together. For its viewers; the user groups a rule names are told to who maintains the repository (delete), and to a
+            call with authorization disabled, and anyone else is told that one is set.</description>
         <in-parameters>
             <parameter name="repositoryId" required="true"/>
             <parameter name="refName"/>
             <parameter name="refType"/>
         </in-parameters>
         <out-parameters>
-            <parameter name="ruleList" type="List"/>
+            <parameter name="ruleList" type="List"><description>Each rule by its fields, the lists of it as lists.
+                pushGroupSet and pathApproverGroupSet say whether it names a group; pushUserGroupId and pathApproverGroupId
+                which, for who maintains the repository, else empty</description></parameter>
             <parameter name="protected" type="Boolean"/>
             <parameter name="requireMergeRequest" type="Boolean"/>
             <parameter name="requiredApprovals" type="Integer"/>
@@ -1143,7 +1146,9 @@ along with this software (see the LICENSE.md file). If not, see
                 keeps what it has</description></parameter>
             <parameter name="requiredStatusContexts"/>
             <parameter name="allowedMergeMethods"/>
-            <parameter name="pushUserGroupId"/>
+            <parameter name="pushUserGroupId"><description>Only its members push directly, and merge where no rule asks for
+                an approval. A call that does not name this leaves what the rule has; an empty value takes it
+                out</description></parameter>
             <parameter name="protectedPaths"><description>Comma separated path patterns whose change needs an approval
                 of the head by a member of pathApproverGroupId, or with none by who maintains the repository (delete). A
                 call that does not name this, or pathApproverGroupId, leaves what the rule has; an empty value takes it out. They bind merge requests: with
@@ -1164,9 +1169,9 @@ along with this software (see the LICENSE.md file). If not, see
                 const fields = {repositoryId, refPattern: String(refPattern).trim(), allowForcePush: yn(allowForcePush),
                     allowDelete: yn(allowDelete), requireMergeRequest: yn(requireMergeRequest),
                     requiredApprovals: Math.max(0, requiredApprovals || 0), dismissStaleApprovals: yn(dismissStaleApprovals),
-                    requiredStatusContexts: requiredStatusContexts || null, allowedMergeMethods: methods.join(',') || null,
-                    pushUserGroupId: pushUserGroupId || null}
-                // a caller that does not know these keeps what the rule has
+                    requiredStatusContexts: requiredStatusContexts || null, allowedMergeMethods: methods.join(',') || null}
+                // a caller that does not name these keeps what the rule has
+                if (context.containsKey('pushUserGroupId')) fields.pushUserGroupId = pushUserGroupId || null
                 if (context.containsKey('protectedPaths')) fields.protectedPaths =
                     String(protectedPaths || '').split(',').map((item) => item.trim()).filter((item) => item).join(',') || null
                 if (context.containsKey('pathApproverGroupId')) fields.pathApproverGroupId = pathApproverGroupId || null

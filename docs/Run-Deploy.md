@@ -2601,6 +2601,12 @@ all types there adds `confirmDemoData=true`. Development and test instances load
   rows, and the replica then refuses that sync. A row that names one of a left-out entity which is not on the replica (an
   order its `SystemMessageRemote`, a message its `EmailServer`) still fails the sync: make those there first, or leave
   the entity that names them out of the sync.
+- The user groups of a repository's branch rule are answered, by service and REST, to who maintains the repository (the delete
+  right): `pushUserGroupId` and `pathApproverGroupId` of `get#GitBranchRules`, and `protectedPathGroupId` of a merge request
+  and its approvals. A client of anyone else reads that a group is set: `pushGroupSet`, `pathApproverGroupSet`,
+  `protectedPathGroupSet`. A refusal says that a rule names a group, not which. `store#GitBranchRule` leaves the push group of a
+  rule as it is when a call does not name `pushUserGroupId`; to take it out, pass it empty
+  ([Branch rules](interfaces/Git-Hosting.md#branch-rules)).
 - A dataset's fields and conditions of a data document made before keep no mark that the dataset added them, so the dataset
   no longer changes or removes them: edit those in Tools › Data Document.
 

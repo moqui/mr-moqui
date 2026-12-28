@@ -18,6 +18,10 @@
 //! full ref name, any other against a branch's name; `*` stands for any run of characters. Every rule that matches a
 //! ref applies: a change is refused when any of them refuses it. Writes through `git://` (a wiki save, release notes)
 //! by users with the update right pass and are logged.
+//!
+//! A refusal names no user group, whoever is refused: the push log keeps its text, which more people read than maintain
+//! the repository, and applications pass it on. The services name the groups to who maintains it
+//! (`service::hosting::tells_groups`).
 
 use moqui_lib::object::{to_plain_string, Value};
 
@@ -188,7 +192,7 @@ pub(crate) fn check_direct(
                     return Err(if rule.require_merge_request {
                         format!("protected branch: {short} changes through a merge request")
                     } else {
-                        format!("protected branch: only {group} may push to {short}")
+                        format!("protected branch: only members of the group the branch rule names may push to {short}")
                     });
                 }
                 Some(_) => {}
@@ -294,13 +298,18 @@ pub(crate) fn locked_paths<'a>(rules: &'a [BranchRule], paths: &PathReview<'a>) 
     None
 }
 
-/// Whether the protected paths that `paths` changes are approved ([`locked_paths`]). Why not, naming the paths.
+/// Whether the protected paths that `paths` changes are approved ([`locked_paths`]). Why not, naming the paths and not
+/// the group.
 pub(crate) fn check_paths(rules: &[BranchRule], paths: &PathReview) -> Result<(), String> {
     match locked_paths(rules, paths) {
         Some(locked) => Err(format!(
             "GitProtectedPath: {} needs an approval of the head from {}",
             locked.paths.join(", "),
-            locked.group.unwrap_or("a maintainer of the repository")
+            if locked.group.is_some() {
+                "a member of the group the branch rule names"
+            } else {
+                "a maintainer of the repository"
+            }
         )),
         None => Ok(()),
     }
@@ -350,17 +359,17 @@ pub(crate) fn check_merger(
     if rules.iter().any(|rule| rule.required_approvals >= 1) {
         return Ok(());
     }
-    match rules
+    let kept_out = rules
         .iter()
         .filter_map(|rule| rule.push_group.as_deref())
-        .find(|group| !in_group(group))
-    {
-        Some(group) => Err(format!(
-            "protected branch: only {group} may merge into {}, as its rules ask for no approval",
+        .any(|group| !in_group(group));
+    if kept_out {
+        return Err(format!(
+            "protected branch: only members of the group the branch rule names may merge into {}, as its rules ask for no approval",
             super::browse::short_name(ref_name)
-        )),
-        None => Ok(()),
+        ));
     }
+    Ok(())
 }
 
 /// Whether the current user is in `group`; a failure to read the memberships reads as no.

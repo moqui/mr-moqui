@@ -775,17 +775,27 @@ files: a merge request that changes a file one names, from its merge base to its
 its current head by a member of that group. With no group who maintains the repository approves it: a user with the
 delete right on it, the right that changes the branch rules, decided as that user now. The approval is a counted one, so
 never its author's, and one of an older head never counts for it, whatever `dismissStaleApprovals` says. The refusal
-names the files and the group, or a maintainer of the repository (`GitProtectedPath: merge request !3 cannot merge yet:
-test/journeys/Sales/Lead.txt needs an approval of the head from RELEASE_OWNERS`); `get#MergeRequestApprovals` answers it
-as `protectedPathRefusal`, and `get#MergeRequest` lists it in `missingList` (also as `protectedPathReason`, with
-`protectedPathList` and `protectedPathGroupId`, for an application that does not name the group to its readers). The
-files are compared twice: the merge request's, and what the merge would write on the target, whatever its method. The
-lock is of merge requests: a member of `pushUserGroupId`, with neither that nor `requireMergeRequest` anyone with the
-update right, `merge#GitRefs` and `commit#GitFiles` by such a user, and a write through `git://` change these files with
-no approval, so set `requireMergeRequest` beside it, and a `pushUserGroupId` only of people who may
-(`store#GitBranchRule` says so when `requireMergeRequest` is off). Give the group only the people who approve such a
-change: no agent, CI or bot account; and name one where such an account has the delete right.
-The git server enforces them before a pushed ref moves (the refusal shows on the client, `protected branch: main changes
+names the files and who approves (`GitProtectedPath: merge request !3 cannot merge yet: test/journeys/Sales/Lead.txt
+needs an approval of the head from a member of the group the branch rule names`, or `from a maintainer of the
+repository`); `get#MergeRequestApprovals` answers it as `protectedPathRefusal`, and `get#MergeRequest` lists it in
+`missingList` (also as `protectedPathReason`, with `protectedPathList` and `protectedPathGroupSet`, for an application
+that says it in words of its own). The files are compared twice: the merge request's, and what the merge would write on
+the target, whatever its method. The lock is of merge requests: a member of `pushUserGroupId`, with neither that nor
+`requireMergeRequest` anyone with the update right, `merge#GitRefs` and `commit#GitFiles` by such a user, and a write
+through `git://` change these files with no approval, so set `requireMergeRequest` beside it, and a `pushUserGroupId`
+only of people who may (`store#GitBranchRule` says so when `requireMergeRequest` is off). Give the group only the
+people who approve such a change: no agent, CI or bot account; and name one where such an account has the delete
+right.
+
+Which groups a rule names is told to who maintains the repository (the delete right) and to a call with authorization
+disabled: `pushUserGroupId` and `pathApproverGroupId` of a rule in `get#GitBranchRules`, `protectedPathGroupId` in
+`get#MergeRequestApprovals` and `get#MergeRequest`, whose `protectedPathReason` then has the group's description. Anyone
+else who may view the repository gets these empty and is told that a group is set: `pushGroupSet` and
+`pathApproverGroupSet` of a rule, `protectedPathGroupSet`. The text of a refusal names no group, whoever is refused: the
+push log keeps it. `store#GitBranchRule` leaves `pushUserGroupId`, `protectedPaths` and `pathApproverGroupId` of a rule as
+they are when a call does not name them; an empty value takes them out.
+
+The git server enforces the rules before a pushed ref moves (the refusal shows on the client, `protected branch: main changes
 through a merge request`), and so do the ref services: they are built in, not a gitECA rule a component could remove.
 Every rule that names a ref applies. A write through `git://` (a wiki save, release notes) by a user with the update
 right passes and is logged. `store#`, `delete#GitBranchRule` and `get#GitBranchRules` (what the rules of a ref ask
@@ -1285,7 +1295,8 @@ signed-in user (`MOQUI_API_GIT`, `MOQUI_API_HOSTING` in `ToolsSecurityData.xml`)
 repository's rights as they do without REST, so an access token (a login key) reaches what its account may; a
 repository the caller may not view answers as one that is not there. Merge requests and pipeline runs are named by
 their numbers in the repository (`!3`, run 12); the services behind them are `org.moqui.git.GitRestServices`, which
-call `GitServices`, `GitReviewServices` and `GitCiServices`.
+call `GitServices`, `GitReviewServices` and `GitCiServices`. The user groups of a branch rule are answered as
+[Branch rules](#branch-rules) says: to who maintains the repository, and to others that one is set.
 
 | Path under `/rest/s1/moqui` | Methods | Service |
 |---|---|---|
