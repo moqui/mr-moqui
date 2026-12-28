@@ -343,6 +343,9 @@ fn an_open_document_text_keeps_its_structure() {
         <draw:frame><draw:text-box><text:p>In the box</text:p></draw:text-box></draw:frame>here<office:annotation><text:p>why</text:p></office:annotation></text:p>
         <text:p><draw:a xlink:href="https://x.example/p"><draw:frame><draw:image xlink:href="Pictures/a.svg"/><draw:image
         xlink:href="Pictures/0123456789abcdef0123456789abcdef.png"><text:p/></draw:image><svg:title>T</svg:title><svg:desc>A map</svg:desc></draw:frame></draw:a></text:p>
+        <text:p>Of <text:title>Our terms</text:title><draw:g><svg:title>G</svg:title><draw:measure><svg:desc>M</svg:desc><text:p><text:measure
+        text:kind="value">5 cm</text:measure></text:p></draw:measure></draw:g><draw:frame><draw:text-box><text:p>by <text:title>Our
+        terms</text:title></text:p></draw:text-box><svg:title>Box</svg:title></draw:frame></text:p>
         <text:p>So <draw:frame><draw:object xlink:href="./Object 1"/><draw:image xlink:href="./ObjectReplacements/Object 1"/></draw:frame></text:p>
         <draw:frame><draw:object xlink:href="./Object 2"/><draw:image xlink:href="./ObjectReplacements/Object 2"/></draw:frame></office:text>"##;
     let math =
@@ -364,7 +367,7 @@ fn an_open_document_text_keeps_its_structure() {
             "# Our terms\n\n## Money\n\n## More\n\nA **bold** ~~*not*~~ & [there](https://x.example/) here  \n`x = 1`\n\n\
              2. two\n\n   more\n   - point\n     1. letter\n3. three\n\nBetween\n\n9. nine\n\nAnd\n\n- deep\n\n4. four\n\n\
              ```\nif x {{\n    y\n```\n\n| wide |{0}\n|{1}\n| a | a |{2}\n| a | a |{2}\n| tall |{0}\n\n\
-             Noted\\[1\\] here\n\nIn the box\n\n[![A map](_attachments/picture.png)](https://x.example/p)\n\nSo a over 2\n\n\
+             Noted\\[1\\] here\n\nIn the box\n\n[![A map](_attachments/picture.png)](https://x.example/p)\n\nOf Our terms\n\n5 cm\n\nby Our terms\n\nSo a over 2\n\n\
              ---\n\n1. See it\n",
             "  |".repeat(10),
             " --- |".repeat(11),

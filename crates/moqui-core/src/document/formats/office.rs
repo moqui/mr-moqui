@@ -21,6 +21,7 @@ use super::{
 };
 use quick_xml::{
     events::{BytesStart, Event},
+    name::QName,
     Reader, XmlVersion,
 };
 use std::borrow::Cow;
@@ -55,6 +56,15 @@ impl Dialect {
             Ok(())
         } else {
             Err("malformed")
+        }
+    }
+
+    /// What a tag is called without its prefix. OpenDocument has some names twice, one a drawing's and one a field's in the
+    /// text: `svg:title` and `text:title`, `draw:measure` and `text:measure`. Of these one keeps its prefix.
+    fn name(self, tag: QName<'_>) -> &str {
+        match tag.into_inner() {
+            name @ ("svg:title" | "svg:desc" | "text:measure") if self == Self::Office => name,
+            _ => tag.local_name().into_inner(),
         }
     }
 
@@ -158,11 +168,11 @@ pub(super) fn walk(data: &[u8], dialect: Dialect, doc: &Document, mut visit: imp
                 if depth > 128 {
                     return Err("limit");
                 }
-                visit(Item::Start(tag.local_name().as_ref(), &attrs(&tag, dialect)?))?;
+                visit(Item::Start(dialect.name(tag.name()), &attrs(&tag, dialect)?))?;
             }
             Event::End(tag) => {
                 depth = depth.checked_sub(1).ok_or("malformed")?;
-                visit(Item::End(tag.local_name().as_ref()))?;
+                visit(Item::End(dialect.name(tag.name())))?;
             }
             Event::Text(text) => visit(Item::Text(&text))?,
             Event::CData(text) => visit(Item::Text(&text))?,

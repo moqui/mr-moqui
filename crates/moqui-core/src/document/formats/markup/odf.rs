@@ -195,6 +195,7 @@ struct Story {
 /// A frame that is open. Of what it has the pictures are the last resort: one may stand for the table beside it.
 #[derive(Default)]
 struct Frame {
+    depth: usize,
     title: String,
     description: String,
     /// Whether it is the place of a slide's title.
@@ -408,12 +409,14 @@ impl Reader<'_, '_> {
             }
             "notes" => self.spoken = Some((self.depth, false)),
             "frame" => self.frames.push(Frame {
+                depth: self.depth,
                 shown_before: self.shown,
                 is_title: value("presentation:class") == Some("title"),
                 ..Frame::default()
             }),
-            "title" | "desc" => match self.frames.last_mut() {
-                Some(frame) => frame.reads = Some(name == "title"),
+            // the frame's own, not that of a shape or a group in it
+            "svg:title" | "svg:desc" => match self.frames.last_mut().filter(|frame| frame.depth + 1 == self.depth) {
+                Some(frame) => frame.reads = Some(name == "svg:title"),
                 None => self.skip_this(),
             },
             "image" => {
@@ -482,7 +485,7 @@ impl Reader<'_, '_> {
                     None => story.html.append(ended.html)?,
                 }
             }
-            "title" | "desc" => {
+            "svg:title" | "svg:desc" => {
                 if let Some(frame) = self.frames.last_mut() {
                     frame.reads = None;
                 }
