@@ -590,7 +590,9 @@ With `media-server@cascade-enabled` (off by default; set it on every node) a cal
 - **Calls across nodes merge** (`merge#Calls`): without cascading they are refused (`differentNodes`).
 
 The relay link uses the media ports of both nodes (`media-server@port`): the leg node sends from its port to the origin's
-public address, so the nodes must reach each other's media port. It carries no TCP or TURN fallback and does not share
+public address, so the nodes must reach each other's media port. Two nodes have as many links as rooms they share, all on
+those two ports, so each datagram of a link starts with a byte that nothing else on the port has (0xF0) and the link's id
+(8 bytes): it goes to that link, and never by its address to another or to a leg. It carries no TCP or TURN fallback and does not share
 out a bandwidth estimate: the link between servers is not a browser's last mile.
 
 The choice of one peer per room and leg node, beside one peer for every pair of legs or a single link per node pair:
@@ -672,8 +674,8 @@ between the edge node and a local media node is later work.
   node, and a recording made on the edge node whose segments reach the local node. About 6 seconds.
 - `cargo test -p moqui-rtc`: the media gate on an in-memory network with simulated time. It covers two and five parties,
   simulcast layers following the bandwidth estimate, audio only below the floor, renegotiation both ways and glare, ICE
-  restart, ICE-TCP, generations, media taken out and put in, and whose the
-  datagrams from an address are (`sfu::address_tests`: checks with a forged source, a phone that moves, too many addresses).
+  restart, ICE-TCP, generations, media taken out and put in, and whose the datagrams from an address are
+  (`sfu::address_tests`: checks with a forged source, a phone that moves, too many addresses).
 - `cargo test -p moqui-rtc --lib voices`, `cargo test -p moqui-host --lib -- room:: place_voices` and `cargo test -p moqui-host --test it notws_room`: the voices of a
   place: who is sent whose on the in-memory network, who may sound where, and two pages that talk over a real server until one blocks the other.
 - `cargo test -p moqui-host --test it rtc::`: a direct call on a real server, with str0m peers on loopback UDP signaling
@@ -688,7 +690,8 @@ between the edge node and a local media node is later work.
   provider keeps out (the example gallery's); `--spec SipDevice` rings a phone registered with another node.
   `./moq test mr-boss --spec CallTarget`: IronStone's provider, another organization's user refused with the same calls
   that reach a user of a shared party. `--spec CallCaptions` logs the captions notice per leg, a late joiner's too.
-- `cargo test -p moqui-rtc sfu::relay_tests`: two SFUs on the in-memory network: media both ways over one link, a track
+- `cargo test -p moqui-rtc sfu::relay_tests`: two SFUs on the in-memory network: media both ways over one link, many
+  rooms linked between the same two nodes, a link taking only its own datagrams, a track
   crossing once in the layers up to the highest wanted (a layer change at the leg node, nothing wanted), a leg node's
   tracks reaching the origin's taps in every layer, the caps refusing a link, a lost link reported and replaced (an old
   link's message dropped), the link closed when the leg node's last leg leaves or the room ends, an audio-only tap
@@ -696,7 +699,7 @@ between the edge node and a local media node is later work.
   unreachable.
 - `cargo test -p moqui-host --test it rtc::cascade`: two servers of one cluster on one test database, the second in a
   child process of the test binary (the media driver and the socket bindings are process globals, and its loss is a real
-  kill): media both ways between a leg on each, their hands in one order, a layer change at the leg node, and the leg node lost ending only its
+  kill): media both ways between a leg on each, another call on the same two nodes meanwhile, their hands in one order, a layer change at the leg node, and the leg node lost ending only its
   leg.
 - `cargo test -p moqui-host --lib rtc::captions`: captions with a fake transcriber on simulated time: speaker and chunk
   order with answers out of order, a timeout, backpressure with its gap, silence making nothing, and a provider that

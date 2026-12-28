@@ -865,7 +865,8 @@ fn the_calls_keep_their_addresses() {
 }
 
 /// However many voices of places come, those of a call are taken as ever: a line's datagrams are not looked for among the calls'
-/// legs, what waits for the voices' thread is bounded, and a check that is a leg's is the leg's from whatever address.
+/// legs, what waits for the voices' thread is bounded, and a check that is a leg's is the leg's from whatever address, as a link's
+/// datagrams are the calls'.
 #[test]
 fn a_flood_of_voices_leaves_a_calls_datagrams_alone() {
     let ctx = ExecutionContextFactory::test_context();
@@ -904,6 +905,12 @@ fn a_flood_of_voices_leaves_a_calls_datagrams_alone() {
         (taken(&d), d.voices.counts_for_test().1),
         (2, 3_040),
         "its check from a line's address"
+    );
+    d.udp_datagram(page, public, &[0xf0; 60]);
+    assert_eq!(
+        (taken(&d), d.voices.counts_for_test().1),
+        (3, 3_040),
+        "nor is what a link to another node carries a line's"
     );
 }
 

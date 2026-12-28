@@ -18,6 +18,9 @@
 //! full ICE, the controlling side, which offers first. The offers, answers and the rest go between the nodes as
 //! [`RelayMessage`]s, which the caller carries (the host by the cluster's send to one node).
 //!
+//! - Two nodes have one media port each for all the rooms they share, so a datagram of a link does not say by its addresses
+//!   which it is of. It starts with that link's id ([`tagged`]), and goes to that link's peer alone, whose ICE session, DTLS
+//!   and SRTP decide on it as on any. What has no such start is never a link's, wherever it comes from.
 //! - Each side sends the other every track of the room it has that did not come from that side: its legs', its injected
 //!   sources', and at the origin the other leg nodes'. So the origin sees every leg (its taps: recording, captions, the
 //!   SIP mix), and each leg node every leg the origin has.
@@ -122,6 +125,32 @@ impl RelayMessage {
             | RelayMessage::Refused { link, .. } => *link,
         }
     }
+}
+
+/// How a datagram of a link starts, before the link's id: no protocol on a media port has this first byte (RFC 7983).
+const LINK_BYTE: u8 = 0xf0;
+/// The length of what goes before a link's datagram.
+const LINK_TAG: usize = 1 + size_of::<u64>();
+
+/// Whether a datagram says that it is of a link between two media nodes.
+#[must_use]
+pub fn is_of_link(data: &[u8]) -> bool {
+    data.first() == Some(&LINK_BYTE)
+}
+
+/// A datagram of a link, as it goes to the other node.
+pub(super) fn tagged(link: u64, contents: &[u8]) -> Vec<u8> {
+    let mut datagram = Vec::with_capacity(LINK_TAG + contents.len());
+    datagram.push(LINK_BYTE);
+    datagram.extend_from_slice(&link.to_be_bytes());
+    datagram.extend_from_slice(contents);
+    datagram
+}
+
+/// The link a datagram of the other node says it is of, and what it is without that.
+pub(super) fn untagged(datagram: &[u8]) -> Option<(u64, &[u8])> {
+    let (link, contents) = datagram.strip_prefix(&[LINK_BYTE])?.split_first_chunk()?;
+    Some((u64::from_be_bytes(*link), contents))
 }
 
 /// How long a node remembers a room that ended, or the origin of a room it was a leg node of, to drop late relay
@@ -433,6 +462,7 @@ impl Sfu {
         }
         self.peers.insert(id, peer);
         self.relays.insert((room.clone(), node.into()), id);
+        self.links.insert(link, id);
         self.touch_all();
         self.drive(now);
         id
@@ -500,6 +530,7 @@ impl Sfu {
         peer.rtc.disconnect();
         let Some(relay) = peer.relay.take() else { return };
         self.relays.remove(&(peer.key.room.clone(), relay.node.clone()));
+        self.links.remove(&relay.link);
         // a link that failed before it ever connected: the nodes do not reach each other's media ports
         let reason = if reason == "lost" && !relay.connected {
             "unreachable"

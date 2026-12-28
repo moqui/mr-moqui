@@ -51,7 +51,9 @@ use std::time::{Duration, Instant};
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::notify::{TopicMessage, RTC_SIGNAL};
 use moqui_lib::object::Value;
-use moqui_rtc::{Layer, LegKey, Proto, RelayMessage, RelayRole, Sfu, SfuConfig, SfuError, SfuEvent, SfuOutput, Source};
+use moqui_rtc::{
+    is_of_link, Layer, LegKey, Proto, RelayMessage, RelayRole, Sfu, SfuConfig, SfuError, SfuEvent, SfuOutput, Source,
+};
 use serde_json::{json, Value as Json};
 
 use super::media::Media;
@@ -430,6 +432,11 @@ pub(super) fn run(
 impl Driver<'_> {
     fn udp_datagram(&mut self, source: SocketAddr, public: SocketAddr, data: &[u8]) {
         let now = Instant::now();
+        // of a link to another media node, wherever it comes from: never a leg's nor a voice's
+        if is_of_link(data) {
+            self.sfu.handle_receive(now, Proto::Udp, source, public, data);
+            return;
+        }
         let is_voice = self.voices.knows(Proto::Udp, source, data);
         if is_voice || !self.sfu.handle_receive(now, Proto::Udp, source, public, data) {
             self.voices.datagram(source, !self.of_calls.has(source, now), data);

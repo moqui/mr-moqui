@@ -362,6 +362,11 @@ impl Net {
         self.join_in(room, leg, false, Protocol::Udp, 0)
     }
 
+    /// A client that joins `room` at the leg node.
+    pub fn join_room_leg_node(&mut self, room: &str, leg: &str) -> usize {
+        self.join_in(room, leg, false, Protocol::Udp, 1)
+    }
+
     fn join_at(&mut self, leg: &str, simulcast: bool, proto: Protocol, node: usize) -> usize {
         self.join_in(ROOM, leg, simulcast, proto, node)
     }
@@ -584,6 +589,13 @@ impl Net {
     pub fn forge(&mut self, source: SocketAddr, contents: &[u8]) -> bool {
         self.sfu
             .handle_receive(self.now, Proto::Udp, source, self.sfu_addr, contents)
+    }
+
+    /// The datagrams on their way to the origin from the leg node.
+    pub fn sent_by_leg_node(&self) -> Vec<Vec<u8>> {
+        let node = self.leg_node().addr;
+        let sent = self.to_sfu.iter().filter(|p| p.source == node);
+        sent.map(|p| p.contents.clone()).collect()
     }
 
     pub fn received(&self, at: &str, from: &str, kind: MediaKind) -> usize {

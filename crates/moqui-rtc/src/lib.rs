@@ -46,8 +46,8 @@ pub mod voices;
 mod voices_tests;
 
 pub use sfu::{
-    Layer, LegKey, Proto, RelayMessage, RelayRole, Sfu, SfuConfig, SfuError, SfuEvent, SfuOutput, SfuStats, Source,
-    TapId, Transmit,
+    is_of_link, Layer, LegKey, Proto, RelayMessage, RelayRole, Sfu, SfuConfig, SfuError, SfuEvent, SfuOutput, SfuStats,
+    Source, TapId, Transmit,
 };
 pub use voices::{
     checked_name, is_check, VoiceLine, VoiceState, Voices, VoicesError, VoicesEvent, VoicesKnown, VoicesOutput,

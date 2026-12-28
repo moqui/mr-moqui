@@ -17,11 +17,11 @@
 //! and send it with somebody else's address as its source, so:
 //!
 //! - An address is learned only from a check, for the leg the check names.
-//! - It is the leg's whose check came from it first, until none came for [`HELD_FOR`]. A link to another media node takes it
-//!   from a leg at once: the nodes' addresses are known beforehand, and no browser is at one.
+//! - It is the leg's whose check came from it first, until none came for [`HELD_FOR`].
 //! - A few are kept of each leg ([`HELD_MOST`]), and a leg checked from too many ends ([`CHECKED_MOST`]).
 //!
-//! A phone that changes networks is checked from its new address, which it then has besides the old one.
+//! A phone that changes networks is checked from its new address, which it then has besides the old one. The links to other
+//! media nodes have no part in this: their datagrams say which link they are of ([`super::relay`]).
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
@@ -81,14 +81,14 @@ impl Addresses {
         }
     }
 
-    /// A check for `peer` came from this address. `outranks` when it takes the address from whoever has it.
-    pub(super) fn learn(&mut self, from: Address, peer: PeerId, outranks: bool, now: Instant) -> Learned {
+    /// A check for `peer` came from this address.
+    pub(super) fn learn(&mut self, from: Address, peer: PeerId, now: Instant) -> Learned {
         if let Some(holder) = self.holders.get_mut(&from) {
             if holder.peer == peer {
                 (holder.checked, holder.heard) = (now, now);
                 return Learned::Own;
             }
-            if !outranks && now.saturating_duration_since(holder.checked) < HELD_FOR {
+            if now.saturating_duration_since(holder.checked) < HELD_FOR {
                 return Learned::Anothers;
             }
         }

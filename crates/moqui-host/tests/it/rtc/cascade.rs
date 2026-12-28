@@ -282,12 +282,16 @@ fn a_call_on_two_nodes_carries_media_both_ways_and_changes_a_layer_at_the_leg_no
     let origin = moqui_core::cluster::instance_id(&factory).unwrap();
     assert_ne!(origin, leg_node.node);
 
-    let (call_id, legs) = {
+    let ((call_id, legs), (other_id, other_legs)) = {
         let context = factory.new_context();
         let _entered = context.enter();
         wait_for_nodes(&[&origin, &leg_node.node]);
         let callee = create_user("cascade.callee");
-        start_call(&origin, &[&callee])
+        let near = create_user("cascade.near");
+        let far = create_user("cascade.far");
+        // of the other call these two alone have media
+        let other = start_call(&origin, &[&near, &far]);
+        (start_call(&origin, &[&callee]), other)
     };
     let (caller_leg, callee_leg) = (legs[0].clone(), legs[1].clone());
 
@@ -394,6 +398,30 @@ fn a_call_on_two_nodes_carries_media_both_ways_and_changes_a_layer_at_the_leg_no
         .frames
         .iter()
         .any(|f| f["rtc"] == json!("layer") && f["publisher"] == json!(caller_leg) && f["layer"] == json!("low")));
+
+    // another call on the same two nodes, while the first goes on: its link is one of its own
+    let near_cookie = crate::common::sign_in(http, "cascade.near", PASSWORD);
+    let far_cookie = crate::common::sign_in(leg_node.http, "cascade.far", PASSWORD);
+    factory.flush_sessions().unwrap();
+    let mut near = Peer::new(open_socket(http, &near_cookie), &other_id, &other_legs[1]);
+    let mut far = Peer::new(open_socket(leg_node.http, &far_cookie), &other_id, &other_legs[2]);
+    near.join();
+    far.join();
+    let before = [john.received, callee.received];
+    let flowed = run_until(
+        &mut [&mut near, &mut far, &mut john, &mut callee],
+        Duration::from_secs(10),
+        |p| {
+            let first_goes_on = p[2].received >= before[0] + 20 && p[3].received >= before[1] + 20;
+            p[0].received >= 20 && p[1].received >= 20 && first_goes_on
+        },
+    );
+    assert!(
+        flowed,
+        "both calls over the same two nodes: {} {}; frames {:?} {:?}",
+        near.received, far.received, near.frames, far.frames
+    );
+    drop((near, far));
     drop(callee);
     drop(john);
     drop(leg_node);

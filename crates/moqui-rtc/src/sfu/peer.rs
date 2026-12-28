@@ -32,7 +32,7 @@ use str0m::media::{
 };
 use str0m::{Event, IceConnectionState, Input, Output, Rtc, RtcError};
 
-use super::relay::{Relay, RelayMessage, RelayTrack};
+use super::relay::{tagged, Relay, RelayMessage, RelayTrack};
 use super::{Layer, LegKey, PeerId, Proto, SfuConfig, SfuError, SfuEvent, SfuOutput, Source, Transmit};
 use crate::allowance::Allowance;
 use crate::tap::Kind;
@@ -488,7 +488,10 @@ impl Peer {
                     proto: Proto::from_protocol(t.proto),
                     source: t.source,
                     destination: t.destination,
-                    contents: t.contents.into(),
+                    contents: match &self.relay {
+                        Some(relay) => tagged(relay.link, &t.contents),
+                        None => t.contents.into(),
+                    },
                 })),
                 Ok(Output::Event(e)) => self.handle_event(e, config, now, out, propagated),
                 // an ended leg is seen as the loop starts again

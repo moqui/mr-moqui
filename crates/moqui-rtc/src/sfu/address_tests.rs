@@ -150,9 +150,9 @@ fn a_leg_that_moves_keeps_its_call_and_frees_what_it_left() {
 }
 
 /// Where another media node is can be known before it links a room to this one: a leg that has its address by a forged
-/// check, again and again, does not keep the link from connecting.
+/// check, again and again, does not keep the link from connecting, as a link's datagrams do not go by their address.
 #[test]
-fn a_link_takes_its_node_s_address_from_a_leg() {
+fn a_leg_with_a_node_s_address_leaves_its_link_alone() {
     let mut net = Net::with_leg_node(SfuConfig::default());
     net.join("A", false);
     net.join("M", false);
@@ -169,7 +169,7 @@ fn a_link_takes_its_node_s_address_from_a_leg() {
         net.run(ms(100));
         forge(&mut net);
     }
-    assert!(!has(&net, "M", node));
+    assert!(has(&net, "M", node));
     assert!(net.events.iter().any(|e| matches!(e, SfuEvent::RelayUp { .. })));
     assert!(net.received("A", "L", MediaKind::Audio) > 50);
     assert!(net.received("L", "A", MediaKind::Audio) > 50);
