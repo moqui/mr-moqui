@@ -471,15 +471,15 @@ fn records(index: &str, service: &str, version: Option<&str>, from: i64, thru: i
     Query::all(all)
 }
 
-/// A sender is a record's `moqui.deletion.id`, else its `user.id`, else its `service.instance.id`: the distinct
-/// count of each, over the records without the one before.
+/// A sender is a record's `user.id`, else its `moqui.deletion.id`, else its `service.instance.id`: the distinct count of
+/// each, over the records without the one before. So a person is one sender in every browser and after a new token.
 fn sender_aggs() -> serde_json::Value {
     json!({
-        "token": {"filter": {"exists": {"field": "moqui.deletion.id"}},
-                  "aggs": {"n": {"count_distinct": {"field": "moqui.deletion.id"}}}},
-        "user": {"filter": {"bool": {"must": [{"exists": {"field": "user.id"}}],
-                                     "must_not": [{"exists": {"field": "moqui.deletion.id"}}]}},
+        "user": {"filter": {"exists": {"field": "user.id"}},
                  "aggs": {"n": {"count_distinct": {"field": "user.id"}}}},
+        "token": {"filter": {"bool": {"must": [{"exists": {"field": "moqui.deletion.id"}}],
+                                      "must_not": [{"exists": {"field": "user.id"}}]}},
+                  "aggs": {"n": {"count_distinct": {"field": "moqui.deletion.id"}}}},
         "instance": {"filter": {"bool": {"must": [{"exists": {"field": "service.instance.id"}}],
                                          "must_not": [{"exists": {"field": "moqui.deletion.id"}},
                                                       {"exists": {"field": "user.id"}}]}},
@@ -488,7 +488,7 @@ fn sender_aggs() -> serde_json::Value {
 }
 
 fn senders(bucket: &moqui_lib::object::ValueMap) -> u64 {
-    ["token", "user", "instance"]
+    ["user", "token", "instance"]
         .iter()
         .map(|name| match bucket.get(*name) {
             Some(Value::Map(filter)) => count_of(filter.get("n")),
@@ -839,6 +839,10 @@ pub(super) fn detect(
     now: i64,
     pass: &mut Pass,
 ) -> BTreeSet<String> {
+    // most servers collect none: nothing of a client is searched for, and nothing it sent before is compared
+    if moqui_core::telemetry::client::ceiling(ec.factory()) == moqui_core::telemetry::client::Level::Off {
+        return BTreeSet::new();
+    }
     let versions = match active_versions(search, now - settings.client.window, now) {
         Ok(versions) => versions,
         Err(error) => {

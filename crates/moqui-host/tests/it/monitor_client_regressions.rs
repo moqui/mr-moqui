@@ -130,7 +130,7 @@ fn client_regressions_open_resolve_and_reopen_client_incidents() {
             ),
             (
                 "components/addon/client-regression-fixture/MoquiConf.xml",
-                r#"<moqui-conf><telemetry><regressions client-window-hours="2" resolve-minutes="600"/></telemetry></moqui-conf>"#,
+                r#"<moqui-conf><telemetry><client level="interaction"/><regressions client-window-hours="2" resolve-minutes="600"/></telemetry></moqui-conf>"#,
             ),
         ],
     );
