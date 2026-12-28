@@ -48,7 +48,7 @@
         of(convo) {
             if (convo.conversationId) return convo.privacy || { on: false, offered: false };
             const agents = (S().bootstrap && S().bootstrap.agents) || [];
-            const agent = agents.find((one) => one.agentId === (convo.agentId || S().agentId)) || agents[0];
+            const agent = agents.find((one) => one.agentId === (convo.agentId || S().agentId)) || assist.firstAgent(agents);
             return Object.assign({ on: !!convo.privateNew, offered: !!(agent && agent.private) }, agent && agent.private);
         },
         // the days from now, before a message is sent

@@ -773,3 +773,50 @@ test("in a conversation the server hears of private at once; a refusal, another 
     await settle();
     assert.equal($("#m-assist-private"), null, "a worker's goes by its manager's");
 });
+
+test("openAt: a page's button opens an agent the picker does not show, its text after what was typed, its state with the first turn alone, and sends nothing", async () => {
+    const HELPER = { agentId: "helper", name: "Helper", listed: false, modes: [] };
+    await open(ASSIST, HELPER);
+    assert.equal($(".m-assist-agent"), null, "one agent to pick is no choice");
+    assist.closeDrawer();
+    s.draft = "My own words";
+    // not offered to this user, or Assist off: nothing changes, and no other agent takes its place
+    assert.equal(assist.openAt("missing", { text: "Hello" }), false);
+    s.available = false;
+    assert.equal(assist.openAt("helper", { text: "Hello" }), false);
+    s.available = true;
+    assert.deepEqual([s.agentId, s.draft, s.open], ["assist", "My own words", false]);
+
+    assert.equal(assist.openAt("helper", { text: "What waits here?", state: { station: "Dock 3" } }), true);
+    await settle();
+    assert.ok($(".m-assist-agent"), "while it is the current one it is in the picker");
+    assert.deepEqual([s.agentId, s.draft, s.open], ["helper", "My own words What waits here?", true]);
+    assert.equal(made("turn").length, 0, "the user sends it");
+    // again, in the empty conversation of that agent: the same one, with the new state
+    const key = s.convo.key;
+    s.draft = "";
+    assert.equal(assist.openAt("helper", { text: "And there?", state: { station: "Dock 4", password: "x" } }), true);
+    assert.equal(s.convo.key, key);
+    assert.equal(s.draft, "And there?");
+
+    answers.turn = () => ({ conversationId: "C9", runId: "R9", state: "TASK_STATE_WORKING" });
+    await assist.send(s.draft, true);
+    await assist.send("Go on", true);
+    const turns = made("turn");
+    assert.equal(turns[0].agentId, "helper");
+    assert.deepEqual(turns[0].state.state, { station: "Dock 4" });
+    assert.equal(turns[1].state.state, undefined, "the page says its own from then on");
+    // a conversation with something in it is left as it is: a new one begins
+    s.draft = "";
+    assert.equal(assist.openAt("helper"), true);
+    assert.equal(s.convo.conversationId, null);
+    assert.equal(s.draft, "");
+    assist.newConversation();
+});
+
+test("an agent reached by its name only is no agent a tab starts with, whatever page it is on", () => {
+    const agents = [{ agentId: "a", listed: false, startPath: "/apps/dev" }, { agentId: "b", startPath: "/apps" }];
+    assert.equal(assist.firstAgent(agents).agentId, "b");
+    assert.equal(assist.firstAgent(agents.slice(0, 1)), null);
+    assert.equal(assist.agentForPath(agents, "/qapps/dev/Workspace"), null);
+});

@@ -1699,10 +1699,12 @@
     // A page's editor for the page state (plans/archive/design-dev-aide.md 13.4): a function answering { root, path, language, view,
     // unsaved, element, line, selection, problems, artifact }, set by the dev-aide's Workspace while it is the page.
     assist.editorState = null;
+    // The first agent of the picker's: one reached by its name only (listed false) is never what a tab starts with.
+    assist.firstAgent = (agents) => (agents || []).find((agent) => agent.listed !== false) || null;
     // The agent whose startPath (other than /apps) the page is under, the longest first: the dev agent on Dev AIDE's pages.
     assist.agentForPath = (agents, path) => {
         const page = String(path || "").replace(/^\/qapps(\/|$)/, "/apps$1");
-        const found = (agents || []).filter((agent) => agent.startPath && agent.startPath !== "/apps" && agent.startPath !== "/"
+        const found = (agents || []).filter((agent) => agent.listed !== false && agent.startPath && agent.startPath !== "/apps" && agent.startPath !== "/"
             && (page === agent.startPath || page.indexOf(agent.startPath + "/") === 0)).sort((a, b) => b.startPath.length - a.startPath.length);
         return found.length ? found[0].agentId : null;
     };
@@ -1878,7 +1880,7 @@
                 // an agent picked already (the picker, a page action) stays; else the page's (its startPath), else the default
                 const page = assist.vm && assist.vm.screenContext ? assist.vm.screenContext.path : (root.location ? root.location.pathname : "");
                 const picked = S().agentId && json.agents.some((agent) => agent.agentId === S().agentId) ? S().agentId : null;
-                S().agentId = picked || assist.agentForPath(json.agents, page) || json.defaultAgentId || json.agents[0].agentId;
+                S().agentId = picked || assist.agentForPath(json.agents, page) || json.defaultAgentId || (assist.firstAgent(json.agents) || {}).agentId || null;
                 const wanted = assist.wantedConversation();
                 // floated when the page was left (localStorage, per device): a float again, shown or hidden as it was (§10.9)
                 if (moqui.floats && moqui.floats.wasFloated("assist", "")) assist.undock(true);
@@ -2056,6 +2058,24 @@
         ask(text, typed) {
             assist.openDrawer(true);
             if (String(text || "").trim()) assist.send(String(text), typed);
+        },
+        // Open Assist at an agent, for a page's own button: a new conversation with it (the current one when nothing is in it and
+        // it is that agent's already), with `text` in the composer as a suggested prompt has it, after what the user typed.
+        // `state` ({name: text}) goes with the page's state for the first turn. Sends nothing. False, with nothing changed, when
+        // Assist is off or the user is not offered the agent: never another agent in its place.
+        openAt(agentId, options) {
+            const agents = (S().bootstrap && S().bootstrap.agents) || [];
+            if (!S().available || !agentId || !agents.some((agent) => agent.agentId === agentId)) return false;
+            const opts = options || {};
+            const convo = S().convo;
+            const empty = !convo.conversationId && !convo.items.length;
+            if (!empty || S().agentId !== agentId) { S().agentId = agentId; assist.newConversation(); }
+            else S().pane = "chat";
+            assist.openedAt = opts.state && typeof opts.state === "object" ? { key: S().convo.key, state: Object.assign({}, opts.state) } : null;
+            if (String(opts.text || "").trim()) assist.choosePrompt({ text: String(opts.text) });
+            assist.loadPrompts(true);
+            assist.openDrawer(true);
+            return true;
         },
         newConversation() {
             assist.closeStream();
@@ -2272,6 +2292,8 @@
             const convo = S().convo;
             S().error = "";
             convo.followHeld = false;
+            // what openAt was given is for the first turn (a retry of it too): the page may show something else by the next
+            if (convo.conversationId) assist.openedAt = null;
             const params = assist.turnParams({ text, clientMessageId, clientId: assist.clientId, conversationId: convo.conversationId,
                 contextVersion: convo.contextVersion, state: assist.currentPageState(), agentId: S().agentId, tier: S().tier, attachments: attachmentIds, documents,
                 webContext });
@@ -2746,8 +2768,12 @@
             context.parameters = open(context.parameters);
             if (Array.isArray(context.filters)) context.filters = context.filters.map((filter) => Object.assign({}, filter, { parameters: open(filter.parameters) }))
                 .filter((filter) => Object.keys(filter.parameters).length);
+            // what the page opened Assist with (openAt), by the rules of what a component shows
+            const opened = assist.openedAt && assist.openedAt.key === S().convo.key ? assist.openedAt.state : null;
+            const given = opened ? assist.screenState([{ state: opened, $el: { isConnected: true } }], () => "", kept, assist.secretFields()) : {};
+            const shown = reader ? assist.screenState(moqui.screenStates, reader.why, kept, assist.secretFields()) : {};
             return assist.pageState(context, { title: vm.ScreenTitle, forms: assist.follow.unsaved(forms, assist.secretFields(), assist.limits()),
-                dialogs: assist.openDialogs(), state: reader ? assist.screenState(moqui.screenStates, reader.why, kept, assist.secretFields()) : {} });
+                dialogs: assist.openDialogs(), state: Object.assign({}, given, shown, given) });
         },
         // The registered forms of the page and its open dialogs, in DOM order, as follow.locate and follow.unsaved read them.
         gatherForms() {
@@ -3769,10 +3795,11 @@
             canFloat() { return !!(moqui.floats && moqui.floats.canFloat()); },
             boot() { return st().bootstrap || {}; },
             agents() { return this.boot.agents || []; },
-            agent() { return this.agents.find((agent) => agent.agentId === (this.convo.agentId || st().agentId)) || this.agents[0] || {}; },
+            agent() { return this.agents.find((agent) => agent.agentId === (this.convo.agentId || st().agentId)) || assist.firstAgent(this.agents) || {}; },
             tiers() { return this.agent.tierFixed ? [] : (this.agent.tiers && this.agent.tiers.length ? this.agent.tiers : this.boot.tiers || []); },
             tierOptions() { return this.tiers.map((tier) => ({ label: tier.charAt(0).toUpperCase() + tier.slice(1), value: tier })); },
-            agentOptions() { return this.agents.map((agent) => ({ label: agent.name || agent.agentId, value: agent.agentId })); },
+            // one reached by its name only is listed while it is the current one
+            agentOptions() { return this.agents.filter((agent) => agent.listed !== false || agent.agentId === this.agent.agentId).map((agent) => ({ label: agent.name || agent.agentId, value: agent.agentId })); },
             // the page actions of the apps (page-action) whose agent this user has
             pageActions() { const ids = this.agents.map((agent) => agent.agentId); return (st().prompts.pageActions || []).filter((action) => action.screen || ids.indexOf(action.agent) >= 0); },
             paused() { const run = this.convo.activeRunId ? this.convo.runs[this.convo.activeRunId] : null; return assist.waitsForUser(run); },
@@ -3836,7 +3863,7 @@
                     root.location.href = base + "/" + String(action.screen).replace(/^\//, "") + "?page=" + encodeURIComponent(root.location.pathname + root.location.search);
                     return;
                 }
-                this.setAgent(action.agent); assist.loadPrompts(true); assist.openDrawer(true);
+                assist.openAt(action.agent);
             },
             newConversation() { assist.newConversation(); },
             pane(name) {
