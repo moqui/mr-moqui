@@ -57,6 +57,8 @@ const NEVER_CONNECTED_MS = 120000
 const MEDIA_NODE_STALE_MS = 60000
 /** The most people a call rings. */
 const MAX_INVITEES = 50
+/** The most rooms get#RoomCalls answers at once. */
+const MAX_ROOM_CALLS = 100
 /** The most guests who join by one link in a minute (calls@guest-joins-per-minute, 20 by default). */
 const guestJoinsPerMinute = () => Math.max(1, Number(ec.factory.getConfValue('calls@guest-joins-per-minute')) || 20)
 /** How long a guest's credential lasts. */
@@ -207,6 +209,33 @@ function canSee(session, userId) {
   if (linkOwner(session) === userId) return true
   // a phone call in its number pair's room (C4-SMS) is shown there, but the room's members are not in it
   return session.kindEnumId !== 'CskDirect' && session.kindEnumId !== 'CskPhone' && roomMember(session.chatRoomId, userId)
+}
+
+/**
+ * The calls going on in each of the rooms, by its id: there is one, but beside a direct call or a phone's (C4-SMS) a link of
+ * the room has a meeting of its own (linkCall). The call the room's people have comes first, then a link's meeting, then a
+ * phone's, which its members are not in; of each kind the newest.
+ */
+function roomSessions(chatRoomIds) {
+  const rank = (s) => s.kindEnumId === 'CskPhone' ? 2 : s.callLinkId ? 1 : 0
+  const byRoom = {}
+  if (chatRoomIds.length) {
+    for (const s of find(SESSION).condition('chatRoomId', 'in', chatRoomIds).condition('statusId', '!=', 'CssEnded').orderBy('-startedDate').list()) {
+      (byRoom[s.chatRoomId] = byRoom[s.chatRoomId] || []).push(s)
+    }
+  }
+  for (const list of Object.values(byRoom)) list.sort((a, b) => rank(a) - rank(b))
+  return byRoom
+}
+
+/** The call going on in a room, or null. */
+function roomSession(chatRoomId) {
+  return roomSessions([chatRoomId])[chatRoomId]?.[0] || null
+}
+
+/** Whether the user may join the room's call: the one going on (session), else one that starts now. */
+function mayJoinRoomCall(session, chatRoomId, userId) {
+  return session ? canSee(session, userId) : roomMember(chatRoomId, userId)
 }
 
 /** The owner of the call link a meeting was opened by. */
@@ -406,7 +435,21 @@ function pushState(session, action, extra) {
     push([userId], Object.assign({ action, callSessionId: session.callSessionId, revision: Number(session.revision || 1),
       call: view(session, userId) }, extra || {}))
   }
+  if (!COUNT_KEPT.has(action)) tellRoom(session.chatRoomId)
   ringEnded(session, action, extra || {})
+}
+
+/** The actions of pushState after which as many people are in the call as before: the room is told nothing. */
+const COUNT_KEPT = new Set(['shareMode', 'rekey', 'held', 'resumed', 'relayed', 'moving', 'legMoved', 'screenLeg', 'screenEnded',
+  'presenterLeft', 'guestWaiting', 'denied', 'declined', 'timedOut'])
+
+/**
+ * The members of a call's room hear that it began or ended, or how many are in it now (publish#RoomCall, which has
+ * sendRoomCall send it once this commits).
+ */
+function tellRoom(chatRoomId) {
+  if (!chatRoomId) return
+  ec.service.sync().name('org.moqui.call.CallServices.publish#RoomCall').parameter('chatRoomId', chatRoomId).disableAuthz().call()
 }
 
 /**
@@ -483,14 +526,14 @@ function linkLegNode(session, node) {
 
 /**
  * Whether a leg's change concerns the call's transcript: one is kept, or (a bind) the call's room keeps transcripts and
- * none was turned on in the call yet.
+ * none was turned on in the call yet. A call that started quietly keeps none until a host asks (start#CallTranscript).
  */
 function transcriptConcerned(callSessionId, change) {
   const row = one('moqui.call.CallCaptions', { callSessionId })
   if (row && row.transcriptOn === 'Y') return true
   if (change !== 'legBound' || row?.transcriptStartedDate) return false
   const session = one(SESSION, { callSessionId })
-  return !!session?.chatRoomId && find('moqui.chat.ChatRoom').condition({ chatRoomId: session.chatRoomId, keepCallTranscript: 'Y' }).count() > 0
+  return !!session?.chatRoomId && session.quiet !== 'Y' && find('moqui.chat.ChatRoom').condition({ chatRoomId: session.chatRoomId, keepCallTranscript: 'Y' }).count() > 0
 }
 
 /**
@@ -983,6 +1026,19 @@ function leaveAgent(p) {
   return {}
 }
 
+/** How many people are in each call of callSessionIds, a person with two legs once: callSessionId to the number. */
+function inCounts(callSessionIds) {
+  const people = {}
+  if (callSessionIds.length) {
+    for (const leg of find(LEG).condition('callSessionId', 'in', callSessionIds).condition('statusId', 'ClsAnswered')
+      .condition('legTypeEnumId', 'not-in', ['CltScreen', 'CltAgent', 'CltBrowser'])
+      .selectField('callSessionId').selectField('callParticipantId').list()) {
+      (people[leg.callSessionId] = people[leg.callSessionId] || new Set()).add(leg.callParticipantId)
+    }
+  }
+  return Object.fromEntries(callSessionIds.map((id) => [id, people[id] ? people[id].size : 0]))
+}
+
 // ---------- end-to-end encrypted calls (W8) ----------
 
 /**
@@ -1132,14 +1188,21 @@ function start(p) {
   }
 
   let chatRoomId = p.chatRoomId || null
+  const quiet = truthy(p.quiet)
+  if (quiet && !chatRoomId) return refuse('notAllowed', 'Only the call of a chat room starts quietly')
   let invitees = []
   let agents = []
   let kind
   if (chatRoomId) {
     const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId).call()
     if (!access?.canPost) return refuse('notFound', 'Chat room not found')
-    const current = Array.from(find(SESSION).condition('chatRoomId', chatRoomId).condition('statusId', '!=', 'CssEnded')
-      .orderBy('-startedDate').limit(1).list())[0]
+    // the room's row is locked until this commits: of two who start its call at once, the second finds the first's
+    const room = find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).forUpdate(true).one()
+    const isDirect = room.roomTypeEnumId === 'CrtDirect'
+    if (quiet && isDirect) return refuse('notAllowed', 'Only the call of a group room starts quietly')
+    const current = roomSession(chatRoomId)
+    // one the host removed from the call hears nothing of it, nor does a member of a phone call in the room (C4-SMS)
+    if (current && !canSee(current, me)) return refuse('notAllowed', 'A call you may not join is going on in this room')
     // an encrypted call was asked for, or the room's policy asks for one: a call going on that is not is never offered in
     // its place (no downgrade)
     if (current && !isE2ee(current) && (truthy(p.requireE2ee) || roomRequiresE2ee(chatRoomId))) {
@@ -1147,8 +1210,6 @@ function start(p) {
         { callSessionId: current.callSessionId })
     }
     if (current) return { callSessionId: current.callSessionId, call: view(current, me), reasonCode: 'callActive' }
-    const room = one('moqui.chat.ChatRoom', { chatRoomId })
-    const isDirect = room.roomTypeEnumId === 'CrtDirect'
     const members = Array.from(find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).selectField('userId')
       .selectField('leftDate').selectField('roleEnumId').list())
       .filter((m) => m.userId && (isDirect || !m.leftDate) && m.userId !== me)
@@ -1159,6 +1220,8 @@ function start(p) {
     // a member who blocked the caller is not invited: no leg, no ring and no callee log (no missed call); the caller is
     // told nothing, the call rings on until it ends
     invitees = withoutBlockers(invitees, me, null)
+    // a quiet start rings nobody and asks no agent; who comes joins by themselves
+    if (quiet) invitees = agents = []
   } else {
     if (isExternal(me)) return refuse('notAllowed', 'Start a call from a chat room you are in')
     const asked = Array.isArray(p.calleeUserIdList) ? p.calleeUserIdList : String(p.calleeUserIdList || '').split(',')
@@ -1197,8 +1260,10 @@ function start(p) {
     chatRoomId, kindEnumId: kind, statusId: kind === 'CskDirect' ? 'CssRinging' : 'CssActive', revision: 1,
     directionEnumId: 'CdrInternal', video: p.video === false || p.video === 'false' || p.video === 'N' ? 'N' : 'Y',
     startedByUserId: me, idempotencyKey: key, startedDate: now,
-    ringExpireDate: new Date(nowMs() + ringSeconds() * 1000), mediaNodeId: nodes[0].instanceId, mediaGeneration: 1,
+    ringExpireDate: quiet ? null : new Date(nowMs() + ringSeconds() * 1000), mediaNodeId: nodes[0].instanceId, mediaGeneration: 1,
     encryptionMode: e2ee ? E2EE_MEDIA : PLAIN_MEDIA,
+    // nobody is rung, so nobody answers: it goes on from its start, as a link's meeting
+    quiet: quiet ? 'Y' : null, answeredDate: quiet ? now : null,
   }, true, null, null)
   session.create()
   const host = makeParticipant(session, me, 'CprHost', 'CasAdmitted')
@@ -1213,6 +1278,7 @@ function start(p) {
   roomEvent(session, 'started')
   ring(session, invitees, me)
   offerAgents(session, agents, me)
+  tellRoom(chatRoomId)
   updatePresence([me])
   return { callSessionId: session.callSessionId, callLegId: myLeg.callLegId, call: view(session, me) }
 }
@@ -2043,6 +2109,88 @@ function get(p) {
   return { call: view(session, me) }
 }
 
+/**
+ * Of the rooms chatRoomIds, those the user is a member of or has a call in, the only ones mayJoinRoomCall can say yes to (the
+ * owner of a link of a room is a member, or its meeting is the room's no more: detachRoom). It reads the user's own rows and
+ * nothing of a room or a call that is not theirs, so the time of the answer tells nothing of one either.
+ */
+function partOfRooms(userId, chatRoomIds) {
+  const members = Array.from(find('moqui.chat.ChatRoomMember').condition('userId', userId).condition('chatRoomId', 'in', chatRoomIds)
+    .selectField('chatRoomId').selectField('leftDate').list())
+  const part = new Set(members.filter((member) => !member.leftDate).map((member) => member.chatRoomId))
+  // who left a direct room is a member of it still
+  const left = members.filter((member) => member.leftDate).map((member) => member.chatRoomId)
+  if (left.length) {
+    for (const room of find('moqui.chat.ChatRoom').condition('chatRoomId', 'in', left).condition('roomTypeEnumId', 'CrtDirect')
+      .selectField('chatRoomId').list()) part.add(room.chatRoomId)
+  }
+  // someone added to a room's call by hand is no member of the room
+  const calls = Array.from(find(PARTICIPANT).condition('userId', userId).condition('admissionStatusId', '!=', 'CasRevoked')
+    .selectField('callSessionId').selectField('callParticipantId').orderBy('-lastUpdatedStamp,-callParticipantId').limit(100).list())
+    .map((participant) => participant.callSessionId)
+  if (calls.length) {
+    for (const session of find(SESSION).condition('callSessionId', 'in', calls).condition('chatRoomId', 'in', chatRoomIds)
+      .condition('statusId', '!=', 'CssEnded').selectField('chatRoomId').list()) part.add(session.chatRoomId)
+  }
+  return chatRoomIds.filter((id) => part.has(id))
+}
+
+/**
+ * get#RoomCalls: of the rooms named, those whose call the user may join, each with the call going on in it (or null) and how
+ * many are in it. Any other room is left out, as one there is none of: no answer says which it was.
+ */
+function roomCalls(p) {
+  const me = currentUser()
+  const given = p.chatRoomIdList == null ? [] : Array.isArray(p.chatRoomIdList) ? p.chatRoomIdList : String(p.chatRoomIdList).split(',')
+  const ids = Array.from(new Set(given.map((id) => String(id == null ? '' : id).trim()).filter((id) => id)))
+  if (ids.length > MAX_ROOM_CALLS) return refuse('tooManyRooms', 'Ask for the calls of at most 100 rooms at once')
+  if (!me || !ids.length) return { roomCallList: [] }
+  const known = partOfRooms(me, ids)
+  const going = Object.fromEntries(Object.entries(roomSessions(known)).map(([id, list]) => [id, list[0]]))
+  const mine = known.filter((id) => mayJoinRoomCall(going[id] || null, id, me))
+  const counts = inCounts(mine.filter((id) => going[id]).map((id) => going[id].callSessionId))
+  return { roomCallList: mine.map((chatRoomId) => {
+    const session = going[chatRoomId]
+    return session ? { chatRoomId, callSessionId: session.callSessionId, inCount: counts[session.callSessionId],
+      startedDate: ms(session.startedDate), isE2ee: isE2ee(session) }
+      : { chatRoomId, callSessionId: null, inCount: 0, startedDate: null, isE2ee: roomRequiresE2ee(chatRoomId) }
+  }) }
+}
+
+/**
+ * send#RoomCall: the room's call as it is now, to the members who may join it, on chatUser:<userId>: {type: 'roomCall',
+ * chatRoomId, callSessionId (null when none goes on), inCount}. The rule is mayJoinRoomCall's, asked for all of them at
+ * once: not one the host removed, nor an external user in a room of a record; and as with the room's events, not one who
+ * has the room out of sight (Spam & blocked). It names nobody.
+ */
+function sendRoomCall(p) {
+  const room = p.chatRoomId ? one('moqui.chat.ChatRoom', { chatRoomId: p.chatRoomId }) : null
+  if (!room) return { userIdList: [] }
+  const isDirect = room.roomTypeEnumId === 'CrtDirect'
+  const session = roomSession(room.chatRoomId)
+  let userIds = rows('moqui.chat.ChatRoomMember', { chatRoomId: room.chatRoomId })
+    .filter((member) => member.userId && (isDirect || !member.leftDate) && !member.filterEnumId).map((member) => member.userId)
+  if (session) {
+    const participants = participantsOf(session.callSessionId).filter((x) => x.userId)
+    const removed = new Set(participants.filter((x) => x.admissionStatusId === 'CasRevoked' && !x.leftRoomDate).map((x) => x.userId))
+    const inIt = new Set(participants.map((x) => x.userId))
+    const membersJoin = !room.archivedDate && !['CskDirect', 'CskPhone'].includes(session.kindEnumId)
+    userIds = userIds.filter((userId) => !removed.has(userId) && (membersJoin || inIt.has(userId)))
+  }
+  if (userIds.length && (room.roomTypeEnumId === 'CrtRecord' || room.visibilityEnumId === 'CrvRecord' || room.recordEntityName)) {
+    const external = new Set(ec.service.sync().name('org.moqui.chat.ChatServices.get#ExternalUsers')
+      .parameter('userIdList', userIds).disableAuthz().call()?.externalUserIdList || [])
+    userIds = userIds.filter((userId) => !external.has(userId))
+  }
+  const message = { type: 'roomCall', chatRoomId: room.chatRoomId, callSessionId: session ? session.callSessionId : null,
+    inCount: session ? inCounts([session.callSessionId])[session.callSessionId] : 0 }
+  if (userIds.length) {
+    ec.service.sync().name('org.moqui.chat.ChatServices.push#Signal').parameters({ topic: 'chatUser', userIdList: userIds, message })
+      .disableAuthz().call()
+  }
+  return { userIdList: userIds }
+}
+
 /** The calls ringing for the user or that the user is in. */
 function active() {
   const me = currentUser()
@@ -2076,12 +2224,22 @@ function linkByToken(token) {
 /**
  * Whether a guest comes into the link's meeting without being let in: by the link's policy, until someone in that meeting
  * removed a guest or turned one away. A guest is known only by the name they give, so the one sent out is not told from
- * the next, and from then on every guest of the meeting waits to be let in.
+ * the next, and from then on every guest of the meeting waits to be let in. A call that others of the link's room began
+ * takes a guest straight in only while the link's owner is in it: nobody else in it has said that it is open to who has
+ * the link.
  */
 function straightIn(link, session) {
   if (link.policyEnumId !== 'ClpLink') return false
+  if (session && session.callLinkId !== link.callLinkId && !isInCall(session, link.ownerUserId)) return false
   return !session || find(PARTICIPANT).condition('callSessionId', session.callSessionId).condition('identityKindEnumId', 'CikGuest')
     .condition('admissionStatusId', 'in', ['CasRevoked', 'CasDenied']).count() === 0
+}
+
+/** Whether the user is in the call now, with an answered leg. */
+function isInCall(session, userId) {
+  const participant = participantOf(session.callSessionId, userId)
+  return !!participant && participant.admissionStatusId === 'CasAdmitted' &&
+    rows(LEG, { callParticipantId: participant.callParticipantId }).some((leg) => leg.statusId === 'ClsAnswered')
 }
 
 /** A link to a meeting for people with no account; the token is in the answer only. */
@@ -2113,8 +2271,7 @@ function createLink(p) {
 }
 
 function linkView(link) {
-  const active = Array.from(find(SESSION).condition('callLinkId', link.callLinkId).condition('statusId', '!=', 'CssEnded')
-    .limit(1).list())[0]
+  const active = linkCall(link)
   const waiting = active ? find(PARTICIPANT).condition('callSessionId', active.callSessionId)
     .condition('admissionStatusId', 'CasWaiting').count() : 0
   return {
@@ -2212,8 +2369,7 @@ function checkToken(p) {
   const link = linkByToken(p.token)
   if (!link) return { valid: false, routeContext: null }
   const owner = userNames([link.ownerUserId])[link.ownerUserId] || null
-  const going = Array.from(find(SESSION).condition('callLinkId', link.callLinkId).condition('statusId', '!=', 'CssEnded')
-    .orderBy('-startedDate').limit(1).list())[0]
+  const going = linkCall(link)
   return {
     valid: true,
     routeContext: { name: link.name, ownerName: owner, policy: straightIn(link, going) ? 'link' : 'lobby', video: link.video !== 'N',
@@ -2240,6 +2396,7 @@ function detachRoom(callSessionId) {
   }
   const session = lockSession(callSessionId)
   if (!session || session.statusId === 'CssEnded' || !session.chatRoomId) return session
+  tellRoom(session.chatRoomId)
   session.set('chatRoomId', null)
   const stageChanged = stageRules.closeUnreadable(session, linkOwner(session))
   const published = bump(session)
@@ -2250,33 +2407,66 @@ function detachRoom(callSessionId) {
 }
 
 /**
- * The meeting of a link: the one going, else a new one (its owner is not in it until they open it). It is the link's room's
- * while the owner may post there.
+ * The call going on that a link leads into, or null: the meeting it opened, else the call its room has, whoever began it, while
+ * the link's owner may post there. Those who came by a link and the room's members are in one call. A direct call and a phone's
+ * are of the people in them, not of the room: the link has a meeting beside those.
+ */
+function linkCall(link) {
+  const own = Array.from(find(SESSION).condition('callLinkId', link.callLinkId).condition('statusId', '!=', 'CssEnded')
+    .orderBy('-startedDate').limit(1).list())[0]
+  if (own || !link.chatRoomId) return own || null
+  const ofRoom = (roomSessions([link.chatRoomId])[link.chatRoomId] || []).find((s) => !['CskDirect', 'CskPhone'].includes(s.kindEnumId))
+  return ofRoom && linkRoomOpen(link) ? ofRoom : null
+}
+
+/** The call a link leads into (linkCall), locked, or null when none goes on. Its own meeting is its room's while the owner may post there. */
+function lockLinkCall(link) {
+  const going = linkCall(link)
+  let session = going ? lockSession(going.callSessionId) : null
+  if (session?.callLinkId === link.callLinkId && session.chatRoomId && !linkRoomOpen(link)) session = detachRoom(session.callSessionId)
+  return session && session.statusId !== 'CssEnded' ? session : null
+}
+
+/**
+ * The meeting of a link, locked: the call it leads into, else a new one (its owner is not in it until they open it); null
+ * where no media server runs. It begins in a transaction of its own, which locks the room's row and no call, as whoever
+ * ends a call holds the call and then the room (append#Event). The call found may have ended meanwhile: then once more.
  */
 function linkSession(link) {
-  const going = Array.from(find(SESSION).condition('callLinkId', link.callLinkId).condition('statusId', '!=', 'CssEnded')
-    .orderBy('-startedDate').limit(1).list())[0]
-  if (going) {
-    let session = lockSession(going.callSessionId)
-    if (session?.chatRoomId && !linkRoomOpen(link)) session = detachRoom(session.callSessionId)
-    if (session && session.statusId !== 'CssEnded') return session
+  for (let tries = 0; tries < 5; tries++) {
+    const going = lockLinkCall(link)
+    if (going) return going
+    if (!ec.transaction.runRequireNew(60, 'Could not begin the meeting of a call link', () => beginLinkCall(link))) return null
   }
+  throw new Error(`Each meeting of call link ${link.callLinkId} ended as it began`)
+}
+
+/** Begins the meeting of a link where none goes on; false where no media server runs. */
+function beginLinkCall(link) {
+  const ofRoom = linkRoomOpen(link)
+  // as for start#Call: of a call that begins in the room at once with this, there is one
+  if (ofRoom) find('moqui.chat.ChatRoom').condition('chatRoomId', link.chatRoomId).forUpdate(true).one()
+  if (linkCall(link)) return true
   const nodes = liveMediaNodes().filter((n) => n.draining !== 'Y')
-  if (!nodes.length) return null
+  if (!nodes.length) return false
   const now = ec.user.nowTimestamp
   const session = ec.entity.makeValue(SESSION)
   session.setSequencedIdPrimary()
   session.setFields({
-    shareModeEnumId:link.shareModeEnumId || 'CsmAnyone', chatRoomId: linkRoomOpen(link) ? link.chatRoomId : null, callLinkId: link.callLinkId, kindEnumId: 'CskMeeting', statusId: 'CssActive', revision: 1,
+    shareModeEnumId:link.shareModeEnumId || 'CsmAnyone', chatRoomId: ofRoom ? link.chatRoomId : null, callLinkId: link.callLinkId, kindEnumId: 'CskMeeting', statusId: 'CssActive', revision: 1,
     directionEnumId: 'CdrInternal', video: link.video !== 'N' ? 'Y' : 'N', startedByUserId: link.ownerUserId, startedDate: now,
     answeredDate: now, mediaNodeId: nodes[0].instanceId, mediaGeneration: 1,
     encryptionMode: link.e2eeRequired === 'Y' || roomRequiresE2ee(link.chatRoomId) ? E2EE_MEDIA : PLAIN_MEDIA,
   }, true, null, null)
   session.create()
-  return session
+  tellRoom(session.chatRoomId)
+  return true
 }
 
-/** The owner opens a link's meeting from Calls: it starts when none is going, and they are its host. */
+/**
+ * The owner opens a link's meeting from Calls: it starts when none is going, and they are its host. The call its room has
+ * already they join as any member does, and it keeps its hosts.
+ */
 function openLink(p) {
   const me = currentUser()
   const link = me && p.callLinkId ? one(LINK, { callLinkId: p.callLinkId }) : null
@@ -2285,9 +2475,16 @@ function openLink(p) {
   }
   const session = linkSession(link)
   if (!session) return refuse('mediaUnavailable', 'Calls are not available: no media server is running')
+  // as for start#Call: no call that is not encrypted in the place of one that has to be
+  if (link.e2eeRequired === 'Y' && !isE2ee(session)) {
+    return Object.assign(refuse('callNotEncrypted', 'A call that is not end-to-end encrypted is going on in this room'),
+      { callSessionId: session.callSessionId })
+  }
   const joined = join({ callSessionId: session.callSessionId, cryptoDeviceId: p.cryptoDeviceId || null,
     scriptTransform: p.scriptTransform != null ? p.scriptTransform : null, deferDevice: true })
-  if (joined.callLegId && link.wikiPageId && !stageRules.read(session).kind &&
+  // the link's board goes on the stage of its own meeting, and on that of the room's call where anyone may present
+  const mayStage = session.callLinkId === link.callLinkId || (session.shareModeEnumId || 'CsmAnyone') === 'CsmAnyone'
+  if (joined.callLegId && link.wikiPageId && mayStage && !stageRules.read(session).kind &&
       !one('moqui.call.CallBoard',{callSessionId:session.callSessionId,wikiPageId:link.wikiPageId})) {
     if (stageRules.recurring(session, joined.callLegId, link.wikiPageId)) {
       const published = bump(session)
@@ -2404,18 +2601,24 @@ function guestLeave(p) {
   return { left: true }
 }
 
-/** Someone in the call (or the link's owner) lets a waiting guest in, or not. */
+/** The owner of the call link a guest came by. */
+function guestLinkOwner(participant) {
+  const guest = participant.callGuestId ? one(GUEST, { callGuestId: participant.callGuestId }) : null
+  return guest ? one(LINK, { callLinkId: guest.callLinkId })?.ownerUserId || null : null
+}
+
+/** Someone in the call (or the owner of the link the guest came by, or the call was opened by) lets a waiting guest in, or not. */
 function admitOrDeny(p, admit) {
   const me = currentUser()
   const session = me && p.callSessionId ? lockSession(p.callSessionId) : null
   if (!session || !canSee(session, me)) return refuse('notFound', 'Call not found')
   if (session.statusId === 'CssEnded') return refuse('callEnded', 'The call has ended')
-  const mine = participantOf(session.callSessionId, me)
-  const inIt = !!mine && mine.admissionStatusId === 'CasAdmitted' &&
-    rows(LEG, { callParticipantId: mine.callParticipantId }).some((leg) => leg.statusId === 'ClsAnswered')
-  if (!inIt && linkOwner(session) !== me) return refuse('notAllowed', 'Join the call to let people in')
   const target = p.callParticipantId ? one(PARTICIPANT, { callParticipantId: p.callParticipantId }) : null
-  if (!target || target.callSessionId !== session.callSessionId) return refuse('notFound', 'Call not found')
+  const isOf = !!target && target.callSessionId === session.callSessionId
+  if (!isInCall(session, me) && linkOwner(session) !== me && !(isOf && guestLinkOwner(target) === me)) {
+    return refuse('notAllowed', 'Join the call to let people in')
+  }
+  if (!isOf) return refuse('notFound', 'Call not found')
   if (target.admissionStatusId !== 'CasWaiting') return { call: view(session, me), repeated: true }
   const now = ec.user.nowTimestamp
   target.setFields(admit ? { admissionStatusId: 'CasAdmitted', admittedDate: now } : { admissionStatusId: 'CasDenied', revokedDate: now },
@@ -2469,19 +2672,24 @@ function takeOut(session, participant, reason, fields) {
 
 /**
  * A user is no longer a member of a room, taken out or gone by themselves (ChatServices.remove#Member, once it committed):
- * out of the room's calls that go on, as from its messages and boards. A meeting of their own call link goes on with them,
- * and is the room's no more (detachRoom). Back in the room they may join again (canSee, join), unless the call's host had
- * removed them.
+ * out of the room's calls that go on, as from its messages and boards, and with them the guests who came into those by a link
+ * of theirs, which leads there no more. A meeting of their own call link goes on with them, and is the room's no more
+ * (detachRoom). Back in the room they may join again (canSee, join), unless the call's host had removed them.
  */
 function leaveRoom(p) {
   if (!p.chatRoomId || !p.userId || roomMember(p.chatRoomId, p.userId)) return {}
   for (const { callSessionId } of rows(SESSION, { chatRoomId: p.chatRoomId }).filter((s) => s.statusId !== 'CssEnded')) {
-    const session = lockSession(callSessionId)
+    let session = lockSession(callSessionId)
     if (!session || session.statusId === 'CssEnded' || ['CskDirect', 'CskPhone'].includes(session.kindEnumId)) continue
     if (linkOwner(session) === p.userId) {
       detachRoom(callSessionId)
       continue
     }
+    for (const guest of participantsOf(callSessionId)) {
+      if (guest.callGuestId && guestLinkOwner(guest) === p.userId) revokeGuest(one(GUEST, { callGuestId: guest.callGuestId }), 'CerHangup')
+    }
+    session = lockSession(callSessionId)
+    if (session.statusId === 'CssEnded') continue
     const participant = participantOf(callSessionId, p.userId)
     if (!participant || participant.admissionStatusId === 'CasRevoked') continue
     takeOut(session, participant, p.removed ? 'CerRemoved' : 'CerHangup', { leftRoomDate: ec.user.nowTimestamp })
@@ -3427,7 +3635,7 @@ const operations = {
   joinAgent, sendAgent, leaveAgent, joinBrowser, leaveBrowser, presentBrowser, noticePresenter, lookChanged, lookFrame,
   // who sees a call, for the scripts of the call's other parts (CallRecordings.js): the session's row and the user
   canSee: (p) => ({ canSee: canSee(p.session, p.userId) }),
-  start, startPhone, phoneEvent, phoneToVoicemail, answer, decline, join, leave, end, move, holdOwn, bind, heartbeat, release, mediaEvent, expire, expireItem, get, active,
+  start, startPhone, phoneEvent, phoneToVoicemail, answer, decline, join, leave, end, move, holdOwn, bind, heartbeat, release, mediaEvent, expire, expireItem, get, active, roomCalls, sendRoomCall,
   registerNode, capabilities, history, countMissed, markMissedSeen, createLink, findLinks, revokeLink, revokeUserLinks, checkToken, openLink,
   guestJoin, guestState, guestBind, guestLeave, admit: (p) => admitOrDeny(p, true), deny: (p) => admitOrDeny(p, false),
   removeParticipant, leaveRoom, iceServers, guestIceServers, registerDevice, setRoomEncryption, deviceRevoked, edgeAllowed,

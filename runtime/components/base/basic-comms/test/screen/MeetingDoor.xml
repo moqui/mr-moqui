@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- For the specs of basic-comms alone (BasicCommsCalls.spec.js): a screen of another component that takes part in calls with
+    the transitions of template/CallTransitions.xml, open to everyone and to people without the Comms app. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        require-authentication="anonymous-all" default-menu-title="Meeting door test">
+    <transition-include name="startCall" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="joinCall" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="leaveCall" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="roomCalls" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="callPreferences" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="saveCallPreferences" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="saveTranscript" location="component://basic-comms/template/CallTransitions.xml"/>
+    <widgets><label text="Meeting door test" type="p"/></widgets>
+</screen>

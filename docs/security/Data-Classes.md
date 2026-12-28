@@ -8,7 +8,7 @@ protects a value is what the table says.
 | --- | --- |
 | **Secret** | Keys, passwords and tokens: [the secret inventory](Attack-Surface-Data.md#secret-inventory), [the encrypted fields](Attack-Surface-Data.md#encrypted-fields) but for `PartyIdentification.idValue`, password hashes, vault items |
 | **Restricted** | Data that does harm to a person when it is read: government and tax identification numbers, the content of mail, chat, calls, recordings and voicemail, live locations, and a conversation with an agent that its user made [private](../ai/Assist.md#private-conversations) |
-| **Confidential** | Data of people and of the business: accounts with their names and addresses, visits, files in drives, the other conversations with agents, the findings and reports of a [self audit](../ai/Self-Audit.md) (its report of security problems among them), logs and audit rows |
+| **Confidential** | Data of people and of the business: accounts with their names and addresses, visits, who was in a call with whom and when, and that one goes on in a room with how many in it, files in drives, the other conversations with agents, the findings and reports of a [self audit](../ai/Self-Audit.md) (its report of security problems among them), logs and audit rows |
 | **Internal** | How the system is set up: authorization rows, jobs, screens' settings, conf values that are not secrets |
 | **Public** | What a page or a file open to anyone shows |
 

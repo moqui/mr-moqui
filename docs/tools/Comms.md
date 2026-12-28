@@ -302,6 +302,10 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   right of the screen you are on, with Open full size for the grid. Turn on video in a voice call, or turn it off in a
   video call: it is the same call, and the others are asked whether to do the same. Picture in picture puts the call in
   a small window over your other windows (Chrome and Edge), else in the page's small call window.
+  An app can have a place where a room's members meet by walking in: that call is the room's too, but it rings nobody,
+  nobody has missed it, and nothing of it is recorded, captioned or kept as a transcript until someone in it asks. The members
+  of the room can join it from the room, and see how many are in it where the app shows that
+  ([WebRTC, A room's meeting](../interfaces/WebRTC.md#a-rooms-meeting)).
   In a call: mute, video,
   share the screen, raise a hand, reactions, the participants, the grid or the speaker view (the one speaking, or a
   screen share, large), and Leave; the host of a group call can end it for everyone. A person whose bandwidth is too low
@@ -555,7 +559,8 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   their name, then wait in the lobby until someone in the call lets them in (or come straight in, as the link says).
   The link's address is shown once, when it is made; Open starts its meeting with you as host, and Revoke takes its
   guests out. A link made in a room gives the room's meeting: its call shows in the room and Assist answers there, while
-  the one who made the link is in the room. After they left it the link still works, as a meeting of its own. Calls also lists your meetings of the next week from an app that has them (IronStone: your calendar),
+  the one who made the link is in the room. Where a call goes on in the room already the link leads into that one; its
+  guests wait until someone lets them in, unless the one who made the link is in the call. After they left the room the link still works, as a meeting of its own. Calls also lists your meetings of the next week from an app that has them (IronStone: your calendar),
   with Join. Settings, Calls has the microphone, camera and speaker, the ringtone, whether calls start muted
   or with the camera off, and Push to talk, for this browser, and Always relay my calls, for all your devices: a call with one other
   person here goes straight between your devices when it can, and relayed it goes through the server, so they never

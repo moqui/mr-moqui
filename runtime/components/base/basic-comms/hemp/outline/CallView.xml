@@ -77,8 +77,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/MeetInCalls#at8z0" pin="ce9e0d25"/>
             <link type="designs" ref="framework:story/AgentWork#apw6m" pin="f780b158"/>
             <link type="designs" ref="framework:story/AgentWork#a83ig" pin="711b88e9"/>
-            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Calls.xml#startPresenter:post"/>
-            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Calls.xml#requestPresenter:post"/>
+            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Calls.xml#startPresenter:any"/>
+            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Calls.xml#requestPresenter:any"/>
         </element>
         <element id="ezom7" kind="button" label="Record, Pause, Stop recording">
             <shows>to everyone, that the call is recorded and by whom</shows>

@@ -20,6 +20,8 @@
 //! `ack`, `error` (`code`), `connected`, `mediaLost`, `participant`, `track`, `layer`, `quality`, the relayed `mute`,
 //! `hand` and `reaction`, `ended`, the notices `recording` (W5, `rtc/recorder.rs`) and `captions` (W6), which a leg
 //! that joins later gets right after its `joined`, and the captions' lines, `caption` (`rtc/captions.rs`).
+//! A `hand` carries `handOrder`, its place in the order they went up, and comes back to the page that raised it with no
+//! `from`; a leg that joins later gets each other leg's last `mute` and its raised hand (`rtc/driver.rs`, `Said`).
 //!
 //! The direct path (plans/archive/Comms-Messaging.md §8.3 item 15): a `join` with `direct` (no offer) binds the leg for a
 //! one-to-one call whose media goes peer to peer (`bind#Connection` refuses it, `notDirect`, unless the call is on that
