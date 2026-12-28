@@ -26,7 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
         <q-card-section>
             <div class="m-shell-sign-in-header">
                 <div class="text-h6">{{codeAsk ? t('Authentication code') : t('Sign in to a server')}}</div>
-                <q-btn flat round dense icon="sym_o_more_vert" :aria-label="t('More options')">
+                <q-btn v-if="reporter" flat round dense icon="sym_o_more_vert" :aria-label="t('More options')">
                     <q-menu anchor="bottom right" self="top right">
                         <q-list dense>
                             <q-item clickable v-close-popup @click="reportIssue">
@@ -143,6 +143,13 @@ module.exports = {
         modeReady() { return !this.asksMode || !!this.deviceMode; },
         ready() { return this.codeAsk ? !!this.code.trim() : !!(this.server.trim() && this.username.trim() && this.password && this.modeReady); },
         canCancel() { return this.asked && this.accounts.some((account) => account.id === (this.state && this.state.current) && account.signedIn); },
+        // what takes a report here, in an app that has it; the menu is only there with one
+        reporter() {
+            const bridge = host();
+            if (bridge && typeof bridge.reportIssue === 'function') return () => bridge.reportIssue();
+            if (typeof moqui.reportIssue === 'function') return () => moqui.reportIssue();
+            return typeof window.moquiReportIssue === 'function' ? () => window.moquiReportIssue() : null;
+        },
         safeReturnPath() { return safeReturn(this.returnPath); },
         reasonText() {
             const code = String(this.reason || '').trim();
@@ -155,13 +162,7 @@ module.exports = {
         // the apps' privacy notice (docs/Privacy.md, SEC-CLI-122), before an account signs in too
         openPrivacy() { moqui.shellPrivacy(); },
         reportIssue() {
-            const bridge = host();
-            if (bridge && typeof bridge.reportIssue === 'function') {
-                Promise.resolve(bridge.reportIssue()).catch((err) => { this.error = message(err); });
-                return;
-            }
-            if (typeof moqui.reportIssue === 'function') { moqui.reportIssue(); return; }
-            if (typeof window.moquiReportIssue === 'function') { window.moquiReportIssue(); }
+            Promise.resolve(this.reporter()).catch((err) => { this.error = message(err); });
         },
         t,
         submit() {

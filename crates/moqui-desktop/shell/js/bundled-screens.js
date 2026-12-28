@@ -5308,12 +5308,28 @@ const fill = (text, values) => String(text).replace(/\{(\w+)\}/g, (match, key) =
 // test tools read), kept only here for the second factor's step, and dropped when that step ends.
 const held = new WeakMap();
 const message = (err) => String((err && (err.message || err.error)) || err || t('Sign-in failed'));
+const REASON_LABELS = {
+    session_expired: 'Your session expired. Sign in again to continue.',
+    unauthorized: 'Sign in again to continue.',
+    account_required: 'Sign in to use account features.'
+};
+const safeReturn = (raw) => {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed || /[\u0000-\u001f\u007f\\]/.test(trimmed)) return '';
+    if (trimmed.startsWith('//')) return '';
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return '';
+    if (!trimmed.startsWith('/') && !trimmed.startsWith('#') && !trimmed.startsWith('?')) return '';
+    return trimmed;
+};
 
 module.exports = {
     name: 'DesktopSignIn',
     // asked: Add an account, from the shell of a signed-in one (which Cancel goes back to)
     // retryServer: the server a sign-in that did not finish was to, to try again
-    props: { state: Object, failed: String, asked: Boolean, retryServer: String },
+    // reason: coded or plain reason why sign-in was requested (shown in banner)
+    // returnPath: validated same-origin relative path/hash to navigate back to after sign-in
+    props: { state: Object, failed: String, asked: Boolean, retryServer: String, reason: String, returnPath: String },
     data() {
         const current = this.asked ? null
             : ((this.state && this.state.accounts) || []).find((account) => account.id === (this.state && this.state.current));
@@ -5330,12 +5346,28 @@ module.exports = {
         asksMode() { return !!(this.state && this.state.deviceMode === 'choose'); },
         modeReady() { return !this.asksMode || !!this.deviceMode; },
         ready() { return this.codeAsk ? !!this.code.trim() : !!(this.server.trim() && this.username.trim() && this.password && this.modeReady); },
-        canCancel() { return this.asked && this.accounts.some((account) => account.id === (this.state && this.state.current) && account.signedIn); }
+        canCancel() { return this.asked && this.accounts.some((account) => account.id === (this.state && this.state.current) && account.signedIn); },
+        // what takes a report here, in an app that has it; the menu is only there with one
+        reporter() {
+            const bridge = host();
+            if (bridge && typeof bridge.reportIssue === 'function') return () => bridge.reportIssue();
+            if (typeof moqui.reportIssue === 'function') return () => moqui.reportIssue();
+            return typeof window.moquiReportIssue === 'function' ? () => window.moquiReportIssue() : null;
+        },
+        safeReturnPath() { return safeReturn(this.returnPath); },
+        reasonText() {
+            const code = String(this.reason || '').trim();
+            if (!code) return '';
+            return t(REASON_LABELS[code] || code);
+        }
     },
     beforeUnmount() { held.delete(this); },
     methods: {
         // the apps' privacy notice (docs/Privacy.md, SEC-CLI-122), before an account signs in too
         openPrivacy() { moqui.shellPrivacy(); },
+        reportIssue() {
+            Promise.resolve(this.reporter()).catch((err) => { this.error = message(err); });
+        },
         t,
         submit() {
             if (!this.ready || this.busy) return;
@@ -5345,11 +5377,22 @@ module.exports = {
             host().signIn({ server: this.server.trim(), username: this.username.trim(), password: held.get(this) || '', code: this.code.trim(),
                 deviceMode: this.asksMode ? this.deviceMode : null }).then((answer) => {
                 this.busy = false;
-                // signed in: the host shows the account's shell
+                // signed in: the host shows the account's shell or returns to returnPath without clearing local drafts
                 if (answer && answer.status === 'code') {
                     this.codeAsk = { text: answer.text, sendable: answer.sendable || [] };
                     this.code = '';
-                } else held.delete(this);
+                } else {
+                    held.delete(this);
+                    const target = this.safeReturnPath;
+                    if (target) {
+                        const bridge = host();
+                        if (target.startsWith('#')) {
+                            location.hash = target;
+                        } else if (bridge && typeof bridge.openRemote === 'function') {
+                            Promise.resolve(bridge.openRemote(target)).catch(() => {});
+                        }
+                    }
+                }
             }, (err) => {
                 this.busy = false;
                 this.error = message(err);
@@ -5407,22 +5450,24 @@ module.exports = {
         {
             const target = component;
             target.render = (function () {
-                const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createBlock: _createBlock, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withModifiers: _withModifiers } = Vue
+                const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, resolveDirective: _resolveDirective, openBlock: _openBlock, createBlock: _createBlock, withDirectives: _withDirectives, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers } = Vue
 
                 return function render(_ctx, _cache) {
+                  const _component_q_item_section = _resolveComponent("q-item-section")
+                  const _component_q_item = _resolveComponent("q-item")
+                  const _component_q_list = _resolveComponent("q-list")
+                  const _component_q_menu = _resolveComponent("q-menu")
+                  const _component_q_btn = _resolveComponent("q-btn")
                   const _component_q_card_section = _resolveComponent("q-card-section")
                   const _component_q_input = _resolveComponent("q-input")
                   const _component_q_radio = _resolveComponent("q-radio")
-                  const _component_q_btn = _resolveComponent("q-btn")
                   const _component_q_card_actions = _resolveComponent("q-card-actions")
                   const _component_q_card = _resolveComponent("q-card")
                   const _component_q_form = _resolveComponent("q-form")
                   const _component_q_item_label = _resolveComponent("q-item-label")
                   const _component_q_icon = _resolveComponent("q-icon")
-                  const _component_q_item_section = _resolveComponent("q-item-section")
                   const _component_q_tooltip = _resolveComponent("q-tooltip")
-                  const _component_q_item = _resolveComponent("q-item")
-                  const _component_q_list = _resolveComponent("q-list")
+                  const _directive_close_popup = _resolveDirective("close-popup")
 
                   return (_openBlock(), _createElementBlock("div", { class: "m-shell-sign-in q-pa-md" }, [
                     _createVNode(_component_q_form, { onSubmit: _ctx.submit }, {
@@ -5434,10 +5479,62 @@ module.exports = {
                           default: _withCtx(() => [
                             _createVNode(_component_q_card_section, null, {
                               default: _withCtx(() => [
-                                _createElementVNode("div", { class: "text-h6" }, _toDisplayString(_ctx.codeAsk ? _ctx.t('Authentication code') : _ctx.t('Sign in to a server')), 1),
-                                (_ctx.failed || _ctx.error)
+                                _createElementVNode("div", { class: "m-shell-sign-in-header" }, [
+                                  _createElementVNode("div", { class: "text-h6" }, _toDisplayString(_ctx.codeAsk ? _ctx.t('Authentication code') : _ctx.t('Sign in to a server')), 1),
+                                  (_ctx.reporter)
+                                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                                        key: 0,
+                                        flat: "",
+                                        round: "",
+                                        dense: "",
+                                        icon: "sym_o_more_vert",
+                                        "aria-label": _ctx.t('More options')
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_menu, {
+                                            anchor: "bottom right",
+                                            self: "top right"
+                                          }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_list, { dense: "" }, {
+                                                default: _withCtx(() => [
+                                                  _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                                    clickable: "",
+                                                    onClick: _ctx.reportIssue
+                                                  }, {
+                                                    default: _withCtx(() => [
+                                                      _createVNode(_component_q_item_section, null, {
+                                                        default: _withCtx(() => [
+                                                          _createTextVNode(_toDisplayString(_ctx.t('Report an issue')), 1)
+                                                        ]),
+                                                        _: 1
+                                                      })
+                                                    ]),
+                                                    _: 1
+                                                  }, 8, ["onClick"])), [
+                                                    [_directive_close_popup]
+                                                  ])
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          })
+                                        ]),
+                                        _: 1
+                                      }, 8, ["aria-label"]))
+                                    : _createCommentVNode("", true)
+                                ]),
+                                (_ctx.reasonText)
                                   ? (_openBlock(), _createElementBlock("div", {
                                       key: 0,
+                                      role: "status",
+                                      class: "m-shell-sign-in-reason"
+                                    }, _toDisplayString(_ctx.reasonText), 1))
+                                  : _createCommentVNode("", true),
+                                (_ctx.failed || _ctx.error)
+                                  ? (_openBlock(), _createElementBlock("div", {
+                                      key: 1,
                                       role: "alert",
                                       class: "text-negative q-mt-sm"
                                     }, _toDisplayString(_ctx.error || _ctx.failed), 1))
