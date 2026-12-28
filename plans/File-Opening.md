@@ -277,6 +277,14 @@ Wave 1 (2026-12-28): steps 1, 2, 3, 4, A1 and A3, each reviewed and fixed. What 
 - **Texts** (2026-12-28). CalcGrid's page, its sheet (`WebrootCalc.js`) and its terminal page are in the viewer's language, with es and zh rows for
   the lanes so far. The engine's errors that hold a value, and the terminal's own Rust strings, stay English. A short word whose row has
   another sense takes a key with `##` (mr-l10n, `docs/Voice.md`). Outside this work: `t('In')` in basic-comms `Settings/Rules.qvue` reads Entrada.
+- **Viewers in Files, record files and the terminal** (B2, 2026-12-28). Files and record files show archives, and say why there is no preview, with
+  `Try again` where that can help; the words are made once (`ironstone/shared/FilePreviews.js`). Documents and workbooks give a reason too; pictures,
+  PDF files and recordings do not yet. A document's kept preview has no `TEXT_VERSION` in its key: raise `document-v1` in `FileServices.xml` when a
+  reader changes. In a terminal, `FilesTui` shows one file (`service/ironstone/commons/TerminalFile.js`) and edits a text of up to 64 KiB and 5,000
+  lines, not one with characters a terminal drops. `agent-apps` reads there what `fileFor` allows and never edits; an Assist run is shown no
+  content. The terminal's code editor keeps its cursor and undo log over a save.
+- **Seen, not of this work.** Two saves of one file at the same moment take the same version number (`dbresource.rs`, `write_bytes`), and the second is
+  refused by the primary key with the database's own message, not told as a conflict. No text is lost.
 - **By hand, still open:** real files of Word, PowerPoint, Google Docs, WordPad and TextEdit (none was on the machine; only LibreOffice's were
   read by eye), a real e-book, an EML and an MBOX of other programs, a real SQLite file.
 - **Left as is.** The Files editor closes without asking when Escape or a click beside it leaves changed text, as other dialogs do.
