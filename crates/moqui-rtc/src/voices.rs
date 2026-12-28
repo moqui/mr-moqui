@@ -67,6 +67,17 @@ const HELD_FOR: Duration = Duration::from_secs(30);
 const ADDRESSES: usize = 8;
 /// The checks of one line from addresses that are not its own, past which it is closed: the connection keeps each of them.
 const MAX_STRANGE: usize = 512;
+
+/// Whose an address is that a line was checked from.
+enum Learned {
+    /// The line's, now if not before.
+    Own,
+    /// Another's.
+    Anothers,
+    /// One address too many for the line.
+    TooMany,
+}
+
 /// Samples of a frame of 20 ms.
 const FRAME_SAMPLES: u64 = 960;
 /// How long a line waits for a packet that is late, as the calls do ([`crate::SfuConfig::audio_reorder_wait`]).
@@ -602,22 +613,33 @@ impl Voices {
         if !peer.allowance.take(PACKETS_A_SECOND, now) {
             return true;
         }
-        let taken = peer.rtc.handle_input(input);
-        if (is_check && !self.learn(from, key, now, is_free)) || taken.is_err() {
-            self.lose(key);
+        let learned = if is_check {
+            self.learn(from, key, now, is_free)
         } else {
+            Learned::Own
+        };
+        let peer = self.lines.get_mut(&key).and_then(|line| line.peer.as_mut());
+        let is_taken = match learned {
+            Learned::Own => peer.is_some_and(|peer| peer.rtc.handle_input(input).is_ok()),
+            // its ICE session is not told of an address that is somebody else's: it would send the line's media there
+            Learned::Anothers => return true,
+            Learned::TooMany => false,
+        };
+        if is_taken {
             self.pending.insert(key);
+        } else {
+            self.lose(key);
         }
         true
     }
 
     /// A check of the line came from this address, which is the line's from now on, unless it is another's: who sends a check of
-    /// their own from somebody's address takes nothing of what comes from there. False for one check too many.
-    fn learn(&mut self, from: (Proto, SocketAddr), key: Key, now: Instant, is_free: bool) -> bool {
+    /// their own from somebody's address takes nothing of what comes from there.
+    fn learn(&mut self, from: (Proto, SocketAddr), key: Key, now: Instant, is_free: bool) -> Learned {
         let is_held = match self.by_addr.get_mut(&from) {
             Some(holder) if holder.key == key => {
                 holder.checked = now;
-                return true;
+                return Learned::Own;
             }
             Some(holder) => now.saturating_duration_since(holder.checked) < HELD_FOR,
             None => false,
@@ -625,11 +647,11 @@ impl Voices {
         if let Some(peer) = self.lines.get_mut(&key).and_then(|line| line.peer.as_mut()) {
             peer.strange += 1;
             if peer.strange > MAX_STRANGE {
-                return false;
+                return Learned::TooMany;
             }
         }
         if is_held || !is_free {
-            return true;
+            return Learned::Anothers;
         }
         let of_line = self.by_addr.iter().filter(|(_, holder)| holder.key == key);
         let of_line: Vec<_> = of_line.map(|(from, holder)| (holder.checked, *from)).collect();
@@ -640,7 +662,7 @@ impl Voices {
         }
         self.by_addr.insert(from, Holder { key, checked: now });
         self.known_changed = true;
-        true
+        Learned::Own
     }
 
     /// What the lines' datagrams are known by, when that is another than at the last call.
