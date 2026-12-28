@@ -1,8 +1,8 @@
 // A file or document named by typed keys, resolved again on each use under the caller's current rights.
 // - open(source) is the dispatcher of DocumentSourceServices, for Assist: its rules (eligible, assistDrive, assistPage) are
 //   beside the checks a download makes, and every one of them stays there.
-// - fileFor(source) is for the screens that open or import a user's file: the checks of a download alone, and in an agent's
-//   run all of open's rules too, as an agent reaches those screens with its screen tool.
+// - fileFor(source) is for the screens that open or import a user's file: the checks of a download alone, and for an agent all
+//   of open's rules too, as one reaches those screens with its screen tool, or a program with agent-apps over SSH.
 // Forward only a source's own keys. In particular never pass through includeHidden, userId, internal or location.
 const MAX = Math.min(16 * 1024 * 1024, Number(ec.factory.getConfValue("resource-facade/document-reader@max-bytes")) || 16 * 1024 * 1024)
 const unavailable = {reasonCode: "unavailable"}
@@ -339,7 +339,8 @@ function keepBytes(fileName, bytes) {
 }
 // Where the file of a source (a map, or a screen's fileSource parameter as it came) is, for server script alone: never send
 // the location to a client. A file that is not there and one the user may not have give the same answer. The caller has
-// authorization on, and what it does with the file is its own to check.
+// authorization on, and what it does with the file is its own to check. Call it in the screen's own request, never in async work
+// or a job, which does not know that agent-apps asked.
 function fileFor(source, {maxBytes = MAX, infoOnly = false} = {}) {
     const refused = {...unavailable, message: ec.l10n.localize("This file is not there, or you may not open it.")}
     if (typeof source === "string") {
@@ -350,8 +351,8 @@ function fileFor(source, {maxBytes = MAX, infoOnly = false} = {}) {
             !keysOk(source, fileKinds[source.kind].keys)) return refused
     ec.message.pushErrors()
     try {
-        // an agent's run, or a session narrowed for an agent that is not named
-        const agent = !!ec.user.agentAtWork || (ec.factory.hasFeature("llm") && ec.llm.inAgentRun())
+        // an agent's run or a session narrowed for one that is not named, and a screen an agent has open: agent-apps has no run
+        const agent = !!ec.user.agentAtWork || ec.screen.isAgentRender() || (ec.factory.hasFeature("llm") && ec.llm.inAgentRun())
         if (agent && !eligible()) return refused
         const found = fileKinds[source.kind].find(source, agent)
         if (!found || ec.message.hasError()) return refused

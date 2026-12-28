@@ -6405,6 +6405,21 @@
         }
     };
 
+    // imageSource(src) answers the address an image is shown by, or null for its own: a page's picture is _attachments/<name> in
+    // its text, which is no address here. A node view, as what an editor renders is also what it copies and saves: the
+    // document, its HTML and a copied piece keep the src they have.
+    const richTextImage = (T, vm) => !vm.imageSource ? T.Image : T.Image.extend({
+        addNodeView() {
+            return ({ node }) => {
+                const dom = root.document.createElement("img");
+                Object.entries(node.attrs).forEach(([name, value]) => { if (value != null && name !== "src") dom.setAttribute(name, value); });
+                const src = node.attrs.src || "";
+                dom.setAttribute("src", vm.imageSource(src) || src);
+                return { dom };
+            };
+        }
+    });
+
     // The editor's extensions: StarterKit (paragraphs, headings 1 to 3, bold, italic, strike, underline, code, code blocks,
     // quotes, lists, rules, breaks, history), Link (no target, class or rel of its own: the safe cleaning adds rel), Image by
     // URL (no data: URLs), the placeholder, a table (full editor only), the mention when the editor has a mention URL, the
@@ -6418,7 +6433,7 @@
             T.StarterKit.configure(starter),
             T.Link.configure({ openOnClick: false, autolink: true, linkOnPaste: true, defaultProtocol: "https",
                 HTMLAttributes: { target: null, rel: null, class: null } }),
-            T.Image.configure({ inline: false, allowBase64: false }),
+            richTextImage(T, vm).configure({ inline: false, allowBase64: false }),
             T.Placeholder.configure({ placeholder: () => vm.placeholder || "" }),
             T.Extension.create({
                 name: "mRichTextKeys",
@@ -6545,7 +6560,7 @@
         props: { modelValue: String, name: String, id: String, label: String, form: String, disable: Boolean, readonly: Boolean, tooltip: String,
             light: Boolean, placeholder: String, rows: [String, Number], enter: { type: String, default: "newline" }, mentionUrl: String,
             mentionParameters: Object, recordUrl: String, recordParameters: Object, plain: Boolean, plainToggle: { type: Boolean, default: true }, autofocus: Boolean,
-            collab: Object, aiOptOut: Boolean },
+            collab: Object, imageSource: Function, aiOptOut: Boolean },
         emits: ["update:modelValue", "update:plain", "submit", "mention", "failed"],
         data() {
             richTextCount += 1;
@@ -12579,6 +12594,12 @@
         // the words of a heading as an id: letters and digits, the rest one dash, at most 60 characters
         slug(text) {
             return mdDecode(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").substring(0, 60) || "section";
+        },
+        // the name of the page's file that a link or picture of its text names (_attachments/<name>), or null
+        attachmentName(src) {
+            const found = /^(?:\.\/)?_attachments\/([^/?#]+)$/.exec(String(src || "").trim());
+            if (!found) return null;
+            try { return decodeURIComponent(found[1]); } catch (err) { return found[1]; }
         },
         // what a link is: anchor (#id), mail (mailto:, tel:), wiki (wiki:), external (another scheme or host), path (/...), relative, or none
         linkKind(href) {

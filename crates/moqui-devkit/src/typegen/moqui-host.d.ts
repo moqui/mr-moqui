@@ -1507,6 +1507,8 @@ interface MoquiScreenFacade {
     isRenderModeText(mode: string): boolean;
     /** A screen-output mode such as xlsx, whose render is bytes. */
     isRenderModeBinary(mode: string): boolean;
+    /** `sri.isAgentRender()` for a script with no `sri`, such as a service a screen calls; false where no render is running. */
+    isAgentRender(): boolean;
     getMimeTypeByMode(mode: string): string | null;
     /** The server-static qvt report of a screen with the full check (an html render with real data), as the current user. */
     staticReport(options: { rootScreen: string; screenPath: string; parameters?: Record<string, unknown> }): {

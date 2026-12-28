@@ -48,7 +48,7 @@ profile is granted that. Existing profile grants are view-only, so nobody else g
 `{kind:'mail',store,attachmentId}` or `{kind:'wiki',wikiPageId,attachment}`. Opening one writes nothing. Each target
 resolves it again as the user through `fileFor(source)` in `DocumentSources.js`, which returns a location, never bytes.
 - `fileFor` keeps the per-source access checks and drops the Assist-only `eligible()` rule.
-- In an agent run (`ec.llm.inAgentRun()`) it applies all of `open()`'s rules. Otherwise an agent could use these screens
+- For an agent, in its run or over `agent-apps`, it applies all of `open()`'s rules. Otherwise an agent could use these screens
   to reach a records drive or a hidden chat room's page.
 
 **The menu.** A `<file-opener name label icon screen extensions dialog condition-service>` entry in the existing
@@ -232,7 +232,7 @@ Wave 1 (2026-12-28): steps 1, 2, 3, 4, A1 and A3, each reviewed and fixed. What 
   The first step that declares a target adds it to a committed spec of `KnowledgeTui`, `MessageDetail` or `Mail.qvue`, which only had a
   check by hand. `openersFor` has cost 2 to 3 s in a debug build for the first terminal page with attachments (`PagesTui`): time it in the full run.
 - **fileFor** asks access in transactions of its own, so rows the caller has not committed are not seen. An `agent-apps` session over
-  SSH has no agent origin, so it counts as the person's own session, as for a download.
+  SSH follows Assist's rules too (the owner, 2026-12-28), told by `ec.screen.isAgentRender()`: with no `AgentUse` it opens no file. A worker is not told, so call `fileFor` in the screen's own request, never in async work or a job.
 - **Text.** `create#TextFile` `crlf` decides only new and changed lines; an unchanged line keeps its end. `RecordFiles` shows neither
   the advice nor an SVG from its text yet (B2), and `get#Preview` answers kind none for an SVG.
 - **html_md.** With `document`, `resolve` that gives nothing keeps a picture's alt text and a link's words. Hidden elements, nav, forms and
@@ -240,6 +240,11 @@ Wave 1 (2026-12-28): steps 1, 2, 3, 4, A1 and A3, each reviewed and fixed. What 
   "only when there is exactly one" is the caller's. Readers may write `<ol start>`, `<li value>`, `<s>`, `colspan`, `rowspan`, `<pre>` and a
   list right in a list. Bold and italic that overlap within a word may lose the italic.
 - **Reader text.** Raise `document::TEXT_VERSION` whenever the text of an Office, EPUB or RTF reader changes again.
+- **Screens** (C1, B1, E1, E2, 2026-12-28; only `Inbox` has no committed check of an opener, as it would take its spec over 15 s):
+  `moqui.markdown.attachmentName(src)` is the browser's one rule for `_attachments/<name>`. `Files.xml` `convertImage`. `Notes` has the
+  transition `attachment` and a file list; `NotesTui` lists no files yet, and the snippet in the Notes list shows a picture's address as text
+  (both for C2). `MapOverlays.js` exports `maxBytes()`, and `store#Overlay` and Browse's `addOverlay` answer `bounds`.
+  `mantle.work.CalendarServices.import#Calendar` takes `fileLocation`, internal. A track over the antimeridian opens on the whole world.
 - **Left as is.** The Files editor closes without asking when Escape or a click beside it leaves changed text, as other dialogs do.
 
 ### 1. One rule for file kinds (first, alone) (mr-moqui, mr-boss)

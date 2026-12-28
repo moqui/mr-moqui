@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- "Import into mail" of the menus of files: an .eml or .mbox file the user has here (fileSource, resolved as the user by
+    DocumentSources.js fileFor) into a folder of an account they may send from, its Archive unless another is chosen. Opened in
+    the shell's dialog, or as a page; a file on the user's own device is imported on the account's page (Account.xml). -->
+<!-- hemp: basic-comms:outline/MailAccount -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Import mail" default-menu-include="false">
+
+    <parameter name="fileSource"/>
+
+    <!-- With authorization on, always: fileFor and import#EmailMessages check the user, and the import skips its check of the
+        account without it. Each message is stored in a transaction of its own. -->
+    <!-- hemp: basic-comms:outline/MailAccount#ear6i -->
+    <transition name="importFile" method="post" begin-transaction="false">
+        <actions><script><![CDATA[
+            const L = (text) => ec.l10n.localize(text)
+            if (!emailFolderId) { ec.message.addValidationError(null, 'emailFolderId', null, L('Choose the folder'), null); return }
+            // read as a stream, so as large as webapp@max-upload lets one be sent to the account's page
+            const {fileFor} = ec.resource.script('component://framework/service/org/moqui/resource/DocumentSources.js')
+            const file = fileFor(fileSource, {maxBytes: 2147483648})
+            if (file.reasonCode) { ec.message.addError(file.message); return }
+            const out = ec.service.sync().name('org.moqui.mail.EmailClientServices.import#EmailMessages')
+                    .parameters({emailFolderId: emailFolderId, location: file.location}).call()
+            if (ec.message.hasError()) return
+            const counts = {imported: out?.importedCount || 0, duplicates: out?.duplicateCount || 0, failed: out?.failedCount || 0}
+            if (!counts.imported && !counts.duplicates && !counts.failed) { ec.message.addError(L('No message was found in this file')); return }
+            ec.message.addMessage(ec.resource.expand('Imported ${imported}; ${duplicates} already here; ${failed} could not be read', '', counts),
+                counts.failed ? 'warning' : 'success')
+            // the Inbox names a folder's view by its account
+            emailAccountId = ec.entity.find('moqui.basic.email.EmailFolder').condition('emailFolderId', emailFolderId).one()?.emailAccountId
+        ]]></script></actions>
+        <default-response url="../../../Inbox"><parameter name="account" from="emailAccountId"/><parameter name="folder" from="emailFolderId"/></default-response>
+        <error-response url="."><parameter name="fileSource"/></error-response>
+    </transition>
+
+    <actions><script><![CDATA[
+        const L = (text) => ec.l10n.localize(text)
+        const {fileFor} = ec.resource.script('component://framework/service/org/moqui/resource/DocumentSources.js')
+        const {bytesText} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+        const file = fileFor(fileSource, {infoOnly: true, maxBytes: 2147483648})
+        fileMessage = file.message || null
+        folderOptions = []
+        if (!fileMessage) {
+            // the folders of the accounts the user may send from, but Drafts, Spam and Trash: an account's Archive first
+            const accounts = Array.from(ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailAccountAccess').call()?.accountList || [])
+                    .filter((account) => account.canSend)
+            const accountIds = accounts.map((account) => account.emailAccountId)
+            const KINDS = [['EfkArchive', 'Archive'], ['EfkInbox', 'Inbox'], ['EfkSent', 'Sent'], ['EfkOther', null]]
+            const rankOf = (folder) => KINDS.findIndex(([kind]) => kind === (folder.folderKindEnumId || 'EfkOther'))
+            const folders = !accounts.length ? [] : Array.from(ec.entity.find('moqui.basic.email.EmailFolder').condition('emailAccountId', 'in', accountIds)
+                    .condition('remoteRemovedDate', null).orderBy('sequenceNum,folderName').list()).filter((folder) => rankOf(folder) >= 0)
+            folders.sort((left, right) => (accountIds.indexOf(left.emailAccountId) - accountIds.indexOf(right.emailAccountId)) || (rankOf(left) - rankOf(right)))
+            folderOptions = folders.map((folder) => {
+                const account = accounts[accountIds.indexOf(folder.emailAccountId)]
+                const kindText = KINDS[rankOf(folder)][1]
+                return {key: folder.emailFolderId, text: `${account.accountName || account.emailAddress} · ${kindText ? L(kindText) : folder.folderName || folder.folderPath}`}
+            })
+            importForm = {fileSource, fileText: `${file.fileName} · ${bytesText(file.size)}`, emailFolderId: folderOptions[0]?.key}
+        }
+    ]]></script></actions>
+    <widgets>
+        <label type="p" text="${fileMessage}" condition="fileMessage"/>
+        <section name="NoFolder" condition="!fileMessage &amp;&amp; !folderOptions.length"><widgets>
+            <label type="p" text="You have no email account you may send from. Add one to import mail into it."/>
+            <link url="../Add" text="Add an account" icon="sym_o_add" parameter-map="{fresh:'Y'}"/>
+        </widgets></section>
+        <section name="ImportFile" condition="!fileMessage &amp;&amp; folderOptions.length"><widgets>
+            <label type="p" text="The messages of the file are kept here only; one already in the folder is not imported again." style="m-muted"/>
+            <!-- hemp: basic-comms:outline/MailAccount#ear6i -->
+            <form-single name="ImportFile" transition="importFile" map="importForm" focus-field="emailFolderId">
+                <field name="fileSource"><default-field><hidden/></default-field></field>
+                <field name="fileText"><default-field title="File"><display also-hidden="false"/></default-field></field>
+                <field name="emailFolderId"><default-field title="Into"><drop-down><list-options list="folderOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                <field name="submitButton"><default-field title="Import"><submit/></default-field></field>
+            </form-single>
+        </widgets></section>
+    </widgets>
+</screen>

@@ -40,7 +40,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="framework:story/MapsAndLocation#asf93" pin="a01622bc"/>
         </element>
         <element id="e8f11" kind="form" label="Add overlay">
-            <interaction>a geographic file uploaded, or chosen from a drive the user may open</interaction>
+            <interaction>a geographic file uploaded, chosen from a drive the user may open, or in its menu in Files, a message or a
+                page</interaction>
             <response>it shows on the map; one too large to draw at once is simplified on the server</response>
             <link type="designs" ref="story/UseMaps#ava8k" pin="5ce335f6"/>
             <link type="designs" ref="framework:story/MapsAndLocation#asf93" pin="a01622bc"/>

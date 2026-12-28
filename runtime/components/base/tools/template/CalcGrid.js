@@ -276,7 +276,8 @@ function saveFile() {
         path: row.path,
         driveId: place.driveId,
         fileSource: JSON.stringify(now),
-        digest: written.location ? ec.resource.digest(written.location) : ec.resource.digestBytes(made.contentBytes),
+        // of what was sent: another write since is a conflict of the next save
+        digest: ec.resource.digestBytes(made.contentBytes),
         canReplace: replaceable(now),
         folder: placeOf(now).label
     }

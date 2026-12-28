@@ -473,8 +473,9 @@ const text = ec.resource.getLocationText(file.location)
 It answers `fileName`, `contentType`, `size`, `location` and `versionName`, and for a drive file `driveId`, `path` and
 `canWrite`; or `reasonCode` (`unavailable`, `limit`) with a localized `message`. `maxBytes` is
 `document-reader@max-bytes` when not given. `infoOnly` leaves `location` out, to show what would be opened. Its rules are
-those of a download, and those of Assist's reads as well in an agent's run
-([Attack surface](../security/Attack-Surface-Files.md#a-file-opened-or-imported-in-another-screen)). Never send the
+those of a download, and those of Assist's reads as well for an agent, in its run or over `agent-apps`
+([Attack surface](../security/Attack-Surface-Files.md#a-file-opened-or-imported-in-another-screen)). Call it in the screen's own
+request, never in an async service or a job: a worker does not know of `agent-apps`. Never send the
 location to a client, and write nothing when the screen is only opened. A `file-opener` puts the screen in the menus of files
 ([Qvt-Client](../ui/Qvt-Client.md#openers-of-a-file)).
 

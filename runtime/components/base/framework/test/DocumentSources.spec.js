@@ -6,13 +6,15 @@ const key = {kind: "drive", driveId: DRIVE, path: "quote.txt"}
 const service = "org.moqui.resource.DocumentSourceServices.open#DocumentSource"
 const read = source => ec.service.sync().name(service).parameters({source}).call()
 const info = source => call("org.moqui.resource.DocumentServices.get#DocumentInfo", {source})
-// fileFor's answers to sources (each with its options when it has some) in a screen of the user's: asked by the person, or by
-// an agent in its run
+// fileFor's answers to sources (each with its options when it has some) in a screen of the user's: asked by the person, by an
+// agent in its run, or in a screen an agent has open with no run, as agent-apps over SSH has
 const FILE_FOR = "component://framework/test/screen/FileFor.xml"
 const mount = {screenLocation: "component://webroot/screen/webroot.xml", subscreenName: "specFileFor", userGroupId: "ALL_USERS"}
 const askedOf = asks => JSON.stringify(asks.map(ask => (Array.isArray(ask) ? ask : [ask])))
-function personFiles(...asks) {
-    const out = ec.screen.makeTest().rootScreen(FILE_FOR).render("file", {asked: askedOf(asks)}, "post")
+const personFiles = (...asks) => screenFiles(ec.screen.makeTest(), asks)
+const programFiles = (...asks) => screenFiles(ec.screen.makeTest().agent(), asks)
+function screenFiles(test, asks) {
+    const out = test.rootScreen(FILE_FOR).render("file", {asked: askedOf(asks)}, "post")
     if (out.errorMessages.length) throw new Error(out.errorMessages.join("; "))
     return out.jsonObject.answers
 }
@@ -74,7 +76,7 @@ feature("reads exact drive bytes, rejects path overrides and never writes recent
     }
 })
 
-feature("fileFor places a file for the person who may download it, with no Assist rule but in an agent's run", {
+feature("fileFor places a file for the person who may download it, with no Assist rule but for an agent", {
     requires: ["llm"],
     when() {
         const RECORDS = DRIVE + "_REC"
@@ -98,9 +100,9 @@ feature("fileFor places a file for the person who may download it, with no Assis
                 {kind: "location", location: ROOT + "/quote.txt"}, {kind: "constructor"}, {kind: "statement", driveId: DRIVE, path: key.path},
                 {kind: "mail", store: "email", attachmentId: "NONE"}, {kind: "wiki", wikiPageId: "NONE", attachment: "a.txt"},
                 {kind: "wiki", wikiPageId: "NONE"}, "{", "[]", "null", "", null)
-            const mine = {person: personFiles(records), assist: read(records), agent: agentFiles(records, key)}
+            const mine = {person: personFiles(records), assist: read(records), agent: agentFiles(records, key), program: programFiles(records, key)}
             ec.user.internalLoginUser(PLAIN)
-            const plain = {person: personFiles(key, records), assist: read(key), agent: agentFiles(key)}
+            const plain = {person: personFiles(key, records), assist: read(key), agent: agentFiles(key), program: programFiles(key)}
             ec.user.logoutUser()
             const nobody = personFiles(key)
             ec.user.internalLoginUser("john.doe")
@@ -127,9 +129,10 @@ feature("fileFor places a file for the person who may download it, with no Assis
         mine.assist.reasonCode == "unavailable"
         refusedAs(mine.agent[0]) && mine.agent[0].message == GONE
         mine.agent[1].location == ROOT + "/quote.txt"
+        mine.program == mine.agent
         // a person without AgentUse has the shared file, which their agent run and Assist have not; the records drive is not theirs
         plain.person[0].fileName == "quote.txt" && !plain.person[0].canWrite
-        plain.assist.reasonCode == "unavailable" && refusedAs(plain.agent[0])
+        plain.assist.reasonCode == "unavailable" && refusedAs(plain.agent[0]) && refusedAs(plain.program[0])
         refusedAs(plain.person[1]) && plain.person[1].message == GONE
         refusedAs(nobody[0])
         !left

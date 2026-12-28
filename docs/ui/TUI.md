@@ -196,7 +196,8 @@ button) has `writes: true`. A name that finds no element answers the nearest lab
 The Assist agents use the same client in process, one session per conversation (plans/archive/LLM-A2A-Assist.md 4.7): there
 each render is fenced and every write is held for the user's approval, so the answers mark such elements `[needs
 approval]` and add a `[needs approval] Save, Delete` line. `agent-apps` writes with its own credentials and is not
-gated.
+gated. A screen that opens or imports a user's file follows Assist's rules there: the user needs `AgentUse`, and no records
+drive is read. `moqui tui --agent` counts as the person's own terminal or browser.
 
 A worked example, the Tools task, abridged (the whole of it took 20 commands on Oct 21, 2026):
 

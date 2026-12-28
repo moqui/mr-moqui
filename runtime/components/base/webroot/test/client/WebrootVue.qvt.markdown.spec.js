@@ -424,7 +424,7 @@ browser.runInPage({
 // js/WebrootVue.qvt.coedit.test.js.
 
 browser.runInPage({
-    scripts: ["/libs/yjs/yjs.min.js", "/libs/tiptap/tiptap.min.js", "/js/MoquiLib.js", "/js/WebrootVue.qvt.js"],
+    scripts: ["/libs/vue/vue.global.prod.js", "/libs/quasar/quasar.umd.prod.js", "/libs/yjs/yjs.min.js", "/libs/tiptap/tiptap.min.js", "/js/MoquiLib.js", "/js/WebrootVue.qvt.js"],
     test: "/files/component/webroot/test/client/pages/WebrootVue.qvt.coedit.page.js",
 })
 
