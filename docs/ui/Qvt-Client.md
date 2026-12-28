@@ -164,6 +164,7 @@ other, and one with a `required` parameter is in neither.
   a root that declares the name, and only where the request does not say it itself; then it is a parameter of the request as any
   other. What a response saved in the session for the next request (`save-parameters`) never counts: that one may be another tab's.
   What the browser fetches by itself (a download link, an image) has no header: `moqui.withPageParameters(url)` puts it in the URL.
+  `m-avatar` does so for its picture.
 - **What the page is of.** The menu data's answer says the values the root settled on, in the same header, with a name that has
   none left blank. The first is the page's (`moqui.pageParameters`) until it loads anew, and it is put in the address when that said
   none, so a bookmark, a reload and Back open the same page. `$root.setUrl`, `m-link` and the other links of the shell add it to a URL of
