@@ -794,6 +794,11 @@ left:
   else, that a link of the room which leads into its call makes nobody its host and lets no guest in unasked (`linkCall`, `straightIn`),
   what the media node keeps of a leg and for how long (`Said` in `rtc/driver.rs`), and `CallTransitions.xml`, whose transitions are
   open to whom the including screen is ([Comms](../docs/security/Attack-Surface-Comms.md#call-services)).
+- **And the tabs of one user in a call and in a room** (mr-moqui `ad2e91823`, `8bafade0e`, `e8d86628c`, `bd9835795`, `45afc5400`,
+  `7e22bef9e`): which leg a tab is given (`legOfTab` in `Calls.js`, never another tab's), that the id is only in a request's body
+  and four digits of it only where a user has two (`view`, and the pushes of `signal#Typing`), and the keys of an encrypted
+  call that two tabs of a browser give each other (`tellTabs` in `WebrootCrypto.js`, and what `take` in
+  `WebrootCallKeys.js` accepts of it).
 - **The final pin**, and the check of every entry here at those commits, just before the release.
 - **Of the units, still to read:** the MySQL driver's `transmute` of a lifetime (E5), and the four untriaged shapes of
   P5 (unbounded work, git, sign-in entry points, global flags).

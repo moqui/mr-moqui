@@ -1663,7 +1663,8 @@ through the room's `update` push. `chat.typingText(roomId, userId)` is an agent'
 
 ```
 chatRoom:<chatRoomId>  {kind: 'event', chatRoomId, eventSeq, event, roomChangeSeq}   // to the room's members: a new event, as get#Timeline lists one
-                       {kind: 'typing', chatRoomId, userId, typing, statusText}   // to the other members (signal#Typing; nothing stored; statusText: an agent's "Searching…")
+                       {kind: 'typing', chatRoomId, userId, typing, statusText, tabs}   // to the other members (signal#Typing; nothing stored; statusText: an agent's "Searching…"; tabs, four digits each: only of who types in more than one browser tab)
+                       {kind: 'typing', chatRoomId, userId, typing, own: true, tab}   // to the user's own tabs
                        {kind: 'read', chatRoomId, userId, lastReadEventSeq}    // a member's read marker (read receipts; none when CHAT_READ_RECEIPTS is N)
                        {kind: 'update', chatRoomId, eventSeq, threadRootEventSeq, fields, roomChangeSeq}   // a message's linkPreviews, poll or assist card changed; the same for everyone
 chatUser:<userId>      {kind: 'room', action: 'joined'|'left'|'changed'|'role'|'settings', chatRoomId, changeSeq}
@@ -1727,7 +1728,7 @@ header's Chat badge (`counts.chat`, the app's counts service adding `get#UnreadC
 | `state` | `me` (the user's status: `status` as chosen, `presence`, `statusText`, `emoji`, `clearAtDate`, `autoAwayMinutes`), `presence` (userId to `{presence, statusText, emoji, clearAtDate, inCall}`), `unread` (chatRoomId to `{unread, mentions}`), `typing` (chatRoomId to userId to the time it ends), `reads` (chatRoomId to userId to lastReadEventSeq), `openRooms`, `outbox` (the messages not yet answered, below), `sending` (clientRef to true while asked), `online` (the browser's), `connected` (the socket's: null until it opens) |
 | `on(kind, fn)` | a listener of `event`, `update`, `typing`, `read`, `room` or `presence`, and of the store's own `outbox` (it changed), `sent` (`{clientRef, chatRoomId, threadRootEventSeq, json}`: a message of the outbox was answered) and `connection` (`{state: 'open'|'closed', reconnected}`: a screen reads what it missed); returns the function that removes it. While a screen listens to `event` or `room`, a chat push no longer reloads the tray's Chat tab (`trayReloads`); a typing, read or update signal never does |
 | `openRoom(id)`, `closeRoom(id)` | a room shown now: its events do not count as unread, and the socket is told of its topic |
-| `typing(id, false?)` | tell the room the user is typing, at most every 3 seconds, and once when it stops; `typingIn(id)` the users typing there |
+| `typing(id, false?)` | tell the room the user is typing, at most every 3 seconds, and once when it stops; `typingIn(id)` the users typing there, `typingNames(state, id, userIds, nameOf)` how they are said ("John · a3f2" for each tab of who types in two), `typingOwnTabs(state, id, now)` the user's own other tabs that type there |
 | `presenceOf(userId)`, `statusOf(userId)` | the dot (`""` while not known) and the status; `watchUsers(ids)` asks for them, the asks of the moment in one request, each user once in five minutes |
 | `myPresence()`, `quiet()` | the user's own dot (invisible is grey) and do not disturb: while it is on the page's toasts are off (`notificationClient.disableDisplay()`) and a screen plays no chat sound; the notifications are still recorded and counted |
 | `setStatus({status, statusText, emoji, clearAt, clearStatus})` | `clearAt` is minutes, `today` or `week` (the end of today or of Sunday, in the browser's zone) |
@@ -1766,7 +1767,7 @@ time). Input after an idle beat past the auto-away minutes beats at once, so the
 
 **The webroot transitions** of the store, each as the current user (401 without one): `GET /userStatus` `{myStatus}`, `POST /setUserStatus`
 (`status`, `statusText`, `emoji`, `clearAtDate` in epoch millis, `clearAfterMinutes`, `clearStatus`), `POST /userStatusHeartbeat`
-(`idleSeconds`), `GET /userStatuses?userIds=a,b` `{statusMap}`, `POST /chatTyping` (`chatRoomId`, `typing`) and `GET /chatUnread`
+(`idleSeconds`), `GET /userStatuses?userIds=a,b` `{statusMap}`, `POST /chatTyping` (`chatRoomId`, `typing`, `tab`) and `GET /chatUnread`
 `{total, unread, mentions, roomCounts, levelMap, roomNameMap}` (`levelMap`: each room's notification level, all,
 mentions or none; `roomNameMap`: each group room's name; the desktop app's notifications follow them).
 
@@ -2207,6 +2208,18 @@ in the shell (`openInShell`), but for a call through a screen's own transitions,
 no `unsafe-eval`. It loads after `WebrootCall.js` on `/qapps`, the guest page (`PublicShell.xml`) and the shell, and a
 golden test keeps it current (`UPDATE_GOLDEN=1 cargo test -p moqui-core --lib call_components_are_precompiled`).
 
+## The browser tab
+
+`moqui.tab` (`MoquiLib.js`) is the browser tab a page is in: `{id, label}`, 12 random hexadecimal digits and the first four of
+them. It is there before a screen's script runs. The server tells the tabs of a user apart by the id: a call's legs
+([Several tabs](../interfaces/WebRTC.md#several-tabs-of-one-person)) and who is typing. A reload and a link keep it: the id is
+in `sessionStorage` from `pagehide` on, is used by a page that loads within ten seconds, and is taken out as it does. A
+copy of an open tab gets an id of its own, and without storage the id lasts as long as the page. A page with another
+layout may have no `moqui.tab`; everything works without it.
+
+Send the id only to the server and in the body of a request, never in an address: addresses are logged. Other people are
+shown the label at most, and only where a user has more than one tab in the same thing. `moqui.watch.tab` is another id.
+
 ## Calls on a page of your own
 
 `moqui.call` (`WebrootCall.js`) is the page's one call: its `state` (Vue reactive) and the functions the Comms app's call
@@ -2217,9 +2230,12 @@ app, uses these:
 | Member | What it does |
 |---|---|
 | `join(callSessionId, callLegId, {through, listenOnly, video, stream})` | Connects this page. `through` is the base path of the transitions that every request about this call takes until it ends (`"/apps/<app>/<screen>"`; the default is the Comms app's `Calls`), so that the screen's own access applies; a path of this server only, anything else throws. The tab keeps it, so a call the user is still in after a reload is resumed and left by it. `listenOnly` asks for no device and shows no error for having none. `stream` is one already open (a preview's), and is the call's from then on |
-| `startCall(params, options)`, `joinCall(id, options)`, `moveHere(id, options)` | Ask the server for the leg, then `join` with the same options. With `through` they open no call page, as the page that asks shows the call; nor does Resume |
+| `startCall(params, options)`, `joinCall(id, options)`, `moveHere(id, options)` | Ask the server for the leg of this tab, then `join` with the same options. With `through` they open no call page, as the page that asks shows the call; nor does Resume. `startCall` and `joinCall` take `signal`, an `AbortSignal`: given up before the server answered, the leg leaves as soon as it is there, and the page neither enters the call nor leaves the one it is in; given up while its media connects, it leaves. The answer is then `{reasonCode: "aborted"}`. `moveHere` takes `fromLegId`, which of the user's legs to move |
+| `joinHereToo(id, options)` | `joinCall` for a tab beside another of the user's that is in the call: to listen, with no device asked for |
+| `nameOf(legId)`, `isOwnLeg(legId)` | Who a leg is, with the tab where a person is there with two ("John Doe · a3f2", "Your tab a3f2"); whether it is the user's own in another tab. `state.remotes[legId].name` is the first, kept current |
+| `legsElsewhere(view)` | The user's legs in a call on other tabs and devices, to move from |
 | `addAudio()` | The microphone of one who joined to listen: the browser asks now, and the track goes into the same connection. Answers false when it was refused. The call's own microphone button does the same (`toggleMute`); `addVideo()` and `toggleVideo()` do it for the camera. Pressed again while the browser asks, it asks once |
-| `setVolume(legId, 0..1)`, `volumeOf(legId)` | How loud this page hears a person, until the call ended, also after a hold or a leave: their voice and what they share, on another device of theirs too. An iPhone keeps an element's volume at 1, so there it is a WebAudio gain |
+| `setVolume(legId, 0..1)`, `volumeOf(legId)` | How loud this page hears a person, until the call ended, also after a hold or a leave: their voice and what they share. Set for one leg, it holds for the person's others once that leg is gone (they moved, or joined again); two that are there have a volume each. The user's own other tab is at 0 until it is set. An iPhone keeps an element's volume at 1, so there it is a WebAudio gain |
 | `wish(name)` | What a part of the page shows of the people: `set({[legId]: {camera: "none", "low", "medium" or "high", screen: true or false}})` with all it shows, each time that changes, and `end()` |
 | `watchRooms(chatRoomIds, {through})` | Keeps `state.roomCalls[chatRoomId]`, `{callSessionId or null, inCount}`, for the rooms whose call the user may join; a room that is missing is one they may not. A room watched through several screens is asked for through each. Answers the function that ends it |
 

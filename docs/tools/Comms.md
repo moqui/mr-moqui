@@ -90,7 +90,9 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   ![The single-room mode on a phone, dark: the room, someone typing, and the room's menu with Sign out](../images/chat-single-room.png)
 - <a id="chat-typing"></a>**Typing.** A member's typing shows for 6 seconds unless it is sent again
   (`signal#Typing`). A member that waits on one long call (an agent that types as another member) passes `forSeconds`
-  (up to 180), and sends `typing` false when done. Their message also ends it.
+  (up to 180), and sends `typing` false when done. Their message also ends it. Someone who types in the room in two browser
+  tabs at once is shown with both ("John · a3f2 and John · 9b7e are typing…"), and what you type in another tab of yours
+  shows as "You are typing in another tab (a3f2)…". A message says nothing of the tab it was written in.
 - <a id="room-details"></a>**A room's details.** The room's header (Media, files and links; on a phone its menu, or the
   members' faces) opens its details: full screen on a phone, the right pane on a desktop, with tabs. **People** (the
   members, Add people, Verify in an encrypted room), **Media** (the pictures and videos as a grid; a tap opens the
@@ -313,7 +315,11 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   bottom right on a narrow screen). **Move to this device:** while you are in a call on another device (or tab), every
   other page of yours shows it with Move to this device; the call moves without a gap for the others, and the first
   device leaves once this one is
-  connected (a call going straight between two devices first moves to the server, a short gap). **Call waiting:** a
+  connected (a call going straight between two devices first moves to the server, a short gap). **Join here too**, beside it,
+  keeps the call where it is and joins with this tab as well, with its microphone and camera off: you are then in the call
+  twice, as "John Doe · a3f2" and "John Doe · 9b7e" for the others, with a picture, a microphone and a hand each. You do not
+  hear your own other tab unless you press Hear this tab on its tile (in the side panel and on a phone: in the menu). Leave
+  leaves with the tab you press it in. Four tabs of yours can be in a call. **Call waiting:** a
   call that rings while you are in one offers Hold and answer (the first call waits on hold, and the others in it see
   that) and End and answer; the call on hold shows at the top with Swap (or Resume) and Leave. Calls lists the calls ringing now and the history (All, Missed, Placed, Answered) with Call back (an end-to-end
   encrypted call is called back encrypted); Home counts the missed calls until the Missed tab is opened, and so does the
@@ -582,8 +588,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   room's messages. Such a call cannot be recorded or captioned, takes no phone number, desk phone, forwarded number or
   guest, and is not merged with another call; once encrypted it stays so. It needs a current Chrome, Edge, Firefox or
   Safari: a browser that cannot encrypt call media says so and does not join, and the terminal does not answer one. The
-  keys use this browser's encryption device (Settings, My devices), which one tab holds at a time: answer the call in the
-  tab that is not using it for something else, or close the other one. See [WebRTC, Encrypted
+  keys use this browser's encryption device (Settings, My devices), which its tabs share; two of them can be in the call. See [WebRTC, Encrypted
   calls](../interfaces/WebRTC.md#encrypted-calls).
 - **Recording.** When the server allows it (`calls/recording@enabled`), the host of a call has a Record button: start,
   pause, resume and stop. Everyone in the call sees that it is recorded, before they join too, and can withdraw their

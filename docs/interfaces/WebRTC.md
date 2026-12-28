@@ -62,7 +62,8 @@ call's media may be on another member; a frame for media that is off is answered
    refused one is answered as one that does not exist (`noCallee`). Transfer and Add (`transfer#Call`,
    `add#CallParticipant`) ask the same hook (`notFound`); without a provider anyone enabled may be reached; a provider
    that fails refuses.
-2. The callee answers (`answer#Call`). The first answer wins, and the other tabs hear it.
+2. The callee answers (`answer#Call`). The first answer wins, and the ring ends in the other tabs, which may join after
+   ([Several tabs](#several-tabs-of-one-person)).
 3. Each page sends `{rtc: 'join', callSessionId, callLegId, sdp}` on its notification socket. The socket's node runs
    `bind#Connection` as the socket's user. That checks the leg and claims its next connection generation, and the frame
    goes to the call's media node with that generation.
@@ -110,6 +111,34 @@ are not there see that it goes on. The call is the room's own, with everything a
   and `addParticipant` and `transferCall` reach people and phone numbers outside the room). `searchUsers` needs a grant
   that reaches `org.moqui.comms.CommsServices.search#Users`. The stage and a raised hand go over the socket.
 
+## Several tabs of one person
+
+A user who has a call open in two browser tabs is in it twice: each tab is a leg of its own, with its own microphone,
+picture and hand. There is still one `CallParticipant` a user.
+
+- **Which tab.** The page says a random id of its tab (`moqui.tab`, [Qvt-Client](../ui/Qvt-Client.md#the-browser-tab)) as
+  `tab` in `start#Call`, `answer#Call`, `join#Call` and `move#Call`. The leg keeps it (`CallLeg.tabId`) while it is open and
+  loses it as it closes. 8 to 32 small hexadecimal digits are an id, anything else is none, and without one a call goes
+  as it does for a user with one page.
+- **Joining.** `join#Call` answers the leg the tab has (`repeated`: a reload), else takes over one of the user's that says no
+  tab and has no socket (a call started by a form), else makes a new leg. It never answers with the leg of another tab, also
+  when that tab is gone: such a leg leaves by itself a minute after its socket. A user has at most four browser legs in a call.
+  At the fifth, legs that lost their socket leave first; if none did it is refused (`tooManyTabs`).
+- **In the page.** In a second tab Join here too stands beside Move to this device. It joins with the microphone and the camera
+  off (`joinHereToo`). The user's own other tabs are not heard there until Hear this tab on their tile is pressed, or there
+  would be an echo.
+- **What is told.** Where a participant has more than one answered browser leg, each of those in the view has `tab`, the first
+  four digits of its id; else none has. The view is one for all of the user's tabs, so a page goes by its own leg and
+  its own tab, and `myLegId` is for one that has no tab. People are shown as "John Doe · a3f2" (tiles, the people list,
+  captions, hands, the stage), and the user's own other tab as "Your tab a3f2". Counts are of people. The terminal's list has
+  a row for each tab too, and its Leave leaves with all of the user's, as it is none of them.
+- **Leaving.** Leave leaves with that tab only, a direct call too. A host's removal closes every leg of the person, and so does
+  their transfer of the call. The status "in a call" ends with the last leg. A move goes from the leg it names
+  (`fromLegId`) and no other leaves; Hold is of one leg, and `onHold` of the person is true when all of theirs are held.
+- **Two people.** Someone with two tabs in a direct call takes it off the direct path for good, and neither the video prompt
+  nor another thing for a call of two is shown while either person has two.
+- **Notices.** What a person answers to the notice of a recording or a kept transcript is their answer in all their tabs.
+
 ## The call's flow
 
 How a call starts and goes on in the page (plans/archive/Comms-Messaging.md §8.3 items 1 to 7, phase 4; the Android parts,
@@ -138,10 +167,10 @@ items 4's picture-in-picture, 5 and the native call screen, are later). The user
 - **Move to this device.** A page of the user's where they are in a call elsewhere (their answered leg is `live`: its
   socket is open there) offers Move to this device. `move#Call` makes a new answered leg of the same participant
   (`movedFromLegId`), named in the push `moving`; the page joins it through the media server. When the media node notes
-  its media connected (`note#MediaEvent` `connected`), the user's other browser legs close (`CerMoved`), the push
+  its media connected (`note#MediaEvent` `connected`), the leg it moves from closes (`CerMoved`; another tab's stays), the push
   `legMoved` (with `fromLegIds`) stops the first page's media, and the media node's `ended` reaches it too. The other
   side's connection is untouched: it gets the new leg's tracks before the old ones go. A move that never connects is
-  left (`leave#Call` with its `callLegId`), and the call goes on with the first leg. One move at a time: a new
+  left (`leave#Call` with its `callLegId`), and the call goes on with the first leg. One move of a leg at a time: a new
   `move#Call` closes a move that has not connected (`CerCanceled`). A direct call ends when its person has no leg in it
   that connected or a socket holds: a move that never bound keeps nothing going. A call on the direct path stays on it
   (`directPath` allows a person two pages while one moves from the other, and no more): the new page binds direct and
@@ -177,8 +206,8 @@ measured each part, and the browser suite, are under [Tests](#tests).
 - **Audio.** Opus carries in-band FEC. RED (RFC 2198) is negotiated when the browser offers it, as current browsers do
   (`SfuConfig::red`): each frame goes again in the next packet, both ways, and the SFU recovers a frame lost on the way
   in before it forwards. At 10% loss 99% of the audio arrives, against 91% without. The page asks DTX of its Opus
-  (`usedtx=1`), so silence goes as a packet every 400 ms. An end-to-end encrypted call leaves RED out of its offers and
-  answers: its SFrame transform sees the RED payload whole, which neither the SFU nor the other page could take apart.
+  (`usedtx=1`), so silence goes as a packet every 400 ms. An end-to-end encrypted call leaves RED out of its offers (that of a page which
+  joins to listen too, whose first offer sets it for every voice) and answers: its SFrame transform sees the RED payload whole, which neither the SFU nor the other page could take apart.
   Its FEC stays, inside each Opus frame.
 - **No long hold on a lost packet.** The SFU forwards a leg's audio in order and waits at most 120 ms for a packet that
   is late (`SfuConfig::audio_reorder_wait`); before, a lost packet held the leg's audio for everyone for 15 packets
@@ -438,10 +467,16 @@ detection, simulcast layers and the W7 relay work unchanged; those bytes are SFr
 frame. A frame is `clear bytes || SFrame header || ciphertext || tag`, the layout of the `sframe` crate's frames with
 metadata.
 
-**One tab.** The keys travel over the user's crypto device, whose store one tab of a browser holds at a time
-([Chat keys](Chat-Keys.md#devices), `busy`). The tab that answers or joins takes it; while another tab of the same browser
-and user holds it (My devices, or a call in that tab), this one says so and does not join. Close the other or take the
-call there.
+**Tabs of one browser.** The keys travel over the user's crypto device, whose store one tab of a browser holds at a time; the
+others ask that tab ([Chat keys](Chat-Keys.md#devices); `busy` when it does not answer, and then the call is not joined).
+Two tabs of a browser in one call share the device, and nothing is sent by Olm to the own device. So a page gives each new
+key to the user's other tabs in the browser, while the roster has a leg of one on its device: `moqui.crypto.tellTabs`,
+over the `BroadcastChannel` those tabs share for the device. Nothing of it goes to the server. The other tab takes it by the
+rules of point 3: the leg is this user's, on this device, and the KID has its key index. The channel's name has the user, the
+device and a tag of the store's key, which the server gives to that user alone, so a page of another account in the
+same browser profile does not know the name. Nothing is stored: a tab has a call's keys in memory while it is in the call.
+What stays is what was there before: script that runs in a page of the user reaches the keys, and a page left open in the
+call keeps them after another account signed in in the profile, until it is closed or its socket ends.
 
 **What the server still sees.** RTP headers and their extensions (the audio level, for the active speaker), frame sizes
 and timing, the clear VP8 bytes, the SFrame header, and who is in the call with which device. The roster is the server's:
@@ -621,6 +656,13 @@ between the edge node and a local media node is later work.
   `./moq test-client webroot --offline --spec WebrootCall`: the side panel or the call screen, the voice-to-video
   prompt, the move's offer and push, and a declined call's quick text (sealed in an encrypted room).
   `cargo test -p moqui-host --lib notws::rtc`: a socket keeps its newest bindings, and the page's held call's.
+- `./moq test framework --spec Calls`: the tabs of one user (a leg each, four at most, one that lost its socket giving way; no
+  leg of another tab bound; four digits told, and only of two; leaving, holding and moving one; a removal of both), and
+  `CallRecording`: one answer to the notice for both. `WebrootCall`: the names, the sound, the people list, the call of two,
+  which leg is this tab's, the keys between tabs, and a join given up.
+- `./moq accept basic-comms --spec CallTabs` (acceptance): a user in two tabs and another person: both tiles there, each its own
+  microphone and hand, a reload that keeps its leg, and one tab leaving while the other stays; and two tabs of one browser
+  in an encrypted call, each decrypting the other and the other person.
 - `./moq accept basic-comms --spec CallFlow,EncryptedCallFlow` (acceptance): a voice call started with audio only, video
   turned on in it as a prompt on the other side and off again (encrypted too, under the same keys); Move to this device
   to a second page of the caller, the other side's connection and phase unchanged; call waiting's hold and answer, swap,
