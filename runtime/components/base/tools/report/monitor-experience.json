@@ -4,7 +4,7 @@
   "title": "Client experience",
   "body": {
     "folder": "Monitor",
-    "description": "How people get on with the apps and pages: completion and time per task, completion by release, what failed, frustration, searches with no result, and crashes per release (docs/tools/Monitoring.md, Client events). Each panel reads an experience dataset, whose groups of fewer than 5 records are suppressed.",
+    "description": "How people get on with the apps and pages: completion and time per task, completion by release, what failed, frustration, searches with no result, and crashes per release (docs/tools/Monitoring.md, Client events). Each panel reads an experience dataset, whose groups of fewer than 5 people are suppressed.",
     "panels": {
       "completion": {
         "title": "Completion by task: ok attempts over attempts",

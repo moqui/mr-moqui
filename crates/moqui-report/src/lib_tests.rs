@@ -279,19 +279,20 @@ fn the_services_register_at_the_locations_the_service_files_name() {
     assert_eq!(registered, named);
 }
 
-/// PR-8: a dataset with minGroupCount returns each group of fewer records suppressed, at every level, with its key and
-/// no count or value under it; the larger groups and their own small groups are kept.
+/// PR-8: a dataset with minGroupCount returns each group of fewer people suppressed, at every level, with its key and no
+/// count or value under it; the larger groups and their own small groups are kept. Many records of one person are a small
+/// group, and so are those of nobody (no count of people).
 #[test]
 fn groups_below_min_group_count_are_suppressed() {
     let mut result = match moqui_lib::json::from_json(&json!({
         "task": {"buckets": [
-            {"key": "FindRoute", "doc_count": 120, "ok": {"doc_count": 114},
-             "reason": {"buckets": [{"key": "no_route", "doc_count": 4, "attempts": {"value": 4}},
-                                    {"key": "offline", "doc_count": 6, "attempts": {"value": 6}}]}},
-            {"key": "Lookup", "doc_count": 3, "ok": {"doc_count": 3},
-             "reason": {"buckets": [{"key": "", "doc_count": 3}]}}
+            {"key": "FindRoute", "doc_count": 120, PEOPLE: 9, "ok": {"doc_count": 114, PEOPLE: 9},
+             "reason": {"buckets": [{"key": "no_route", "doc_count": 40, PEOPLE: 4, "attempts": {"value": 40}},
+                                    {"key": "offline", "doc_count": 6, PEOPLE: 5, "attempts": {"value": 6}}]}},
+            {"key": "Lookup", "doc_count": 300, PEOPLE: 1, "ok": {"doc_count": 3, PEOPLE: 1},
+             "reason": {"buckets": [{"key": "", "doc_count": 3, PEOPLE: 1}]}}
         ]},
-        "failed": {"doc_count": 2, "attempts": {"value": 2}}
+        "failed": {"doc_count": 20, "attempts": {"value": 20}}
     })) {
         Value::Map(map) => map,
         _ => unreachable!(),
@@ -300,7 +301,7 @@ fn groups_below_min_group_count_are_suppressed() {
     let result = moqui_lib::json::to_json(&Value::Map(result));
     let tasks = &result["task"]["buckets"];
     assert_eq!(tasks[0]["doc_count"], 120);
-    assert_eq!(tasks[0]["ok"]["doc_count"], 114);
+    assert_eq!(tasks[0]["ok"], json!({"doc_count": 114}), "the count of people is taken out");
     assert_eq!(
         tasks[0]["reason"]["buckets"][0],
         json!({"key": "no_route", "doc_count": null, "suppressed": true})
@@ -311,12 +312,29 @@ fn groups_below_min_group_count_are_suppressed() {
         json!({"key": "Lookup", "doc_count": null, "suppressed": true})
     );
     assert_eq!(result["failed"], json!({"doc_count": null, "suppressed": true}));
-    // no minimum suppresses nothing
-    let mut kept = match moqui_lib::json::from_json(&json!({"task": {"buckets": [{"key": "a", "doc_count": 1}]}})) {
-        Value::Map(map) => map,
-        _ => unreachable!(),
+}
+
+/// Each group of a query counts its people, at every level; a group for each person, visit or browser is refused.
+#[test]
+fn each_group_counts_its_people_and_none_is_a_persons() {
+    let aggs = |field: &str| {
+        search::Agg::map_from_value(&moqui_lib::json::from_json(&json!({
+            "task": {"terms": {"field": "moqui.attempt.task"},
+                     "aggs": {"by": {"terms": {"field": field}}, "median": {"avg": {"field": "duration_nano"}}}}
+        })))
+        .unwrap()
     };
-    assert_eq!(suppress_small_groups(&mut kept, 0), 0);
+    let mut counted = aggs("service.version");
+    count_people(&mut counted, USER);
+    let task = counted["task"].sub_aggs().unwrap();
+    for group in [task, task["by"].sub_aggs().unwrap()] {
+        assert_eq!(group[PEOPLE], search::Agg::CountDistinct { field: USER.into() });
+    }
+    assert!(!groups_by_person(&aggs("service.version"), USER));
+    for field in [USER, "moqui.visit.id", "moqui.deletion.id"] {
+        assert!(groups_by_person(&aggs(field), USER), "{field}");
+    }
+    assert!(groups_by_person(&aggs("actorKey"), "actorKey"));
 }
 
 #[test]

@@ -33,6 +33,7 @@
         <fields fieldSeqId="13" fieldPath="(null)" fieldNameAlias="allowed" fieldType="boolean"/>
         <fields fieldSeqId="14" fieldPath="(null)" fieldNameAlias="loop" fieldType="boolean"/>
         <fields fieldSeqId="15" fieldPath="(null)" fieldNameAlias="actorRole" fieldType="keyword"/>
+        <fields fieldSeqId="16" fieldPath="(null)" fieldNameAlias="actorKey" fieldType="keyword"/>
         <conditions conditionSeqId="01" fieldNameAlias="changedFieldName" fieldValue="statusId"/>
     </moqui.entity.document.DataDocument>
     <moqui.entity.document.DataDocumentUserGroup dataDocumentId="MoquiCaseEvents" userGroupId="ADMIN"/>

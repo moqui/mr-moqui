@@ -220,6 +220,15 @@ impl Agg {
         }
     }
 
+    pub fn sub_aggs_mut(&mut self) -> Option<&mut IndexMap<String, Agg>> {
+        match self {
+            Self::Filter { aggs, .. } | Self::Histogram { aggs, .. } | Self::NamedFilters { aggs, .. } => Some(aggs),
+            Self::DateHistogram(histogram) => Some(&mut histogram.aggs),
+            Self::Terms(terms) => Some(&mut terms.aggs),
+            _ => None,
+        }
+    }
+
     /// Read named aggregations in the map form.
     ///
     /// # Errors
