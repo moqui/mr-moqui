@@ -142,7 +142,7 @@ pub(super) fn run_served(
 /// (an empty specs list runs every spec of its components, which a merge would widen). One server for the run's
 /// suites saves a server start each (plans/archive/Test-Reduction.md, "Cheaper machinery"). A scanner is no difference:
 /// the merged server has one.
-fn shares_server(have: &SuiteServer, other: &SuiteServer) -> bool {
+pub(super) fn shares_server(have: &SuiteServer, other: &SuiteServer) -> bool {
     have == other
         || (have.conf == other.conf
             && have.properties == other.properties
@@ -151,7 +151,7 @@ fn shares_server(have: &SuiteServer, other: &SuiteServer) -> bool {
 }
 
 /// `other`'s components and specs added to `have`'s, each once, in order, and its scanner.
-fn merge_server(have: &mut SuiteServer, other: SuiteServer) {
+pub(super) fn merge_server(have: &mut SuiteServer, other: SuiteServer) {
     have.scanner |= other.scanner;
     for component in other.components {
         if !have.components.contains(&component) {
@@ -168,6 +168,16 @@ fn merge_server(have: &mut SuiteServer, other: SuiteServer) {
 /// The server a component's client `suite.js` in `tree` declares (`test/client`, `test/acceptance/client` with
 /// `--acceptance`, `test/proofs` with `--proofs`), its own component when it names none.
 pub(super) fn declared_server(component: &TestComponent, tree: &str) -> Result<SuiteServer, Error> {
+    server_in(component, tree)?.ok_or_else(|| {
+        Error::new(format!(
+            "{} declares no server for --serve: add one to its {tree}/suite.js, suite([...], {{ server: {{ components: [\"{}\"], specs: [...] }} }}), or run against a server with --server",
+            component.name, component.name
+        ))
+    })
+}
+
+/// As [`declared_server`], `None` when the tree has no `suite.js` or it declares none.
+pub(super) fn server_in(component: &TestComponent, tree: &str) -> Result<Option<SuiteServer>, Error> {
     let suite = component.dir.join(tree).join("suite.js");
     let declared = if suite.is_file() {
         let text = std::fs::read_to_string(&suite)
@@ -176,13 +186,8 @@ pub(super) fn declared_server(component: &TestComponent, tree: &str) -> Result<S
     } else {
         None
     };
-    let mut server = declared.ok_or_else(|| {
-        Error::new(format!(
-            "{} declares no server for --serve: add one to its {tree}/suite.js, suite([...], {{ server: {{ components: [\"{}\"], specs: [...] }} }}), or run against a server with --server",
-            component.name, component.name
-        ))
-    })?;
-    if server.components.is_empty() {
+    let mut server = declared;
+    if let Some(server) = server.as_mut().filter(|server| server.components.is_empty()) {
         server.components.push(component.name.clone());
     }
     Ok(server)

@@ -1456,9 +1456,6 @@ pub fn truthy(value: &Value) -> bool {
     }
 }
 
-/// A response's headers as `Network.responseReceived` gives them, with their names in lower case: an object of text
-/// values (the browser joins a repeated header's values with a line break, and two names that are one in lower case are
-/// joined so too), any other value an empty object.
 /// Count one network event of a measured page into `traffic`.
 fn note_traffic(traffic: &mut Traffic, method: &str, params: &Value) {
     let id = params["requestId"].as_str().unwrap_or("").to_string();
@@ -1493,6 +1490,9 @@ fn note_traffic(traffic: &mut Traffic, method: &str, params: &Value) {
     }
 }
 
+/// A response's headers as `Network.responseReceived` gives them, with their names in lower case: an object of text
+/// values (the browser joins a repeated header's values with a line break, and two names that are one in lower case are
+/// joined so too), any other value an empty object.
 fn lower_case_headers(headers: &Value) -> Value {
     let Some(map) = headers.as_object() else {
         return json!({});

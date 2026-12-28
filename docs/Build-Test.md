@@ -1590,9 +1590,9 @@ Acceptance tests can be deleted freely, since nothing depends on them.
   published, and `./moq advisories` when one is past its patching goal (neither runs on a push). `#[cfg(windows)]` is
   compiled on `windows-latest` by `.github/workflows/windows.yml` (`cargo lint`,
   `cargo test -p moqui-host --lib test_cmd::` and `cargo test -p dev-aide --lib -- confine:: vcs:: git::`, and the
-  desktop app's print adapter), on a push to master and on a pull request. Each application repository keeps a locked `ci.xml` running `surface`, `regression`,
-  `journeys`, `dependents`, `upgrade`, and the required `gate` job (a repository with no `ci.xml` falls back to the built-in
-  `./moq test <component> --junit` pipeline). The same rules hold
+  desktop app's print adapter), on a push to master and on a pull request. An application repository with no `ci.xml` has the built-in
+  `./moq test <component> --junit` pipeline, and none has one of its own yet. One with approved journeys is to have a locked
+  `ci.xml` that runs `surface`, `regression`, `journeys`, `dependents`, `upgrade`, and the required `gate` job. The same rules hold
   there: budgets are not raised, locked files need owner approval, and acceptance runs nightly, on release tags, or when asked. The engine's own opt-in test, one
   container on a real Docker or Podman socket, is `cargo test -p moqui-git --test ci_docker` with
   `MOQUI_CI_DOCKER_SOCKET` set; the container driver's for containers that stay (a secret file put in, read back and
@@ -1648,7 +1648,8 @@ test-framework`: the limits need about a minute.
 
 The **journeys suite** (`test/journeys/`) records and verifies the approved core user flows of each application
 ([JS-Test-Client, Journeys](dev/JS-Test-Client.md#journeys)). Golden-path walks move here from the regression suite so
-regression keeps rules and fixed bugs only.
+regression keeps rules and fixed bugs only. No component has recorded journeys yet: the commands are there, and an app's walk in
+`test/client/` stays until its journey is approved.
 
 - **Budget.** Journeys have their own time budget in `test/journeys/budget`, measured once and then locked. Raising it
   needs owner approval.
@@ -1670,10 +1671,12 @@ regression keeps rules and fixed bugs only.
   (`runtime/save/release-<version>/moqui.dump`), starts the current build on it, and runs step 1 of each journey
   read-only, failing on boot or page errors or on any recorded non-empty table that became empty.
 - **Gate and locked files.** `moqui journey gate --require <artifacts>` checks that every required job artifact under
-  `$MOQUI_CI_NEEDS` (or `--artifacts`) exists and passed, and that every entry in `test/journeys/catalog.txt` has a file.
+  `$MOQUI_CI_NEEDS` (or `--artifacts`) has one `report.json`, at or below it, and passed, and that every entry in `test/journeys/catalog.txt` has a file.
   `test/journeys/**`, `test/surface/**`, `test/journeys/budget`, and `ci.xml` are locked: `moqui journey
-  record` is refused when `MOQUI_CI` is set, the repository's `.claude/settings.json` hook refuses agent edits to locked
-  paths, and Smithy's `protectedPaths` branch rule requires an approval of the current head from the owner group.
+  record` is refused when `MOQUI_CI` is set, the repository's `.claude/settings.json` hook stops
+  Claude Code's edits of locked paths and the recording commands, which reminds one harness and is no lock. What holds is the
+  server's branch rule: its `protectedPaths` require an approval of the current head from the owner group, with
+  `requireMergeRequest` beside them ([Git-Hosting](interfaces/Git-Hosting.md#branch-rules)).
 
 ```sh
 moqui journey run example --viewport desktop --out journey-results

@@ -277,7 +277,7 @@ pub(crate) fn write_report(out_dir: &Path, report: &RunReport) -> Result<PathBuf
 /// Options for `moqui journey gate`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GateArgs {
-    /// Artifact names (or paths) that must exist and pass.
+    /// Artifact names (or paths below the root) that must exist and pass.
     pub require: Vec<String>,
     /// Root directory containing artifacts (defaults to `MOQUI_CI_NEEDS` if set, else `.`).
     pub artifacts: Option<PathBuf>,
@@ -285,45 +285,67 @@ pub struct GateArgs {
     pub catalogs: Vec<PathBuf>,
 }
 
-/// Resolve a required artifact name to its `report.json` path.
-/// Searches:
-/// 1. `name` directly (if a JSON file or directory containing `report.json`)
-/// 2. `<root>/<name>` (file or directory containing `report.json`)
-/// 3. `<root>/<job>/<name>/report.json` (matching CI's `$MOQUI_CI_NEEDS/<job>/<artifact>/` layout)
-pub(crate) fn resolve_artifact_report(root: &Path, name: &str) -> Option<PathBuf> {
-    let direct = Path::new(name);
-    if let Some(found) = report_at(direct) {
-        return Some(found);
+/// The directories below an artifact's own that its `report.json` is looked for in: an artifact keeps its paths as
+/// they were uploaded (`<job>/<artifact>/journey-results/report.json`).
+const REPORT_DEPTH: usize = 6;
+
+/// A required artifact's report: `<root>/<name>` or `<root>/<job>/<name>` (CI's `$MOQUI_CI_NEEDS/<job>/<artifact>/`), a
+/// file, or a directory with one `report.json` at or below it. Nowhere but below `root`, so a file of the checkout does not
+/// stand for an artifact. Why not: none is there, or several are and which one counts is not known.
+pub(crate) fn resolve_artifact_report(root: &Path, name: &str) -> Result<PathBuf, String> {
+    if !Path::new(name)
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_) | std::path::Component::CurDir))
+    {
+        return Err(format!("not a name below {}", root.display()));
     }
-    if let Some(found) = report_at(&root.join(name)) {
-        return Some(found);
-    }
-    let entries = std::fs::read_dir(root).ok()?;
-    let mut dirs: Vec<PathBuf> = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
-        .collect();
-    dirs.sort();
-    for job_dir in dirs {
-        if let Some(found) = report_at(&job_dir.join(name)) {
-            return Some(found);
+    let mut places = vec![root.join(name)];
+    let mut jobs = child_dirs(root);
+    jobs.sort();
+    places.extend(jobs.iter().map(|job| job.join(name)));
+    let mut found = Vec::new();
+    for place in places {
+        if place.is_file() {
+            found.push(place);
+        } else {
+            reports_below(&place, REPORT_DEPTH, &mut found);
         }
     }
-    None
+    match found.len() {
+        0 => Err(format!("MISSING (no report.json under {})", root.display())),
+        1 => Ok(found.remove(0)),
+        _ => Err(format!(
+            "several reports: {}",
+            found
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
 }
 
-fn report_at(path: &Path) -> Option<PathBuf> {
-    if path.is_file() {
-        return Some(path.to_path_buf());
+/// The directories in `dir`, no link followed.
+fn child_dirs(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .collect()
+}
+
+fn reports_below(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+    let report = dir.join("report.json");
+    if report.is_file() {
+        found.push(report);
     }
-    if path.is_dir() {
-        let candidate = path.join("report.json");
-        if candidate.is_file() {
-            return Some(candidate);
+    if depth > 0 {
+        for child in child_dirs(dir) {
+            reports_below(&child, depth - 1, found);
         }
     }
-    None
 }
 
 /// Evaluate `moqui journey gate`: every required artifact must exist, parse as a `RunReport`, and pass (`ok == true`),
@@ -347,11 +369,14 @@ pub(crate) fn run_gate(args: &GateArgs, print: &mut dyn FnMut(&str)) -> Result<(
 
     let mut problems = Vec::new();
     for name in &args.require {
-        let Some(path) = resolve_artifact_report(&root, name) else {
-            let msg = format!("{name}: MISSING (no report.json under {})", root.display());
-            print(&format!("FAIL {msg}"));
-            problems.push(msg);
-            continue;
+        let path = match resolve_artifact_report(&root, name) {
+            Ok(path) => path,
+            Err(reason) => {
+                let msg = format!("{name}: {reason}");
+                print(&format!("FAIL {msg}"));
+                problems.push(msg);
+                continue;
+            }
         };
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,

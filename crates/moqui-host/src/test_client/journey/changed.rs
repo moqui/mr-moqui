@@ -19,6 +19,7 @@
 //! branch, a tag, or a base that could not be read): detection fails open.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 /// What a change runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,6 +80,13 @@ pub(crate) fn select(
         with_dependents.extend(dependents_of(depends, name));
     }
     Selection::Components(with_dependents)
+}
+
+/// A component's directory below the repository's (`cwd`) as [`select`] takes it: empty when it is the repository, `None`
+/// when it is not in it (another repository's component, whose files this change does not list).
+pub(crate) fn relative_dir(cwd: &Path, dir: &Path) -> Option<String> {
+    let relative = dir.strip_prefix(cwd).ok()?;
+    Some(relative.to_string_lossy().replace('\\', "/"))
 }
 
 /// The components that depend on `name`, directly or not, by `depends` (each component's `depends-on` names); not

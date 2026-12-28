@@ -567,6 +567,16 @@ fn changed_selection_maps_components_dependents_and_fails_open() {
         changed::Selection::All(_)
     ));
 
+    // A component of its own repository is that repository's root; one elsewhere takes no path
+    let root = std::path::Path::new("/work/mr-boss");
+    assert_eq!(changed::relative_dir(root, root).as_deref(), Some(""));
+    let framework = std::path::Path::new("/work/moqui");
+    assert_eq!(
+        changed::relative_dir(framework, &framework.join("runtime/components/addon/mr-boss")).as_deref(),
+        Some("runtime/components/addon/mr-boss")
+    );
+    assert_eq!(changed::relative_dir(root, &framework.join("runtime")), None);
+
     // Missing base (None) -> fails open to All
     assert!(matches!(
         changed::select(None, &dirs, None, &deps),
@@ -609,6 +619,21 @@ fn gate_and_catalog_and_upgrade_checks_enforce_all_invariants() {
     let mut lines = Vec::new();
     run_gate(&gate_ok, &mut |line| lines.push(line.to_string())).unwrap();
     assert!(lines.iter().any(|l| l.contains("Gate PASSED")), "{lines:?}");
+
+    // CI unpacks an artifact with its paths as uploaded: the report is below it
+    let phone = needs.join("journeys/journey-results-nested/journey-results");
+    write_report(&phone, &pass_report).unwrap();
+    assert_eq!(
+        gate::resolve_artifact_report(&needs, "journey-results-nested").unwrap(),
+        phone.join("report.json")
+    );
+    // two reports in one artifact: which one counts is not known
+    write_report(&needs.join("journeys/journey-results-nested/other"), &pass_report).unwrap();
+    let several = gate::resolve_artifact_report(&needs, "journey-results-nested").unwrap_err();
+    assert!(several.contains("several reports"), "{several}");
+    // a name is one below the root
+    assert!(gate::resolve_artifact_report(&needs, desktop_dir.to_str().unwrap()).is_err());
+    assert!(gate::resolve_artifact_report(&needs.join("upgrade"), "../journeys/journey-results-desktop").is_err());
 
     // Missing artifact fails the gate
     let gate_missing = GateArgs {
@@ -683,6 +708,16 @@ fn gate_and_catalog_and_upgrade_checks_enforce_all_invariants() {
         rt.join("save/release-0.1.0/moqui.dump")
     );
 
+    // the versions are compared as versions
+    for later in ["release-0.10.0-rc.1", "release-0.10.0", "release-of-spring"] {
+        std::fs::create_dir_all(rt.join("save").join(later)).unwrap();
+        std::fs::write(rt.join("save").join(later).join("moqui.dump"), b"later").unwrap();
+    }
+    assert_eq!(
+        find_release_snapshot(&rt, "latest").unwrap(),
+        rt.join("save/release-0.10.0/moqui.dump")
+    );
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -747,6 +782,28 @@ fn evaluate_against_recorded_catches_unexpected_error_and_golden_mismatches() {
     // Clean re-run passes
     let ok = evaluate_against_recorded(&jfile, Viewport::Desktop, &captured);
     assert!(ok.ok, "{ok:?}");
+
+    // A step the layout and loading files do not have fails, and so does a file that is not there
+    let mut unrecorded = captured.clone();
+    unrecorded.layout[0].number = 2;
+    unrecorded.loading[0].number = 2;
+    let failed = evaluate_against_recorded(&jfile, Viewport::Desktop, &unrecorded);
+    assert!(!failed.ok);
+    let told = failed
+        .errors
+        .iter()
+        .filter(|error| error.contains("step 2 (desktop) is not recorded"));
+    assert_eq!(told.count(), 2, "{:?}", failed.errors);
+    let elsewhere = JourneyFile {
+        path: jdir.join("Other.journey.js"),
+        ..jfile.clone()
+    };
+    std::fs::copy(
+        jfile.transcript_path(Viewport::Desktop),
+        elsewhere.transcript_path(Viewport::Desktop),
+    )
+    .unwrap();
+    assert!(!evaluate_against_recorded(&elsewhere, Viewport::Desktop, &captured).ok);
 
     // Unexpected error fails
     let mut with_err = captured.clone();
@@ -852,4 +909,35 @@ fn parse_journey_args_supports_all_subcommands_and_rejects_bad_flags() {
     assert!(parse_journey_args(&args(&["run", "--viewport", "tablet"])).is_err());
     assert!(parse_journey_args(&args(&["run", "--runs", "0"])).is_err());
     assert!(crate::usage::command_help("journey").is_some());
+}
+
+#[test]
+fn journeys_share_the_server_their_components_declare() {
+    let dir = std::env::temp_dir().join(format!("moqui-journey-server-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let journey = |component: &str, suite: Option<&str>| {
+        let component_dir = dir.join(component);
+        std::fs::create_dir_all(component_dir.join("test/client")).unwrap();
+        if let Some(suite) = suite {
+            std::fs::write(component_dir.join("test/client/suite.js"), suite).unwrap();
+        }
+        JourneyFile {
+            component: component.to_string(),
+            path: component_dir.join("test/journeys/Main/Flow.journey.js"),
+            component_dir,
+            id: "Main/Flow".to_string(),
+            quarantined: None,
+        }
+    };
+    let one = journey("one", Some(r#"suite(["A"], { server: { specs: ["OneFixtures"] } })"#));
+    let two = journey("two", Some(r#"suite(["A"], { server: { specs: ["TwoFixtures"] } })"#));
+    let none = journey("none", None);
+    let broken = journey("broken", Some("suite(["));
+    assert!(find_declared_server(std::slice::from_ref(&none)).unwrap().is_none());
+    let shared = find_declared_server(&[none, one, two]).unwrap().unwrap();
+    assert_eq!(shared.components, ["one", "two"]);
+    assert_eq!(shared.specs, ["OneFixtures", "TwoFixtures"]);
+    // a suite that cannot be read is told, not passed over
+    assert!(find_declared_server(&[broken]).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
 }

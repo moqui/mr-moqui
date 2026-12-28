@@ -947,7 +947,8 @@ work session, for all of its commits.
   and do not keep it in the suite. A failed browser feature still writes its own `failed-*.png` for debugging.
   A phone-width (390 px) check is an acceptance test; a theme is checked only where a feature depends on it.
 - Open the browser pages in `setupSpec`, one per user and width. Module variables are not shared between cases.
-- **Walks.** The regression suite has one golden-path client walk per app (`test/client/`), kept current. Every other
+- **Walks.** An app's golden-path walk is a journey (`test/journeys/`, [Build-Test](../Build-Test.md#journeys)); until one is
+  approved, the regression suite keeps one client walk per app (`test/client/`), kept current. Every other
   walk is an acceptance test (`test/acceptance/client/`): a plan's "usable when" scenario, server side through the screens'
   transitions or in a browser, a phone-width check, an access or isolation walk. A walk has a user with only the
   needed grants, every click a user makes, and an assertion of the result.

@@ -622,13 +622,7 @@ fn select_journeys(runtime: &Path, args: &ExecArgs) -> Result<(Vec<JourneyFile>,
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let rel_dirs: Vec<(String, String)> = all_components
             .iter()
-            .map(|(name, dir)| {
-                let rel = dir
-                    .strip_prefix(&cwd)
-                    .map(|p| p.to_string_lossy().replace('\\', "/"))
-                    .unwrap_or_default();
-                (name.clone(), rel)
-            })
+            .filter_map(|(name, dir)| Some((name.clone(), changed::relative_dir(&cwd, dir)?)))
             .collect();
         let repo_comp = std::env::var("MOQUI_CI_REPOSITORY_COMPONENT")
             .ok()
@@ -1004,36 +998,40 @@ pub(crate) fn evaluate_against_recorded(
         }
     }
 
+    // a step with nothing recorded to compare with fails, as a transcript's does: it would pass whatever it shows
     let layout_path = journey.layout_path();
-    if let Ok(recorded_text) = std::fs::read_to_string(&layout_path) {
-        let recorded: Vec<layout::Step> = layout::parse(&recorded_text)
-            .into_iter()
-            .filter(|step| step.viewport == viewport.name())
-            .collect();
-        for obs in &captured.layout {
-            if let Some(rec) = recorded.iter().find(|step| step.number == obs.number) {
-                for (grade, message) in layout::grade(rec, obs) {
-                    let tagged = format!("step {}: {message}", obs.number);
-                    match grade {
-                        Grade::Significant => outcome.layout_significant.push(tagged),
-                        Grade::Minor => outcome.layout_minor.push(tagged),
-                        Grade::Same => {}
-                    }
-                }
+    let recorded: Vec<layout::Step> = read_recorded(&layout_path, &mut outcome.errors)
+        .map(|text| layout::parse(&text))
+        .unwrap_or_default();
+    for obs in &captured.layout {
+        let Some(rec) = recorded
+            .iter()
+            .find(|step| step.viewport == viewport.name() && step.number == obs.number)
+        else {
+            outcome.errors.push(not_recorded(obs.number, viewport, &layout_path));
+            continue;
+        };
+        for (grade, message) in layout::grade(rec, obs) {
+            let tagged = format!("step {}: {message}", obs.number);
+            match grade {
+                Grade::Significant => outcome.layout_significant.push(tagged),
+                Grade::Minor => outcome.layout_minor.push(tagged),
+                Grade::Same => {}
             }
         }
     }
 
     let loading_path = journey.loading_path();
-    if let Ok(recorded_text) = std::fs::read_to_string(&loading_path) {
-        let recorded: Vec<loading::Step> = loading::parse(&recorded_text)
-            .into_iter()
-            .filter(|step| step.viewport == viewport.name())
-            .collect();
-        for obs in &captured.loading {
-            if let Some(limit) = recorded.iter().find(|step| step.number == obs.number) {
-                outcome.loading_failures.extend(loading::check(limit, obs));
-            }
+    let recorded: Vec<loading::Step> = read_recorded(&loading_path, &mut outcome.errors)
+        .map(|text| loading::parse(&text))
+        .unwrap_or_default();
+    for obs in &captured.loading {
+        match recorded
+            .iter()
+            .find(|step| step.viewport == viewport.name() && step.number == obs.number)
+        {
+            Some(limit) => outcome.loading_failures.extend(loading::check(limit, obs)),
+            None => outcome.errors.push(not_recorded(obs.number, viewport, &loading_path)),
         }
     }
 
@@ -1043,6 +1041,21 @@ pub(crate) fn evaluate_against_recorded(
         && outcome.layout_significant.is_empty()
         && outcome.loading_failures.is_empty();
     outcome
+}
+
+/// The text of a recorded file, or `None` with why it was not read in `errors`.
+fn read_recorded(path: &Path, errors: &mut Vec<String>) -> Option<String> {
+    std::fs::read_to_string(path)
+        .map_err(|err| errors.push(format!("recorded file {} not read: {err}", path.display())))
+        .ok()
+}
+
+fn not_recorded(step: usize, viewport: Viewport, path: &Path) -> String {
+    format!(
+        "step {step} ({}) is not recorded in {}",
+        viewport.name(),
+        path.display()
+    )
 }
 
 /// Write recorded transcript, layout and loading files for one journey and viewport.
@@ -1073,7 +1086,8 @@ pub(crate) fn write_recorded_files(
     Ok(())
 }
 
-/// Find `runtime/save/release-<version>/moqui.dump` (or the latest `release-*` directory when `from_release == "latest"`).
+/// Find `runtime/save/release-<version>/moqui.dump` (or the one of the highest version when `from_release == "latest"`: 0.10.0
+/// is after 0.9.0, and a release after its pre-releases).
 pub(crate) fn find_release_snapshot(runtime: &Path, from_release: &str) -> Result<PathBuf, Error> {
     let save_dir = runtime.join("save");
     if from_release != "latest" {
@@ -1090,19 +1104,18 @@ pub(crate) fn find_release_snapshot(runtime: &Path, from_release: &str) -> Resul
     }
     let entries = std::fs::read_dir(&save_dir)
         .map_err(|err| Error::new(format!("no release snapshots under {}: {err}", save_dir.display())))?;
-    let mut candidates: Vec<(String, PathBuf)> = entries
+    let latest = entries
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if !name.starts_with("release-") {
-                return None;
-            }
+            let version = name.strip_prefix("release-")?;
             let dump = entry.path().join("moqui.dump");
-            dump.is_file().then_some((name, dump))
+            // a directory that names no version comes before every one that does
+            let version = semver::Version::parse(version.trim_start_matches('v')).ok();
+            dump.is_file().then_some((version, name, dump))
         })
-        .collect();
-    candidates.sort_by(|a, b| a.0.cmp(&b.0));
-    candidates.pop().map(|(_, dump)| dump).ok_or_else(|| {
+        .max_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    latest.map(|(_, _, dump)| dump).ok_or_else(|| {
         Error::new(format!(
             "no release-*/moqui.dump snapshot found under {}",
             save_dir.display()
@@ -1489,7 +1502,7 @@ fn acquire_server(
     }
 
     // Start declared server if --serve is set or if any component declares one in test/journeys/suite.js or test/client/suite.js.
-    let declared = find_declared_server(journeys);
+    let declared = find_declared_server(journeys)?;
     if args.serve || declared.is_some() {
         let suite_server = match declared {
             Some(server) => server,
@@ -1521,8 +1534,11 @@ fn acquire_server(
     Ok((server, None))
 }
 
-fn find_declared_server(journeys: &[JourneyFile]) -> Option<SuiteServer> {
+/// The server the components of `journeys` declare, one for all of them as `test-client --serve` shares one: a component
+/// with no `suite.js` that declares a server has none, one that cannot be read or wants another conf is an error.
+fn find_declared_server(journeys: &[JourneyFile]) -> Result<Option<SuiteServer>, Error> {
     let mut seen = BTreeSet::new();
+    let mut shared: Option<SuiteServer> = None;
     for journey in journeys {
         if !seen.insert(journey.component.clone()) {
             continue;
@@ -1533,12 +1549,24 @@ fn find_declared_server(journeys: &[JourneyFile]) -> Option<SuiteServer> {
             specs: Vec::new(),
         };
         for tree in [JOURNEYS_TREE, "test/client"] {
-            if let Ok(server) = serve::declared_server(&tc, tree) {
-                return Some(server);
+            let Some(server) = serve::server_in(&tc, tree)? else {
+                continue;
+            };
+            match &mut shared {
+                None => shared = Some(server),
+                Some(have) if serve::shares_server(have, &server) => serve::merge_server(have, server),
+                Some(have) => {
+                    return Err(Error::new(format!(
+                        "{} and {} want servers that are not one: run their journeys apart",
+                        have.components.join(", "),
+                        journey.component
+                    )))
+                }
             }
+            break;
         }
     }
-    None
+    Ok(shared)
 }
 
 fn run_against_server(
