@@ -1962,6 +1962,11 @@ carries the same lists as `extActions` and `extPanels`:
   one with a `permission` (a user permission) for a user without it, so an action most users of the screen would be refused
   is not offered to them. The target checks access again when it is called; a `condition` or `permission` only hides an
   item, it is never the authorization rule.
+- Where the item's fields do not tell whether an action leads somewhere, the script of the app that adds it says so:
+  `moqui.ext.offer(name, test)`, with `test(item)` true or false. It is read in a computed value, so a reactive object that is filled
+  later shows the item then. An action no script speaks for goes by its `condition` alone.
+- The slot `call-actions` of the Call screen is drawn wherever the call shows: in its lobby, its page, and the menu of the side
+  panel, the phone's view and the window. Its item is `{callSessionId, chatRoomId, kind, status}`.
 - Only the mapped fields of the item (`parameters`, `from` a field of the item) reach the target, never the whole item; a
   parameter may instead have a fixed `value` (the kind of record to make).
 - A `screen` action opens in the shell's dialog (`target="page"`: as the page), with the parameters in its query; a

@@ -11,6 +11,9 @@
  *   dialog or as the page; a transition action posts the mapped parameters and emits done.
  * - <m-ext-panel slot="room-panel" :item="room">: each panel of the slot, its screen loaded with the mapped parameters in a
  *   container of its own; one that fails shows the not-found state, the others still render.
+ * - moqui.ext.offer(name, test): the script of the app that adds an action or a panel says for which items it leads somewhere, where
+ *   the item's fields do not tell: test(item) is true or false, in a computed value, so what it reads of a reactive object counts.
+ *   One that no script speaks for is offered by its condition alone. It is a display test, as a condition is.
  *
  * Only the mapped fields of the item go to a target, never the whole item. A condition is a field test, not code.
  *
@@ -38,7 +41,13 @@
         return field.split(".").reduce((value, key) => (value == null ? undefined : value[key]), item)
     }
 
+    // the tests of apps' own scripts, by the name of what they add (offer)
+    const offers = root.Vue && root.Vue.reactive ? root.Vue.reactive({}) : {}
+
     const ext = {
+        offer(name, test) {
+            offers[name] = test
+        },
         items(path) {
             const clean = String(path || "").split("?")[0]
             if (!clean) return Promise.resolve({actions: [], panels: []})
@@ -56,6 +65,8 @@
 
         // the item meets the declared condition
         matches(declared, item) {
+            const offered = offers[declared.name]
+            if (offered && !offered(item || {})) return false
             const test = declared.condition
             if (!test) return true
             const value = fieldOf(item, test.field)
