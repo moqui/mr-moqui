@@ -894,6 +894,30 @@ fn a_dialog_named_by_open_dialog_opens_when_its_screen_is_gone_to() {
     assert_eq!(session.focus_id(), "RF.post");
 }
 
+/// The dialog a link names may be in the record's header, a level that comes after the page (a landing page's review, from its
+/// notification): it opens as the header comes, once, and a page whose header has none opens none.
+#[test]
+fn a_dialog_of_a_parent_level_named_by_open_dialog_opens_as_that_level_comes() {
+    let header = r#"{"v":1,"screen":{"path":"/apps/app/Page","pathList":["apps","app","Page"]},"c":[
+        {"t":"dynamicDialog","id":"Review","url":"/view","button":"See the change","title":"Review"}]}"#;
+    let page = r#"{"v":1,"screen":{"path":"/apps/app/Page/Text","pathList":["apps","app","Page","Text"]},"c":[]}"#;
+    let bare = r#"{"v":1,"screen":{"path":"/apps/app/Bare","pathList":["apps","app","Bare"]},"c":[]}"#;
+    let bare_page = r#"{"v":1,"screen":{"path":"/apps/app/Bare/Text","pathList":["apps","app","Bare","Text"]},"c":[]}"#;
+    let link = FakeLink::from_json(&[header, page, bare, bare_page, VIEW_JSON]).unwrap();
+    let mut session = Session::start("/apps/app/Page/Text?id=P1&_openDialog=Review");
+    session.run_now(&link);
+    assert_eq!(session.paths(), ["/apps/app/Page", "/apps/app/Page/Text"]);
+    assert_eq!(session.dialogs_open(), ["Review"]);
+    // closed, a reload of the page and its header leaves it closed
+    press(&mut session, &link, Key::Escape);
+    session.reload();
+    session.run_now(&link);
+    assert!(session.dialogs_open().is_empty());
+    session.navigate("/apps/app/Bare/Text?_openDialog=Review", true);
+    session.run_now(&link);
+    assert!(session.dialogs_open().is_empty());
+}
+
 const FIRST_CHOICE_JSON: &str = r#"{
   "v": 1,
   "screen": { "path": "/first", "title": "First" },

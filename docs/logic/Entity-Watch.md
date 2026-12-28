@@ -227,9 +227,7 @@ the text of a Knowledge page or a note.
   changes** and **Cancel request** are in the dialog that shows what the version changes, against the one that is published now. When
   another was published since the review was asked for, the dialog says that approving takes it away. A page opened from a review or
   a notification has its reviews on the first screen, without the list of spaces. When the change cannot be shown (a whiteboard, a
-  version that is gone) they are not offered. The lists of the terminal that approve other things (Notifications, its tab in the
-  tray, the reviews of Knowledge) open the page for a page review; there **Request changes** and **Refuse** stay, as they publish
-  nothing. What a browser does is [below](#a-review-in-a-browser).
+  version that is gone) they are not offered. The lists open the page for it, here as [in a browser](#a-review-of-a-page).
 - Carets, formatted editing, adding files, moving a page and asking for a review are the browser's.
 - A page that is not edited together (a file that Knowledge keeps no record of, or one that is not Markdown) is saved whole. When it is
   not as the user read it any more nothing is written, whatever its version, and the choice is **Replace the whole page with mine**.
@@ -240,7 +238,19 @@ the text of a Knowledge page or a note.
 - The preference `ENTITY_WATCH` turns it off here too. An agent's screen session (`agent-apps`, Assist) is no tab and is told nothing:
   it has the `watch` tool. A `moqui tui` that starts a server of its own has nobody else to hear of.
 
-### A review in a browser
+### A review of a page
+
+A page is approved only beside what the version changes, in a browser and in a terminal. The lists (the reviews of Knowledge, the
+Alerts panel, Notifications, the approvals of an app, My Account) have **See the change** for it in place of **Approve**, which opens
+the page on its review. **Request changes**, **Refuse** and **Cancel request** stay in them, as they publish nothing. **Approve
+selected** refuses a page. Two rules hold this, whoever calls:
+
+- A notification topic with `NotificationTopic.approveAtLink` is approved on the page of its link, and
+  `NotificationServices.approve#NotificationMessage` refuses it. Such a topic is `WikiPageReview`, and `MarketingPageReview` of
+  Marketing's landing pages.
+- `WikiServices.decide#WikiPageReview` refuses an approval that publishes without `comparedVersionName`, the version the change was
+  compared with. An agent or another caller gets both in one answer: `get#WikiPageVersionDiff` with the review's `wikiPageReviewId`
+  gives what the version changes and the `comparedVersionName` to approve it with.
 
 The page in Knowledge approves a review only in the dialog that compares it, against the version that is published now, and says when
 that one was published since the review was asked for, as approving takes it away. What was compared goes with the approval: when
@@ -248,10 +258,13 @@ another version was published meanwhile the approval is refused, and the dialog 
 
 A whiteboard's two versions are shown by pictures drawn from what each version holds (not the picture files kept beside it, whose
 names do not follow a copied or moved page). Under a picture stands what it leaves out: embedded pages and links with their
-addresses, and pictures that it does not draw. It is approved when the one asked about could be drawn.
+addresses, and pictures that it does not draw. It is approved when the one asked about could be drawn. A terminal cannot draw it, and
+says that it is compared in the browser.
 
-**Lists still approve without showing the change**: each row of the reviews in Knowledge, the Alerts panel and a row in
-Notifications (in the storefront's My Account too). Open the page to see it first. **Approve selected** refuses a page review.
+A blog post of Marketing is reviewed as its wiki page, in Knowledge under Marketing's Content or under Commons. A landing page has
+**See the change** at its top for an approver: what the version asked about changes against the one on the site, with **Approve** and
+**Refuse** under it, which its notification opens. Its approval publishes nothing. A text saved again ends the request, which leaves
+the lists and is asked for again.
 
 ### Between the tab and the server
 

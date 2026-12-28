@@ -1208,8 +1208,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A request that a user review a version of a page before it is published, and the decision: requested,
             then approved (which publishes the version unless told not to), changes requested (with a note back) or
             cancelled. One row per reviewer; with no reviewerUserId any user who may update the page may decide it. The
-            reviewer is notified on topic WikiPageReview, an approval the tray decides (approve#WikiPageReview,
-            refuse#WikiPageReview); the requester on WikiPageReviewDecision. Services: org.moqui.resource.WikiServices
+            reviewer is notified on topic WikiPageReview, an approval given beside what the version changes and refused there or in
+            the tray (refuse#WikiPageReview); the requester on WikiPageReviewDecision. Services: org.moqui.resource.WikiServices
             request#WikiPageReview, decide#WikiPageReview, cancel#WikiPageReview, find#WikiPageReviews.</description>
         <field name="wikiPageReviewId" type="id" is-pk="true"/>
         <field name="wikiPageId" type="id"/>
@@ -1248,13 +1248,13 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="WprRequested" toStatusId="WprChangesRequested" transitionName="Request Changes"/>
             <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="WprRequested" toStatusId="WprCancelled" transitionName="Cancel"/>
 
-            <!-- a page to review, an approval the tray decides (R23): wikiPageReviewId, wikiPageId, wikiSpaceId, pagePath,
+            <!-- a page to review, an approval given on its page, where the change is shown (approveAtLink; R23): wikiPageReviewId, wikiPageId, wikiSpaceId, pagePath,
                 pageName, versionName, authorUserId, authorName, note, dueDate; on the record WikiPageReview. The email
                 template is the app's to set (Mantle's setup data sets NOTIFICATION). -->
             <moqui.security.user.NotificationTopic topic="WikiPageReview" description="Page to Review" typeString="info"
                     showAlert="Y" persistOnSend="Y" receiveNotifications="Y" isPrivate="Y"
                     titleTemplate="${authorName} asked you to review ${pageName}" linkTemplate=""
-                    approveServiceName="org.moqui.resource.WikiServices.approve#WikiPageReview"
+                    approveServiceName="org.moqui.resource.WikiServices.approve#WikiPageReview" approveAtLink="Y"
                     refuseServiceName="org.moqui.resource.WikiServices.refuse#WikiPageReview" refuseReasonRequired="Y"/>
             <!-- the decision, to the requester: wikiPageReviewId, wikiPageId, wikiSpaceId, pagePath, pageName, versionName,
                 reviewerUserId, reviewerName, decision (approved or changes), decisionText, decisionNote -->

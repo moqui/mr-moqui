@@ -436,6 +436,9 @@ pub struct Session {
     /// What the screen Back asked for held when it was left, by the id of Back's request: put back when that reply
     /// brings that screen, and dropped with any other answer to it (an error, a login, a superseded request) ([`Kept`]).
     back_kept: Option<(u64, Location, Kept)>,
+    /// The dialog a screen was asked with (`_openDialog`) that is in none of its levels yet: a record's header, which holds
+    /// it, comes after the page. It opens as that level comes, and is dropped with the next screen.
+    awaited_dialog: Option<String>,
     /// The component states of that screen, taken by `load_parts` as its components load.
     restoring: BTreeMap<String, (String, ComponentState)>,
     /// A display's text from its value url, by field id.
@@ -558,6 +561,7 @@ impl Session {
             trees: BTreeMap::new(),
             components: BTreeMap::new(),
             back_kept: None,
+            awaited_dialog: None,
             restoring: BTreeMap::new(),
             shown_text: BTreeMap::new(),
             given_text: BTreeMap::new(),
@@ -657,6 +661,15 @@ impl Session {
                     self.put_fragments();
                     self.reindex(true);
                     self.note_recent_record();
+                    // not over what the user opened meanwhile
+                    if self.overlays.is_empty() {
+                        if let Some(id) = self
+                            .awaited_dialog
+                            .take_if(|id| self.index.dialogs.contains_key(id.as_str()))
+                        {
+                            self.open_dialog(&id);
+                        }
+                    }
                 }
             }
             (Purpose::Transition, Reply::Transition(result)) => self.transition_reply(result),
@@ -2385,7 +2398,9 @@ impl Session {
         } else {
             Vec::new()
         };
+        self.awaited_dialog = None;
         let missing = self.nav.set_leaf(model, parameters.clone());
+        let parents_come = !missing.is_empty();
         self.edits.forget_saved();
         self.check_walk();
         self.note_recent_record();
@@ -2438,12 +2453,12 @@ impl Session {
         // a dialog the screen was asked with (`_openDialog`: a transition's answer, a link), opened as the browser
         // opens it; only when the screen is gone to, not on its reloads, which keep the parameter
         if navigate {
-            if let Some(id) = parameters
-                .get("_openDialog")
-                .filter(|id| self.index.dialogs.contains_key(*id))
-                .cloned()
-            {
-                self.open_dialog(&id);
+            if let Some(id) = parameters.get("_openDialog").cloned() {
+                if self.index.dialogs.contains_key(&id) {
+                    self.open_dialog(&id);
+                } else if parents_come {
+                    self.awaited_dialog = Some(id);
+                }
             }
         }
         // the field the screen's focus-field put the cursor in, which takes the screen's keys while empty and untouched:

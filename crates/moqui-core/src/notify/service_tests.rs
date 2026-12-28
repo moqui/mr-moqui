@@ -277,6 +277,7 @@ fn a_user_lists_decides_and_marks_only_their_own_notifications() {
         ("canApprove", "true"),
         ("canRefuse", "true"),
         ("refuseReasonRequired", "true"),
+        ("approveAtLink", "false"),
         ("inboxEnumId", "NinNotifications"),
         ("topicDescription", "Approvals"),
         ("showAlert", "false"),
@@ -429,5 +430,50 @@ fn a_user_lists_decides_and_marks_only_their_own_notifications() {
     assert!(viewed(&facade, &shared, "alice") && viewed(&facade, &shared, "carol"));
     login("carol");
     assert_eq!(count(&call("get#UserNotifications", &[]), "approvalCount"), 0);
+
+    // a topic approved at its link: the lists are told, an approval here is refused and its service not called, a refusal is taken
+    {
+        let _authz = ctx.disable_authz();
+        row(
+            &facade,
+            "moqui.security.user.NotificationTopic",
+            &[
+                ("topic", "AtLink"),
+                ("approveServiceName", "test.Decide.approve#Thing"),
+                ("approveAtLink", "Y"),
+                ("refuseServiceName", "test.Decide.refuse#Thing"),
+            ],
+        );
+    }
+    login("bob");
+    let at_link = notify("AtLink", "alice", "Approve PO5", |note| {
+        note.record("moqui.test.Order", "PO5").reason("approval");
+    });
+    login("alice");
+    let listed = call("get#UserNotifications", &[("approvals", Value::Bool(true))]);
+    let Some(Value::List(items)) = listed.get("notificationList") else {
+        panic!("{listed:?}")
+    };
+    let Some(Value::Map(item)) = items.first() else {
+        panic!("{listed:?}")
+    };
+    assert_eq!(item.get("canApprove"), Some(&Value::Bool(true)));
+    assert_eq!(item.get("approveAtLink"), Some(&Value::Bool(true)));
+    call(
+        "approve#NotificationMessage",
+        &[("notificationMessageId", Value::string(&at_link))],
+    );
+    assert!(errors().contains("Open the page to approve it"));
+    assert!(!viewed(&facade, &at_link, "alice"));
+    assert_eq!(description(&facade, "PO5"), None);
+    call(
+        "refuse#NotificationMessage",
+        &[
+            ("notificationMessageId", Value::string(&at_link)),
+            ("reason", Value::string("not this one")),
+        ],
+    );
+    assert_eq!(errors(), "");
+    assert_eq!(description(&facade, "PO5").as_deref(), Some("refused not this one"));
     let _ = std::fs::remove_dir_all(&dir);
 }

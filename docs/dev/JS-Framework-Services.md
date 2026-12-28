@@ -515,7 +515,8 @@ The trash of `dbresource://` deletes a user asks for ([Revision-Management, Tras
 | `get#WikiPageHistory`, `get#WikiPageVersionDiff`, `restore#WikiPageVersion` | The page → `versionList`, `currentVersionName`, `publishedVersionName` |
 | `get#WikiPageBacklinks`, `get#WikiPageLinks` | The page → `backlinkList` |
 | `upload#WikiPageAttachment`, `delete#WikiPageAttachment` | The page, `attachmentFile` or `filename` → `attachmentReference`; a deleted file of a `dbresource://` space goes to the trash |
-| `request#WikiPageReview` | The page, `versionName`, `reviewerUserIdList`, `dueDate`, `note` → `wikiPageReviewIdList`; then `approve#`, `refuse#`, `cancel#WikiPageReview` |
+| `request#WikiPageReview` | The page, `versionName`, `reviewerUserIdList`, `dueDate`, `note` → `wikiPageReviewIdList`; then `decide#`, `refuse#`, `cancel#WikiPageReview` |
+| `decide#WikiPageReview` | `wikiPageReviewId*`, `decision*` (`approve` or `changes`), `decisionNote`, `comparedVersionName`, `publish` → `statusId`, `publishedVersionName`. An approval that publishes needs the `comparedVersionName` that `get#WikiPageVersionDiff` answers for the `wikiPageReviewId`, with what the version changes |
 
 ### The others
 
@@ -583,7 +584,7 @@ What the shell and shared widgets call. `NotificationServices` is inline actions
 |---|---|
 | `NotificationServices.get#UserNotifications` | `inboxEnumId`, `topic`, `viewed`, `fromDate`, `text`, `pageIndex`, `pageSize` → `notificationList`, `notificationListCount`, `unreadCounts`, `approvalCount` |
 | `NotificationServices.mark#NotificationsViewed` | `notificationMessageId` or `notificationMessageIdList`, `inboxEnumId` → `viewedCount` |
-| `NotificationServices.approve#NotificationMessage`, `refuse#NotificationMessage` | `notificationMessageId*`, `reason` → `results`: calls the topic's approve or refuse service |
+| `NotificationServices.approve#NotificationMessage`, `refuse#NotificationMessage` | `notificationMessageId*`, `reason` → `results`: calls the topic's approve or refuse service. A topic with `approveAtLink` is approved on its link's page only |
 | `NotificationServices.store#WebPushSubscription`, `delete#WebPushSubscription`, `get#WebPushStatus` | `endpoint*`, `p256dhKey*`, `authSecret*` → `subscriptionId` |
 | `NotificationServices.register#PushDevice`, `unregister#PushDevice` | `provider*` (fcm, unifiedpush), `token*`, `p256dhKey`, `authSecret`, `appId`, `platform`: a native app's FCM token or UnifiedPush endpoint, with its push keys |
 | `NotificationServices.ack#Push` | `ackId*` → `acked`: the current user's device showed the push |
