@@ -459,7 +459,9 @@ test("a call through a screen that says what it has not is offered none of that 
     Object.assign(call, { me: "ann", connect: () => Promise.resolve(null), prepareKeys: () => Promise.resolve(null) });
     try {
         state.calls = { W1: known, W2: view("W2") };
+        state.movedAway = { callSessionId: "W1" };
         await call.join("W1", "L1", { through: "/apps/hall/R1", listenOnly: true });
+        assert.equal(state.movedAway, null, "in it again, so it is not elsewhere any more");
         Object.assign(state, { participantsOpen: true, captions: { allowed: true, on: true, lines: [], assistAllowed: true, assist: true, assistLook: false, transcriptAllowed: true },
             recordingOf: { W1: { enabled: true, canRecord: true, recording: null } } });
         assert.deepEqual(missing(), [], "a screen that says nothing has all");

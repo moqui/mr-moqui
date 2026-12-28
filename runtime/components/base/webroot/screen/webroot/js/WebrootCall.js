@@ -1389,6 +1389,8 @@
             const video = !publishOnly && !listenOnly && options.video !== false && !state.settings.cameraOff;
             state.current = callSessionId;
             state.legId = legId;
+            // it had gone from here to another tab or device, and this page is in it again
+            if (state.movedAway && state.movedAway.callSessionId === callSessionId) state.movedAway = null;
             if (state.calls[callSessionId]) call.stageFrame(state.calls[callSessionId]);
             const devices = root.navigator && root.navigator.mediaDevices;
             if (devices && devices.setCaptureHandleConfig && !call.captureHandle) {
