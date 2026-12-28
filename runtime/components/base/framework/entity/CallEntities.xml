@@ -934,6 +934,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="keepCallTranscript" type="text-indicator"><description>Y: a call of the room keeps a transcript from its
             start, kept by its host, with the notice and consent a host's "Keep a transcript" has (plans/archive/Machine-Learning.md
             §2.9); set by an owner or moderator (CallCaptionServices set#RoomCallTranscript)</description></field>
+        <field name="callMembersOnly" type="text-indicator"><description>Y: the calls of the room are for its members
+            alone: no call link leads into them, nobody else and no number is added to them, and they are not merged with another
+            call. For rooms whose members a component keeps by a right of its own; set by its data</description></field>
     </extend-entity>
     <!-- ========== end W8 ========== -->
 </entities>

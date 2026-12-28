@@ -205,9 +205,25 @@ function roomMember(chatRoomId, userId) {
   return !!access?.isMember && !access?.isArchived
 }
 
+/**
+ * Whether the calls of a room are for its members alone (ChatRoom.callMembersOnly): no link of it leads into them, nobody else is added
+ * to them, by their number neither, and they are not merged with another call.
+ */
+function membersOnly(chatRoomId) {
+  return !!chatRoomId && one('moqui.chat.ChatRoom', { chatRoomId })?.callMembersOnly === 'Y'
+}
+
+/** Internal (CallTransfers.js): why the call takes in nobody more by hand, a user (userId) who is no member of its room or a number; null for no reason. */
+function closedTo(p) {
+  const session = one(SESSION, { callSessionId: p.callSessionId })
+  return { isClosed: !!session && membersOnly(session.chatRoomId) && !(p.userId && roomMember(session.chatRoomId, p.userId)) }
+}
+
 /** Whether the user may see the call: a participant not taken out of it, or a member of the room of a group call. */
 function canSee(session, userId) {
   if (!session || !userId) return false
+  // however they came into it, who is not in the room is not in a call that is its members' alone
+  if (session.statusId !== 'CssEnded' && membersOnly(session.chatRoomId) && !roomMember(session.chatRoomId, userId)) return false
   const participant = participantOf(session.callSessionId, userId)
   if (participant && participant.admissionStatusId !== 'CasRevoked') return true
   // out of the call since they left its room (leaveRoom): the room decides again, as for someone who was never in it
@@ -2414,6 +2430,7 @@ function createLink(p) {
   if (chatRoomId) {
     const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId).call()
     if (!access?.canPost) return refuse('notFound', 'Chat room not found')
+    if (membersOnly(chatRoomId)) return refuse('membersOnly', 'The calls of this room are for its members alone, so no link leads into them')
   }
   const hours = Math.min(Math.max(Number(p.expiryHours) || LINK_HOURS, 1), LINK_MAX_HOURS)
   if (p.wikiPageId && !ec.resource.script('component://framework/service/org/moqui/call/CallBoards.js').readable(p.wikiPageId))
@@ -2538,9 +2555,12 @@ function checkToken(p) {
   }
 }
 
-/** Whether the link's owner may post in the link's room now: a meeting of theirs is the room's (its events, Assist's answers) only then. */
+/**
+ * Whether the link's owner may post in the link's room now: a meeting of theirs is the room's (its events, Assist's answers) only then,
+ * and never of a room whose calls are for its members alone.
+ */
 function linkRoomOpen(link) {
-  if (!link.chatRoomId) return false
+  if (!link.chatRoomId || membersOnly(link.chatRoomId)) return false
   const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess')
     .parameters({ chatRoomId: link.chatRoomId, userId: link.ownerUserId }).disableAuthz().call()
   return !!access?.canPost
@@ -3801,6 +3821,7 @@ const operations = {
   joinAgent, sendAgent, leaveAgent, joinBrowser, leaveBrowser, presentBrowser, noticePresenter, lookChanged, lookFrame,
   // who sees a call, for the scripts of the call's other parts (CallRecordings.js): the session's row and the user
   canSee: (p) => ({ canSee: canSee(p.session, p.userId) }),
+  closedTo,
   start, startPhone, phoneEvent, phoneToVoicemail, answer, decline, join, leave, end, move, holdOwn, bind, heartbeat, release, mediaEvent, expire, expireItem, get, active, roomCalls, sendRoomCall,
   registerNode, capabilities, history, countMissed, markMissedSeen, createLink, findLinks, revokeLink, revokeUserLinks, checkToken, openLink,
   guestJoin, guestState, guestBind, guestLeave, admit: (p) => admitOrDeny(p, true), deny: (p) => admitOrDeny(p, false),

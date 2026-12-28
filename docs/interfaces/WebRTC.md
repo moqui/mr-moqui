@@ -290,7 +290,8 @@ account (`basic-comms` `CallGuest.xml`, the `call` token route). The token is sh
    A link made in a room leads into the call the room has, whoever began it, while the link's owner may post there. In a call
    the link did not open its guests wait in the lobby, also by a link set to "straight in", unless the link's owner is in the
    call; those in it let them in, and the link's owner from outside too. Beside a direct call, which is of its two people,
-   and a phone call the link has a meeting of its own.
+   and a phone call the link has a meeting of its own, and so it has in a room whose calls are for its members alone
+   ([A room's meeting](#a-rooms-meeting)).
 2. The guest's page gets a credential that lasts 4 hours. It sends the credential in the first frame of its own socket,
    `/callws`, never in a URL. That socket takes only the rtc frames of the guest's own call and leg: no topics, no
    notifications, nothing of the room or its history.

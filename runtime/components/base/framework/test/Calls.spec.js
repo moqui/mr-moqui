@@ -973,6 +973,73 @@ feature("who calls a room in which others only walked in rings those who are not
     }
 })
 
+feature("the calls of a room that are its members' alone take no link, nobody by hand, no number and no other call, and whoever is out of the room is out of them", {
+    when() {
+        const TRANSFER = "org.moqui.call.CallTransferServices."
+        const open = roomOf(A, "Calls spec open", [B]), closed = roomOf(A, "Calls spec closed", [B, C])
+        // a link of the room from before leads into a meeting of its own
+        const link = as(B, "create#CallLink", {name: "Old link", policy: "link", chatRoomId: closed})
+        sys(() => ec.entity.find("moqui.chat.ChatRoom").condition({chatRoomId: closed}).updateAll({callMembersOnly: "Y"}))
+        const tried = chatRoomId => {
+            const {callSessionId, call} = as(B, "start#Call", {chatRoomId, quiet: true})
+            const added = as(B, TRANSFER + "add#CallParticipant", {callSessionId, userId: D})
+            const seen = !!as(D, "get#Call", {callSessionId}).call
+            return {callSessionId, name: call.roomName, added: added.reasonCode || "", seen, theirs: seen ? as(D, "get#Call", {callSessionId}).call.roomName : null,
+                rooms: as(D, "get#RoomCalls", {chatRoomIdList: [chatRoomId]}).roomCallList.length,
+                link: as(B, "create#CallLink", {name: "Way in", chatRoomId}).reasonCode || ""}
+        }
+        const free = tried(open), kept = tried(closed), {callSessionId} = kept
+        const guest = anon("join#AsGuest", {token: link.token, displayName: "Mallory"})
+        const out = {free, kept, guest: {admission: guest.admission, isIn: guest.callSessionId === callSessionId, room: session(guest.callSessionId).chatRoomId}}
+        anon("leave#AsGuest", {credential: guest.credential})
+        out.number = as(B, TRANSFER + "add#CallParticipant", {callSessionId, phoneNumber: "+15555550123"}).reasonCode
+        out.merged = [[callSessionId, free.callSessionId], [free.callSessionId, callSessionId]].map(([id, otherCallSessionId]) =>
+            as(B, TRANSFER + "merge#Calls", {callSessionId: id, otherCallSessionId}).reasonCode)
+        // a member who is not in the call is added as ever
+        out.member = as(B, TRANSFER + "add#CallParticipant", {callSessionId, userId: C}).reasonCode || ""
+        // who is in it and no member any more, whatever took them out of the room
+        as(C, "answer#Call", {callSessionId})
+        sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId: closed, userId: C}).updateAll({leftDate: ec.user.nowTimestamp}))
+        out.left = as(C, "get#Call", {callSessionId}).reasonCode
+        for (const id of [callSessionId, free.callSessionId]) as(B, "end#Call", {callSessionId: id})
+        return out
+    },
+    then({free, kept, guest, number, merged, member, left}) {
+        free.added == "" && free.seen && free.rooms == 1 && free.link == ""
+        // the name of the room is told to who is in the room
+        free.name == "Calls spec open" && free.theirs == null
+        kept.added == "membersOnly" && !kept.seen && kept.rooms == 0 && kept.link == "membersOnly"
+        guest == {admission: "admitted", isIn: false, room: null}
+        ["membersOnly", "outboundNotAllowed"].includes(number)
+        merged == ["membersOnly", "membersOnly"]
+        member == ""
+        left == "notFound"
+    }
+})
+
+feature("a link's board goes on the stage of the room's call only where anyone may present", {
+    when() {
+        const chatRoomId = roomOf(A, "Calls spec link board", [B])
+        const first = as(B, "start#Call", {chatRoomId, quiet: true}).callSessionId
+        const {wikiPageId} = as(B, "create#MeetingBoard", {callSessionId: first, pageName: "Link board"})
+        as(B, "end#Call", {callSessionId: first})
+        const {callLinkId} = as(B, "create#CallLink", {name: "With a board", chatRoomId, wikiPageId})
+        const stageAfter = mode => {
+            const {callSessionId} = as(A, "start#Call", {chatRoomId, quiet: true})
+            as(A, "set#CallShareMode", {callSessionId, shareModeEnumId: mode})
+            const {call} = as(B, "open#CallLink", {callLinkId})
+            as(A, "end#Call", {callSessionId})
+            return [call.callSessionId === callSessionId, call.stage.wikiPageId || null]
+        }
+        return {wikiPageId, hosts: stageAfter("CsmHosts"), anyone: stageAfter("CsmAnyone")}
+    },
+    then({wikiPageId, hosts, anyone}) {
+        !!wikiPageId
+        hosts == [true, null]
+        anyone == [true, wikiPageId]
+    }
+})
+
 feature("a room's call is told to those who may join it, asked for and pushed, and to nobody else", {
     when() {
         const GROUP = "CALLS_SPEC_EXTERNAL", outside = "CALLS_SPEC_OUTSIDE"
