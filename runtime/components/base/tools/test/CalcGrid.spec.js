@@ -252,6 +252,7 @@ feature("CalcGrid in Dashboards: an administrator has the Tools app's own access
         access.json.tools === true
         access.json.canAuthor === true
         access.json.canShare === true
+        access.json.canSave === true
         scheduling.canSchedule === true
         scheduling.schedulesPath == "/apps/dashboards/Schedules"
         outsider.canSchedule === false

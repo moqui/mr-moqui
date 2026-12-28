@@ -372,7 +372,9 @@ What a person reads there is set in the authorization data, not in a document. A
   documents shared with them, refreshes and exports, and sees the authors' edits as they are made. An author edits a
   document they read, with the others who have it open; it is its owner's to save and delete. An author under one
   profile alone changes only a document whose data that profile offers, or one over no data that is their own, so opening
-  a shared document under another profile gives its reader no edit of it.
+  a shared document under another profile gives its reader no edit of it. Whether they may save a document is the report
+  engine's to say (`calcAccess` `canSave`, the viewer's own grant of `save#Definition`): where they may not, the page
+  offers Save to Files alone.
 - **A blank spreadsheet** (Blank spreadsheet, or New with no data chosen; `open#CalcDocument` `blank`) is one empty
   sheet over no data, under a profile an author's, saved and shared as any document.
 - **A workbook to start from.** New takes a workbook file (Start from a workbook: xlsx, xlsm, xlsb, ods, csv or tsv,
@@ -412,7 +414,11 @@ What a person reads there is set in the authorization data, not in a document. A
   answer is `conflict` with `currentDigest`, or `gone`, nothing is written, and the user chooses a copy or their version
   over the change. A sheet with database rows says that the file holds the rows, for everyone who may open it. A
   workbook over 32 MB is refused (`export#CalcDocument` `maxBytes`) and can be downloaded. The terminal has Save to Files
-  last in its menu, as a copy. A sheet from a file is a scratch workbook: its changes are the room's until they are saved.
+  last in its menu, as a copy. A sheet from a file is a scratch workbook: its changes are the room's until they are saved,
+  and the server drops a room after 20 minutes without a request (`room.rs` `IDLE`) or when it restarts. While it has
+  changes that are not saved the page asks for it every four minutes, until twelve hours after the last change, and the
+  terminal every five minutes while its screen is open. When the page is left for another screen the room stays, and
+  CalcGrid opened again in the same app within those 20 minutes offers the sheet; closing the tab asks first.
 - **Add to dashboard** puts the cells selected (or the sheet's used area) of a saved document on one of the viewer's
   own dashboards, as a table, bars, a pie or a number: a panel over the dataset `calcgrid` (below). For a document
   with charts it also offers a chart of this document: the panel names the chart by its id and is drawn as the chart

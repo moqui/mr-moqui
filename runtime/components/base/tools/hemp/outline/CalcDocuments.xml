@@ -29,7 +29,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ek4wd" kind="field" label="File">
             <shows>the file opened from a drive, a mail message or a page, what the sheet does not have of it, and
                 whether its changes are saved</shows>
-            <response>the sheet is over no data, and nothing is written until the user saves it</response>
+            <response>the sheet is over no data, and nothing is written until the user saves it. Left for another
+                screen with changes that are not saved, it is offered here again for 20 minutes</response>
             <link type="designs" ref="framework:story/FilesAndPages#akf7q" pin="c6b128e7"/>
             <link type="implements" artifact="transition:component://tools/screen/Dashboards/CalcGrid.xml#calcOpenFile:post"/>
         </element>

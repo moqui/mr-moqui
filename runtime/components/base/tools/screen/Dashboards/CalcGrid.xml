@@ -231,7 +231,7 @@
                     .concat(access.fixedProfile ? [] : choices.filter(choice => choice !== current).map((choice, index) => ({t: 'link', id: 'CalcGridUse' + index,
                         text: 'Read as ' + choice.label, url: 'calcProfile?profileId=' + encodeURIComponent(choice.id || 'tools'), method: 'post', kind: 'hidden-form-link'})))
                 const sheet = (room, props) => ({t: 'component', id: 'CalcGridSheet', name: 'calcgrid', props: Object.assign({room, profileId: reading,
-                    documents: access.documents, saveToFiles: true, editable: (access.profiles.find(profile => profile.profileId === reading) || {canAuthor: access.tools}).canAuthor}, props)})
+                    documents: access.canSave, saveToFiles: true, editable: (access.profiles.find(profile => profile.profileId === reading) || {canAuthor: access.tools}).canAuthor}, props)})
                 const back = {t: 'link', id: 'CalcGridBack', text: access.documents ? 'All documents' : 'Close the file', url: here}
                 if (fileSource) {
                     ec.context.put('profileId', reading)

@@ -577,6 +577,30 @@ fn save_to_files_is_last_in_the_menu_and_says_the_name_the_copy_has() {
     assert!(!menu_items(&View::of(&props, &state), &props).contains(&SAVE_MENU));
 }
 
+/// A sheet of a file is on the server alone: while it has edits that are not in Files it is asked for, so that the server
+/// keeps it, and an edit made while a save runs is one of those.
+#[test]
+fn a_sheet_with_edits_saved_nowhere_is_kept_on_the_server() {
+    let (mut props, mut state) = loaded(true);
+    props["saveToFiles"] = json!(true);
+    let answer = |seq: i64| json!({"roomId": "d1", "shared": false, "seq": seq, "sheets": props["room"]["sheets"]});
+    let (opened, first, second) = (answer(0), answer(1), answer(2));
+    props["room"] = opened;
+    state.local = Value::Null;
+    assert_eq!(CalcGrid.poll_millis(&props, &state), None, "nothing to lose yet");
+    CalcGrid.receive(&props, &mut state, first);
+    assert_eq!(CalcGrid.poll_millis(&props, &state), Some(KEEP_MILLIS));
+    let last = menu_items(&View::of(&props, &state), &props).len() - 1;
+    menu(&props, &mut state, last);
+    CalcGrid.receive(&props, &mut state, second);
+    let saved = json!({"name": "budget.xlsx", "path": "budget.xlsx", "errors": null});
+    CalcGrid.receive(&props, &mut state, saved.clone());
+    assert_eq!(CalcGrid.poll_millis(&props, &state), Some(KEEP_MILLIS));
+    menu(&props, &mut state, last);
+    CalcGrid.receive(&props, &mut state, saved);
+    assert_eq!(CalcGrid.poll_millis(&props, &state), None);
+}
+
 /// The `charts` edit an answer posts: the document's whole list of charts.
 fn charts_sent(acts: &[Act]) -> Value {
     let [Act::Call { url, parameters }] = acts else {

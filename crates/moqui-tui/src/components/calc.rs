@@ -19,7 +19,7 @@
 //! Props: `room`, what `open#CalcDocument` answered when the screen was drawn (the screen's `tui` text opens it, as the
 //! viewer); `editable`; `profileId`, the access profile each call is made under; `saveToFiles`, that the screen has
 //! `calcSaveFile`, with `fileSource` and `fileName` of a file the sheet was opened from; `documents` false where the
-//! screen keeps no documents. The cells come from `calcCells` (the
+//! screen keeps no documents, or not this viewer's. The cells come from `calcCells` (the
 //! rows and columns on screen), a cell's content as typed from `calcContent`, the room's state from `calcState`, and an
 //! edit is posted to `calcEdit` ([`Act::Call`]); `calcRefresh`, `calcSave`, `calcRevert` and `calcExport` (as JSON)
 //! are the menu's, and `calcSaveFile` last in it. A saved document's room is followed on its topic `calc:<roomId>` when the session's link pushes
@@ -27,7 +27,9 @@
 //! shows who comes and goes, and on another's edit reads the room's state again, and the cells only when the edit
 //! changed one it holds (docs/ui/Qvt-Client.md, CalcGrid rooms). It is read again every 15 seconds then, in case a
 //! frame was missed; a link that cannot push reads it every second and a half for the others' edits and places. The
-//! reads ask `since` the view's last edit, and a room that did not change answers only who is where.
+//! reads ask `since` the view's last edit, and a room that did not change answers only who is where. A sheet that is no
+//! saved document is read so every five minutes while it has edits that are not in Files, as the server drops a room
+//! nobody asks for (`moqui_calc::room::IDLE`), and those edits with it.
 //!
 //! The charts are drawn below the sheet (`c`); an author adds one of the selection from the menu, and changes the
 //! chosen one's (`C`) title, labels, series and type or removes it, each sent as the `charts` edit of the whole list,
@@ -74,6 +76,8 @@ const POLL_MILLIS: u64 = 1_500;
 /// While the room's frames are pushed, it is read again this often in case one was missed, which also keeps the view's
 /// place among the others' (`together::PRESENCE_TTL` is a minute).
 const PUSHED_POLL_MILLIS: u64 = 15_000;
+/// How often a sheet with edits saved nowhere is asked for, well within the 20 minutes the server keeps a room unused.
+const KEEP_MILLIS: u64 = 300_000;
 /// A column's width in characters is its width in pixels over this, as a browser's average character.
 const PIXELS_PER_CHARACTER: f64 = 8.0;
 const ROOM_GONE: &str = "ROOM_GONE";
@@ -136,6 +140,9 @@ struct View {
     left: i32,
     /// The room's last edit the view has.
     seq: i64,
+    /// The last edit Save to Files was asked with, and the last one it saved.
+    saving: i64,
+    saved: i64,
     /// The cells read for the rows and columns on screen, and for the frozen rows.
     block: Value,
     frozen: Value,
@@ -884,6 +891,7 @@ fn menu_choice(view: &mut View, props: &Value, choice: usize) -> Vec<Act> {
             let source = props["fileSource"].as_str().unwrap_or_default().to_string();
             let name = props["fileName"].as_str().or(view.room["title"].as_str());
             let name = name.unwrap_or_default().to_string();
+            view.saving = view.seq;
             let extra = [("mode", "copy".to_string()), ("fileSource", source), ("name", name)];
             call(view, props, "calcSaveFile", &extra)
         }
@@ -1022,6 +1030,7 @@ impl Component for CalcGrid {
         {
             // Save to Files: the name it has there
             view.message = format!("Saved to Files as {name}");
+            view.saved = view.saving;
         } else if errors.is_empty() {
             state.data = Some(value);
         }
@@ -1297,12 +1306,17 @@ impl Component for CalcGrid {
 
     fn poll_millis(&self, props: &Value, state: &ComponentState) -> Option<u64> {
         let view = View::of(props, state);
-        let every = if state.pushed && view.live {
+        if view.gone {
+            return None;
+        }
+        if view.room["shared"] != true {
+            return (view.seq > view.saved).then_some(KEEP_MILLIS);
+        }
+        Some(if state.pushed && view.live {
             PUSHED_POLL_MILLIS
         } else {
             POLL_MILLIS
-        };
-        (view.room["shared"] == true && !view.gone).then_some(every)
+        })
     }
 
     /// A saved document's room, `calc:<roomId>`, while the session sends frames, once the view is kept: its client id
