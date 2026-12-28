@@ -103,7 +103,12 @@
                 if (this.answer) this.answer(what.ok);
                 // an answer that names no screen leaves the form as it is
                 if (what.ok && what.screen) watch.goesOn(this.posted.form, this.posted.fields);
-                else if (what.ok) { watch.saved(this.posted.form, this.posted.fields); }
+                else if (what.ok) {
+                    const { form: sent, fields } = this.posted;
+                    // a background submit makes them its first values too (m-form, settle)
+                    if (what.stays) { watch.settling(sent, fields); sent.fieldsOriginal = Object.assign({}, sent.fieldsOriginal, copy(fields)); }
+                    watch.saved(sent, fields);
+                }
                 this.answer = this.posted = null;
             } else if (op === "read") { this.looks = false; this.part.load++; Object.assign(this.part, { told: null, due: 0, pending: null }); this.part.text = JSON.stringify(what); this.draw(what); }
             // the page was looked at quietly: what differs is told, or taken at once

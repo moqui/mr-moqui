@@ -1002,6 +1002,37 @@ task_save_db() {
     info "Saved $(rel "$dir")"
 }
 
+# Move $1 to $2, when there is one.
+reload_save_move() {
+    [ -e "$1" ] || [ -L "$1" ] || return 0
+    run_cmd mkdir -p "$(dirname "$2")" && run_cmd mv "$1" "$2"
+}
+
+# The exit of a reload-save that did not restore its save, a Ctrl-C at the seal's question too: the database from before
+# goes back.
+reload_save_put_back() {
+    [ -e "$RELOAD_OLD_DIR" ] || return 0
+    local wait
+    # the Postgres of an interrupted restore is stopping
+    for wait in 1 2 3 4 5; do
+        server_pid >/dev/null || break
+        sleep "$wait"
+    done
+    if server_pid >/dev/null; then
+        warn "a Postgres still runs in $(rel "$CLUSTER_DIR"): the database from before is in $(rel "$RELOAD_OLD_DIR")"
+        return 0
+    fi
+    if [ -e "$RELOAD_OLD_DIR/embedded" ] || [ -L "$RELOAD_OLD_DIR/embedded" ]; then
+        rm_path "$CLUSTER_DIR"
+        reload_save_move "$RELOAD_OLD_DIR/embedded" "$CLUSTER_DIR" || return 0
+    fi
+    if [ -e "$RELOAD_OLD_DIR/txlog" ]; then
+        rm_path "$RUNTIME_DIR/txlog"
+        reload_save_move "$RELOAD_OLD_DIR/txlog" "$RUNTIME_DIR/txlog" || return 0
+    fi
+    rmdir "$RELOAD_OLD_DIR" && warn "the database from before is back in $(rel "$CLUSTER_DIR")"
+}
+
 task_reload_save() {
     local bin dir
     parse_save_args reload-save "$@"
@@ -1009,10 +1040,17 @@ task_reload_save() {
     [ -f "$dir/moqui.dump" ] || die "no save named $SAVE_NAME (no $(rel "$dir/moqui.dump"))"
     require_server_stopped reload-save
     bin=$(any_binary) || exit 1
-    rm_path "$CLUSTER_DIR"
-    rm_path "$RUNTIME_DIR/txlog"
+    # load-save asks for a seal that does not open by itself, so the database is deleted only once the save is restored.
+    [ ! -e "$RELOAD_OLD_DIR" ] || die "$(rel "$RELOAD_OLD_DIR") holds the database from before a reload-save that was" \
+        "interrupted: move its embedded/ and txlog/ back to $(rel "$CLUSTER_DIR") and $(rel "$RUNTIME_DIR/txlog"), or" \
+        "delete it"
+    trap reload_save_put_back EXIT
+    reload_save_move "$CLUSTER_DIR" "$RELOAD_OLD_DIR/embedded" || die "could not move $(rel "$CLUSTER_DIR") aside"
+    reload_save_move "$RUNTIME_DIR/txlog" "$RELOAD_OLD_DIR/txlog" || die "could not move $(rel "$RUNTIME_DIR/txlog") aside"
     info "Restoring the embedded database from $(rel "$dir/moqui.dump")"
     run_moqui "$bin" load-save "$CLUSTER_DIR" "$dir/moqui.dump" || die "load-save failed"
+    trap - EXIT
+    rm_path "$RELOAD_OLD_DIR"
     if [ -z "$SKIP_OPENSEARCH" ] && { [ -d "$OS_DIR/data" ] || [ -f "$dir/opensearch-data.tar.gz" ]; }; then
         opensearch_pause
         clean_opensearch_data
@@ -1125,9 +1163,11 @@ EOF
 
 help_reload_save() {
     cat <<'EOF'
-Restores a save-db copy: clean-db, then pg_restore of runtime/save/<name>/moqui.dump into a new
-embedded database (moqui load-save), then the OpenSearch data when the save has it. The server
-must be stopped. The name defaults to "default".
+Restores a save-db copy: pg_restore of runtime/save/<name>/moqui.dump into a new embedded database
+(moqui load-save), then the OpenSearch data when the save has it. The server must be stopped. The
+database from before is deleted once the save is restored, and put back when it is not (a wrong or
+no answer for the seal, a failed restore), so the disk needs room for both. The name defaults to
+"default".
   ./moq reload-save
   ./moq reload-save before-upgrade
 

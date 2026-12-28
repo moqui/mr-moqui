@@ -266,7 +266,28 @@ impl Session {
             .records
             .retain(|record| found.values().any(|share| share.record == *record));
         self.together.shares = found;
+        self.together_texts();
         out
+    }
+
+    /// The longer texts of the forms are known before the server says which fields are shared.
+    fn together_texts(&mut self) {
+        let mut shares = std::mem::take(&mut self.together.shares);
+        for share in shares.values_mut().filter(|share| !share.room.is_joined()) {
+            let form = self.index.forms.get(&share.form);
+            let fields = form.map(|form| form.fields.as_slice()).unwrap_or_default();
+            let fields = fields.iter().filter_map(|id| self.index.fields.get(id));
+            let is_text = |field: &&FieldInfo| matches!(field.widget, Widget::TextArea { read_only: false, .. });
+            let kinds: BTreeMap<String, Kind> = fields
+                .filter(is_text)
+                .map(|field| (field.name.clone(), Kind::Long))
+                .collect();
+            if !kinds.is_empty() {
+                let values = self.together_values(share, &kinds);
+                share.room.texts(&values);
+            }
+        }
+        self.together.shares = shares;
     }
 
     fn form_is_shown(&self, form: &FormInfo) -> bool {
@@ -345,8 +366,9 @@ impl Session {
 
     /// The screen is still what the record has, though that was changed.
     pub(super) fn together_looked(&mut self) {
+        let now = Instant::now();
         self.together_each(|room, values| {
-            room.looked(values);
+            room.looked(values, now);
             room.answers()
         });
     }
@@ -383,27 +405,37 @@ impl Session {
         share.room.reread(&mut values, Instant::now());
     }
 
-    /// The user took the value a field was saved with by another, and not their own.
-    pub(super) fn together_takes_record(&mut self, key: &str) {
-        let Some(field) = self.index.fields.get(key) else {
-            return;
-        };
-        for share in self.together.shares.values_mut() {
-            if field.form.as_ref() == Some(&share.form) {
-                share.room.forgets(&field.name);
+    /// The user was asked about the field with this key, and chose what another put in it, or saved it with (`record`).
+    pub(super) fn together_chose(&mut self, key: &str, record: bool) {
+        self.together_answered(key, |room, name, values, now| {
+            if record {
+                room.forgets(name);
+            } else {
+                room.chose(name);
             }
-        }
+            room.takes_theirs(name, values, now);
+        });
     }
 
-    /// The user was asked, and chose what another put in the field with this key.
-    pub(super) fn together_chose(&mut self, key: &str) {
-        let Some(field) = self.index.fields.get(key) else {
+    /// The user was asked, and keeps what the field shows.
+    pub(super) fn together_kept(&mut self, key: &str) {
+        self.together_answered(key, Room::keeps);
+    }
+
+    fn together_answered(&mut self, key: &str, say: impl Fn(&mut Room, &str, &Values, Instant)) {
+        let Some(name) = self.index.fields.get(key).map(|field| field.name.clone()) else {
             return;
         };
-        for share in self.together.shares.values_mut() {
-            if field.form.as_ref() == Some(&share.form) {
-                share.room.chose(&field.name);
-            }
+        let form = self.index.fields.get(key).and_then(|field| field.form.clone());
+        let found = self
+            .together
+            .shares
+            .iter()
+            .find(|(_, share)| Some(&share.form) == form.as_ref());
+        if let Some((key, mut share)) = found.map(|(key, share)| (key.clone(), share.clone())) {
+            let values = self.together_values(&share, &share.room.kinds());
+            say(&mut share.room, &name, &values, Instant::now());
+            self.together.shares.insert(key, share);
         }
     }
 
@@ -549,6 +581,9 @@ impl Session {
             let first = given.map_or_else(|| self.edits.original(&field.id), String::as_str);
             if let Some(value) = written.out(first) {
                 values.first.insert(field.name.clone(), value);
+            }
+            if self.is_asked(&field.id) {
+                values.open.insert(field.name.clone());
             }
             if self.edits.is_dirty(&field.id) && given.is_none_or(|given| given != shown) {
                 values.edited.insert(field.name.clone());
@@ -770,7 +805,7 @@ impl Session {
     /// The form is sent.
     pub(super) fn together_saving(&mut self, form: &str) {
         self.together_save(form, |room, values| {
-            room.posted(values);
+            room.posted(values, Instant::now());
             Vec::new()
         });
         let fields = self.index.forms.get(form).map(|form| form.fields.clone());
@@ -792,10 +827,15 @@ impl Session {
         for share in self.together.shares.values_mut().filter(|share| share.form == form) {
             share.saving = false;
         }
-        let mut kept = self.together_save(form, |room, values| room.saved(ok, values));
+        let share = self.together.shares.values().find(|share| share.form == form);
+        let load = share.map_or(0, |share| share.load);
+        let mut kept = self.together_save(form, |room, values| room.saved(ok, load, values, Instant::now()));
         // the user may not be in the room, and which fields are shared not be known: none of them shows an older value until
         // the screen comes again, and what was typed since stays
         let share = self.together.shares.values().find(|share| share.form == form);
+        if share.is_some_and(|share| share.room.is_past()) {
+            self.together.reread.insert(form.to_string());
+        }
         let posted = share.filter(|_| ok).map(|share| share.posted.clone());
         for (id, posted) in posted.into_iter().flatten() {
             if self.edits.is_dirty(&id) && kept.insert(id.clone()) {
@@ -901,7 +941,17 @@ impl Session {
             .filter(|record| self.together.records.contains(record))
             .collect();
         let tab = Json::from(self.watch_tab());
+        let owns: BTreeSet<String> = self
+            .together
+            .shares
+            .iter()
+            .filter(|(_, share)| holds_own(share))
+            .map(|(key, _)| key.clone())
+            .collect();
         for (key, share) in &mut self.together.shares {
+            if owns.contains(key) {
+                share.room.forgets_texts();
+            }
             if left.contains(&share.record) {
                 if let Some(mut message) = share.room.quit() {
                     (message["key"], message["tab"]) = (Json::from(key.as_str()), tab.clone());
@@ -1028,6 +1078,11 @@ impl Session {
 
 /// A question about a field both typed in.
 impl Session {
+    fn is_asked(&self, key: &str) -> bool {
+        let mut overlays = self.overlays.iter();
+        overlays.any(|overlay| matches!(overlay, Overlay::Confirm(confirm) if confirm.is_about(key)))
+    }
+
     pub(super) fn ask_typed(&mut self, field: TypedOver) {
         // one still open for the field is asked with the newer value
         self.overlays.retain(|overlay| match overlay {

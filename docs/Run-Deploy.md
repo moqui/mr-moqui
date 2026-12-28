@@ -1097,8 +1097,8 @@ reported has no level.
 | `moqui [options]` | Start the server in the foreground |
 | `moqui serve [options]` | Start it in the background. It returns once the server is listening and prints the address and process id; logs go only to the files. Stop it with SIGTERM |
 | `moqui load [name=value ...]` | Load data files into the configured database, then exit |
-| `moqui save-db <cluster-dir> <dump-file>` | `pg_dump` of an embedded cluster, usually `runtime/db/embedded`. A server may start or stop while it runs: the last of them to end stops the postmaster, and the server has the settings it was started with (a command's: 200 connections, no `pg_stat_statements`) until it starts again with no other process using it, and warns where they are not its own |
-| `moqui load-save <cluster-dir> <dump-file>` | `pg_restore` into an embedded cluster; stop the server first |
+| `moqui save-db <cluster-dir> <dump-file>` | `pg_dump` of an embedded cluster, usually `runtime/db/embedded`. A server may start or stop while it runs: the last of them to end stops the postmaster, and the server has the settings it was started with (a command's: 200 connections, no `pg_stat_statements`) until it starts again with no other process using it, and warns where they are not its own. At a terminal it asks for the passphrase or recovery shares of a seal that does not open by itself ([Sealed start](#sealed-start)) |
+| `moqui load-save <cluster-dir> <dump-file>` | `pg_restore` into an embedded cluster; stop the server first. It asks for the seal as `save-db` does |
 | `moqui tui [--path P] [--user U]` | The apps in this terminal, on this runtime; `--server URL` reaches a running server instead ([TUI](ui/TUI.md)) |
 | `moqui test`, `moqui test-client` | Component specs ([Testing](Build-Test.md#component-specs), [JS-Test-Client](dev/JS-Test-Client.md)) |
 | `moqui test-load` | A component's load script against a running server ([Load-Runner](tools/Load-Runner.md)) |
@@ -1603,7 +1603,9 @@ screen does not edit this seed job's schedule.
 
   A `.tar.gz` holds the backup directory's contents at the top. Changing `mirrorEncrypt` sends every archive again in
   the new form and leaves the old-form objects alone.
-- **Restore**: restore a dump with `moqui load-save` while the server is stopped. What it makes is `moqui_app`'s,
+- **Restore**: restore a dump with `moqui load-save` while the server is stopped. On a runtime whose seal does not open by
+  itself run it at a terminal, where it asks for the passphrase or the recovery shares ([Sealed start](#sealed-start)), as
+  `moqui save-db` does; a scheduled one needs an automatic method. What it makes is `moqui_app`'s,
   whoever owned it in the dump. A dump has no grants and no `pg_stat_statements`: the cluster gives its read-only role
   what a restore makes, and the next start makes the extension. On another Postgres `pg_restore --no-owner` takes the
   dump as [the role that owns the database](#the-databases-role). `load-save` also restores the content dump
@@ -2006,7 +2008,9 @@ Work on the files opens that runtime: the seal's method, and the command or the 
 of stopping: `moqui load` and the other commands that boot a runtime ask for the passphrase or the recovery shares,
 offer to make the production seal of a runtime with the `dev` seal (or, for a server, with none) and show its recovery
 shares once; a server waiting sealed asks on its terminal while its socket still takes an operator's `unseal`. A
-service, a detached `moqui serve` and a run with no terminal ask nothing.
+passphrase seal that its recovery shares opened gets a new passphrase from the server only, which offers it there: a
+command opens the seal for itself, perhaps beside the server that holds it, and leaves its file as it is (`moqui operator
+rekey --method passphrase --recovery` sets one). A service, a detached `moqui serve` and a run with no terminal ask nothing.
 
 **Why it stopped.** A boot that stops at the seal, or a server that waits there, logs the reason with every file it
 read by its full path (`seal.json` and what it holds, never a key; the operator's seal marker; the lock; each conf file
@@ -2198,7 +2202,11 @@ ever went to them ([Managed instances](#managed-instances)).
 `moqui load` and other commands that boot a runtime open its seal with no operator: an automatic method, or on a
 production runtime with no seal yet a root key in memory only, never a seal of their own; a `passphrase` or `shamir`
 seal they open only at a terminal, which asks for its passphrase or recovery shares (with no terminal, they stop and
-say why). `moqui operator init` with no server running makes the seal on the files. A server on a host with no Unix
+say why). `moqui save-db` and `load-save`, which read the embedded cluster's passwords from the seal, ask there too, before
+they write or restore anything; where the seal stays closed they go on with a `pgpass` file in the cluster's directory, or stop
+where it has none. Standard input is the terminal then, so give a sealed dump's identity as a file, not piped to
+`--identity -`. An answer that opens a seal which `moqui operator seal` had closed takes its mark away, as `unseal` does: the
+next start opens by itself where it can, so seal it again when it is to stay sealed. `moqui operator init` with no server running makes the seal on the files. A server on a host with no Unix
 socket (Windows) does not start in production without its `seal.json`.
 
 **Recovery shares** (3 of 5 by default, `seal@threshold` of `seal@shares`) are made at init for every method but
@@ -2227,7 +2235,9 @@ root key with new keys under it as `rotate-root` makes them, the bootstrap secre
 shares made and printed once; a bundle from before opens the database no longer, so export the new one at once. It needs no server: with none running it works on the files. The keyring's own keys and
 the stored secrets predate it, as whoever read the dev seal's file could have opened them: once the server serves,
 `moqui operator rotate all --emergency` makes new keys (every session ends). `moqui
-load` and the other commands refuse such a runtime until then, unless run at a terminal, where they offer to make it.
+load` and the other commands that boot a runtime refuse such a runtime until then, unless run at a terminal, where they offer to make it.
+`save-db` and `load-save` never make it: a standby takes the first machine's seal from its recovery bundle, which goes on
+a runtime with no seal only.
 An archive of a development runtime (`./moq archive`) carries its `dev` seal only with its embedded database; on a
 production host its first `moqui load` or `moqui` at a terminal then asks for the production seal's passphrase. On a cluster, rekey one member off the dev seal,
 then restore the others from its recovery bundle. The desktop app does this itself when its Developer tools go off, and
@@ -2268,7 +2278,7 @@ starts it again, sealed by that file. A signal while sealed, or after the unseal
 the process. The unit takes the socket from `moqui-operator.socket` and sets `LimitCORE=0`; the server also turns core
 dumps off itself, and on Linux makes itself not dumpable (`PR_SET_DUMPABLE=0`, so another process of its user cannot
 read its memory; a server in the environment variable `MOQUI_AGENT_RUN`, which Dev AIDE gives an agent's command in a container, leaves that out with a warning, but for a `production` one, which takes it for an error) and locks the root key's page out of swap (`mlock`; a `LimitMEMLOCK` too low for it is logged). So does each
-other `moqui` command that opens a seal (`moqui load`, `save-db`, and `moqui operator`, which reads passphrases and
+other `moqui` command that opens a seal (`moqui load`, `save-db`, `load-save`, and `moqui operator`, which reads passphrases and
 shares), before it reads the seal or asks. The
 server logs an error when it runs as root, since every child of it would be root too.
 
@@ -3312,8 +3322,9 @@ The conf, the `.env` names and the commands are in
   operator unseal --recovery`), unless `moqui operator rekey --method ... --recovery` gave it a method of its own before,
   which needs the shares and no server. Automation that starts it needs an automatic method (`tpm`, `kms`, `transit`).
   Its data is one of: the same external database; a replica that is promoted before it starts; or the last backup
-  restored (`moqui load-save`), mirrored off the first machine ([Backups](#backups)). `load-save` asks nobody to open the
-  seal, so a standby that restores a backup needs an automatic method.
+  restored (`moqui load-save`), mirrored off the first machine ([Backups](#backups)). `load-save` opens the seal by an
+  automatic method, or asks at a terminal for the passphrase or the first machine's recovery shares; automation that restores
+  a backup needs an automatic method.
 - **Taking over.** With none of the pairing's members linked, the edge node admits the standby: it gets every name of
   the pairing, replication starts with full sends, and the queue delivers. The takeover is noted on the pairing
   (System › Edge Clients › Clients, Takeovers) and sent as a notification to the edge node's administrators. To have
@@ -3902,9 +3913,9 @@ What the drill shows besides the data: a restored database reads its encrypted f
 keys of the instance it came from. A test runtime's dev seal is a file, which the drill copies; a production server's
 are in its seal, so keep the recovery bundle (`moqui operator export-seal FILE`, [Sealed start](#sealed-start)) offline
 beside the backups. On a real server, by hand: put the bundle on the second machine's clean runtime (`moqui operator
-init --from FILE`, then `moqui operator unseal --recovery`), with the dumps (and the age identity, for sealed ones),
-stop its server, `moqui load-save runtime/db/embedded <moqui-...dump>` (`--identity <file>` for a sealed one; the
-content dump of the same name beside it is restored too), run
+init --from FILE`), with the dumps (and the age identity, for sealed ones), and with its server stopped, at a terminal,
+`moqui load-save runtime/db/embedded <moqui-...dump>` (it asks for the passphrase or the recovery shares, as the start after
+it does; `--identity <file>` for a sealed dump; the content dump of the same name beside it is restored too), run
 `moqui operator end-links --keys --apps --phones --agents --jobs --reason "restore drill"`, start it, and open the
 repositories, an issue, the forum and a pipeline's log. Search on Postgres, the default, is in the dumps; an OpenSearch index ([Search](#search)) is not, so
 index the data again on the second instance. The options cost nobody anything in a drill, as the second instance is a

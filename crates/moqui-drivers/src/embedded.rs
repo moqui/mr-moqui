@@ -861,9 +861,10 @@ mod cluster {
     }
 
     /// The passwords of the cluster's roles from the runtime's `seal.json` (plans/archive/Sealed-Secrets.md S4), for
-    /// `save-db`, `load-save` and a test snapshot: the seal this process opened already, else the runtime's own opened
-    /// with no operator (an automatic method). None with no seal, an ephemeral one, or no superuser's password in it:
-    /// the cluster's own `pgpass` files then. A role's password the seal does not have yet is made there.
+    /// `save-db`, `load-save` and a test snapshot: the seal this process opened already (the two commands open it by the
+    /// runtime's conf, or ask at a terminal, first), else the runtime's own opened with no operator (an automatic
+    /// method). None with no seal, an ephemeral one, or no superuser's password in it: the cluster's own `pgpass` files
+    /// then. A role's password the seal does not have yet is made there.
     ///
     /// A seal that does not open (one that needs an operator, a `seal.json` that is not read) falls back to that
     /// `pgpass` only when the cluster in `dir` has one, with a warning. Otherwise it is an error: with no password the
@@ -905,7 +906,13 @@ mod cluster {
             return Ok(ClusterPasswords::default());
         }
         if !keeper.is_unsealed() {
-            return not_open(format!("The seal of {} is closed", runtime_dir.display()));
+            let reason = keeper.status().reason;
+            let why = if reason.is_empty() {
+                reason
+            } else {
+                format!(" ({reason})")
+            };
+            return not_open(format!("The seal of {} is closed{why}", runtime_dir.display()));
         }
         let Some(value) = keeper.bootstrap_secret(secrets::DATASOURCE_PASSWORD)? else {
             return Ok(ClusterPasswords::default());

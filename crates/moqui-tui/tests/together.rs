@@ -184,11 +184,50 @@ fn join() -> Value {
     json!({ "form": "join", "kinds": ["text", "plain", "number", "long", "choice", "choices", "instant", "date", "masked"] })
 }
 
+/// The texts of a line, the last of which the form shows, each as it is with what was changed in the one before it.
+fn texts_of(line: &Value) -> Vec<String> {
+    let mut texts: Vec<String> = Vec::new();
+    for one in line.as_array().unwrap() {
+        let text = match one[1].as_str() {
+            Some(text) => text.to_string(),
+            None => edited(texts.last().unwrap(), &one[1]),
+        };
+        texts.push(text);
+    }
+    texts
+}
+
+fn edited(text: &str, edits: &Value) -> String {
+    let mut text = text.to_string();
+    for edit in edits.as_array().unwrap() {
+        let [at, out] = [0, 1].map(|place| usize::try_from(edit[place].as_u64().unwrap()).unwrap());
+        text.replace_range(at..at + out, edit[2].as_str().unwrap());
+    }
+    text
+}
+
+/// What was changed last in a longer text that was sent, and in what: the text before it, or the version of the draft.
+fn change(sent: &Value) -> (String, Value) {
+    let Some(line) = sent.get("line") else {
+        return (sent["base"].as_str().unwrap().to_string(), sent["edit"].clone());
+    };
+    let mut texts = texts_of(line);
+    texts.pop();
+    let edits = line.as_array().unwrap().last().unwrap()[1].clone();
+    (texts.pop().unwrap_or_default(), edits)
+}
+
 /// Ben at his terminal.
 struct Ben {
     server: Server,
     session: Session,
     tab: String,
+    /// The memo of each form in the draft, with its version.
+    memos: BTreeMap<String, (String, String)>,
+    /// What the record has in it, as the form said last.
+    records: BTreeMap<String, String>,
+    /// What was sent while the room was answering.
+    held: Vec<Value>,
 }
 
 impl Ben {
@@ -199,7 +238,65 @@ impl Ben {
         session.run_now(&server);
         session.take_frames();
         let tab = server.asked.lock().unwrap().split(';').next().unwrap().to_string();
-        Self { server, session, tab }
+        Self {
+            server,
+            session,
+            tab,
+            memos: BTreeMap::new(),
+            records: BTreeMap::new(),
+            held: Vec::new(),
+        }
+    }
+
+    /// A memo that only says what the form has, or that it is saved, is answered as the room does, with what the draft has of it.
+    /// What else was sent is held.
+    fn room_answers(&mut self) {
+        loop {
+            let (says, others): (Vec<Value>, Vec<Value>) = self.session.take_frames().into_iter().partition(|frame| {
+                let last = frame.get("line").and_then(Value::as_array).and_then(|line| line.last());
+                last.is_some_and(|last| {
+                    last[0].as_str().is_some_and(|name| !name.contains('/')) || frame.get("saved").is_some()
+                })
+            });
+            self.held.extend(others);
+            if says.is_empty() {
+                return;
+            }
+            for frame in says {
+                let form = frame["key"].as_str().unwrap().to_string();
+                let own = texts_of(&frame["line"]).pop().unwrap();
+                if frame.get("saved").is_some() {
+                    // which the record has now, and nobody else types here meanwhile
+                    self.memos.remove(&form);
+                }
+                if let Some(shows) = frame.get("shows") {
+                    // a draft in which nobody typed is what the record has
+                    let at = shows.as_u64().and_then(|at| usize::try_from(at).ok());
+                    let shown = match at {
+                        Some(at) => texts_of(&frame["line"]).swap_remove(at),
+                        None => shows.as_str().unwrap().to_string(),
+                    };
+                    let had = self.records.insert(form.clone(), shown);
+                    self.memos
+                        .retain(|key, (text, _)| *key != form || had.as_ref() != Some(text));
+                }
+                let known = self.memos.entry(form.clone());
+                let (text, version) = known.or_insert_with(|| (own.clone(), "1-0".to_string()));
+                let mut answer = json!({ "form": "ack", "field": "memo", "no": frame["no"], "version": version, "shown": frame.get("shows").is_some() });
+                if *text != own {
+                    answer["value"] = json!(text);
+                }
+                self.told_of(&form, answer);
+            }
+        }
+    }
+
+    /// The room hears what is due by now and answers.
+    fn settles(&mut self) {
+        for millis in [0, 300] {
+            self.session.on_time(Instant::now() + Duration::from_millis(millis));
+            self.room_answers();
+        }
     }
 
     /// Editing the task together with Ana, whose draft has `values`, as `[value, version]` each.
@@ -255,9 +352,10 @@ impl Ben {
     }
 
     fn sent_of(&mut self, form: &str, millis: u64) -> Vec<Value> {
-        let mut out = self.session.take_frames();
+        self.room_answers();
         self.session.on_time(Instant::now() + Duration::from_millis(millis));
-        out.extend(self.session.take_frames());
+        self.room_answers();
+        let out = std::mem::take(&mut self.held);
         let of_form = out
             .into_iter()
             .filter(|frame| frame["key"] == form && frame["form"] != "focus" && frame["form"] != "record");
@@ -301,15 +399,29 @@ impl Ben {
 
     fn joined_of(&mut self, form: &str, values: Value, saved: &[&str]) {
         let fields = json!({ "memo": "long", "name": "text", "due": "date YYYY-MM-DD", "at": "instant YYYY-MM-DD HH:mm", "customer": "choice" });
-        self.told_of(
-            form,
-            json!({ "form": "joined", "fields": fields, "values": values, "saved": saved, "peers": [["m2", ""]], "saving": null, "had": null,
-                "old": false }),
-        );
+        let answer = json!({ "form": "joined", "fields": fields, "values": values, "saved": saved, "peers": [["m2", ""]],
+            "saving": null, "draft": "1", "old": false });
+        self.joined_as(form, answer);
+    }
+
+    fn joined_as(&mut self, form: &str, answer: Value) {
+        let memo = ["values", "kept"].iter().find_map(|of| answer.get(*of)?.get("memo"));
+        let part = |memo: &Value, at: usize| memo[at].as_str().unwrap().to_string();
+        match memo {
+            Some(memo) => drop(self.memos.insert(form.to_string(), (part(memo, 0), part(memo, 1)))),
+            None => drop(self.memos.remove(form)),
+        }
+        self.told_of(form, answer);
+        self.settles();
     }
 
     fn ana(&mut self, field: &str, value: &str, version: &str) {
+        if field == "memo" {
+            self.memos
+                .insert("k1".to_string(), (value.to_string(), version.to_string()));
+        }
         self.told(json!({ "form": "set", "field": field, "value": value, "version": version, "by": "m2" }));
+        self.settles();
     }
 
     fn ana_saved(&mut self, fields: Value) {
@@ -318,7 +430,21 @@ impl Ben {
 
     /// The last change that was sent is in the draft now, under `version`.
     fn acked(&mut self, sent: &Value, version: &str) {
+        if sent["field"] == "memo" {
+            let text = match sent.get("line") {
+                Some(line) => texts_of(line).pop().unwrap(),
+                None => edited(&self.memos["k1"].0, &sent["edit"]),
+            };
+            self.memos.insert("k1".to_string(), (text, version.to_string()));
+        }
         self.told(json!({ "form": "ack", "field": sent["field"], "no": sent["no"], "version": version }));
+    }
+
+    /// The same, where the others typed too: the draft has `text`.
+    fn answered(&mut self, sent: &Value, version: &str, text: &str) {
+        self.memos
+            .insert("k1".to_string(), (text.to_string(), version.to_string()));
+        self.told(json!({ "form": "ack", "field": "memo", "no": sent["no"], "version": version, "value": text }));
     }
 
     /// The connection was gone and is there again; Ben asks to be let in anew.
@@ -442,10 +568,7 @@ fn coming_back_sends_only_what_the_user_typed() {
         ben.joined(json!({}), &["memo", "name"]);
         let sent = ben.sent(300);
         assert_eq!(sent.len(), 1, "{sent:?}");
-        assert_eq!(
-            (&sent[0]["from"], &sent[0]["edit"]),
-            (&json!("One two"), &json!([[7, 0, "!"]]))
-        );
+        assert_eq!(change(&sent[0]), ("One two".to_string(), json!([[7, 0, "!"]])));
         // what she saved is no edit of anyone's: the form takes the record as it is now
         assert!(!ben.session.is_dirty("F.name"));
         ben.session.run_now(&ben.server);
@@ -479,14 +602,14 @@ fn a_draft_that_is_gone_gets_the_users_own_text_again() {
     let sent = ben.sent(300);
     ben.acked(&sent[0], "3-1");
     ben.reconnected();
-    ben.joined(json!({}), &[]);
+    let fields = json!({ "memo": "long", "name": "text" });
+    let gone = json!({ "form": "joined", "fields": fields, "values": {}, "saved": [], "peers": [], "saving": null, "draft": "5", "old": false });
+    ben.joined_as("k1", gone);
     let sent = ben.sent(300);
     assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!((&sent[0]["field"], &sent[0]["from"]), (&json!("memo"), &json!("One")));
-    // hers is still no edit of his to keep
-    ben.session.focus_key("Next");
-    ben.session.on_key(&KeyPress::with_alt(Key::Char('e')));
-    assert_eq!(ben.shows("F.name"), "Wall");
+    assert_eq!(change(&sent[0]), ("One".to_string(), json!([[3, 0, " two"]])));
+    // hers goes with the draft, and she sends it again when she has it still
+    assert_eq!((ben.shows("F.name"), ben.session.is_dirty("F.name")), ("Fence", false));
 }
 
 /// A screen read again between leaving and coming back holds what the others saved: that is not put in a second time.
@@ -624,16 +747,20 @@ fn a_save_is_of_all_that_was_typed() {
     ben.acked(&sent[0], "2-1");
     ben.acked(&first[0], "3-1");
     let rest = ben.sent(0);
-    assert_eq!(rest[0]["edit"], json!([[7, 0, " three"]]));
+    assert_eq!(change(&rest[0]).1, json!([[7, 0, " three"]]));
     ben.acked(&rest[0], "4-1");
     let mut said = ben.sent(0);
     ben.session.run_now(&ben.server);
-    said.extend(ben.sent(0));
+    said.extend(ben.sent(300));
     assert_eq!(ben.server.saved.lock().unwrap()[0].1["memo"], "One two three");
     assert!(
         said.iter()
-            .any(|one| one["form"] == "saved" && one["fields"] == json!({ "memo": "4-1", "name": "2-1" })),
+            .any(|one| one["form"] == "saved" && one["fields"] == json!({ "name": "2-1" })),
         "{said:?}"
+    );
+    assert_eq!(
+        ben.records["k1"], "One two three",
+        "the room is told that the record has it"
     );
 }
 
@@ -722,29 +849,27 @@ fn a_text_too_long_to_share_is_saved() {
     let mut ben = Ben::together(json!({ "memo": ["One. Notes:", "1-2"] }));
     ben.session
         .set_buffer("F.memo", format!("One. Notes:{}", " word".repeat(5000)));
-    for round in 0..2 {
+    let refused = |ben: &mut Ben| {
         let sent = ben.sent(5000);
-        assert_eq!(sent.len(), 1, "{round}: {sent:?}");
-        assert_eq!(sent[0].get("from").is_some(), round == 1, "then with the text itself");
+        assert_eq!(sent.len(), 1, "{sent:?}");
         ben.told(json!({ "form": "ack", "field": "memo", "no": sent[0]["no"], "refused": true }));
-    }
+        assert!(ben.sent(5000).is_empty(), "not again and again");
+    };
+    refused(&mut ben);
     assert!(ben.session.message().contains("Memo"));
     ben.typed("F.memo", "!");
-    for round in 0..2 {
-        let sent = ben.sent(5000);
-        assert_eq!(sent.len(), 1, "{round}: {sent:?}");
-        ben.told(json!({ "form": "ack", "field": "memo", "no": sent[0]["no"], "refused": true }));
-    }
+    refused(&mut ben);
     ben.session.focus_key("F.save");
     ben.press(Key::Enter);
-    let mut said = ben.sent(0);
+    ben.sent(3000);
     ben.session.run_now(&ben.server);
-    said.extend(ben.sent(0));
-    assert!(
-        said.iter()
-            .any(|frame| frame["form"] == "saved" && frame["fields"]["memo"] == "1-2"),
-        "{said:?}"
-    );
+    let all = format!("One. Notes:{}!", " word".repeat(5000));
+    assert_eq!(ben.server.saved.lock().unwrap()[0].1["memo"], all);
+    ben.push(json!({ "watch": "open" }));
+    ben.sent(400);
+    ben.told(json!({ "form": "joined", "fields": { "memo": "long" }, "values": { "memo": ["One. Notes:", "1-2"] }, "saved": [],
+        "peers": [], "saving": null, "draft": "1", "old": false }));
+    assert_eq!((ben.shows("F.memo"), ben.question()), (all.as_str(), None));
 }
 
 /// What was typed without a connection goes in the text the others saved meanwhile, though the server made another text of the
@@ -758,15 +883,13 @@ fn what_was_typed_goes_in_what_the_others_saved() {
     ben.typed("F.name", "s");
     ben.reconnected();
     ben.told(json!({ "form": "joined", "fields": { "memo": "long", "name": "text" }, "values": {}, "saved": ["memo", "name"],
-        "kept": { "memo": ["his One mine", "4-2"], "name": ["Gate", "5-2"] }, "arrived": { "memo": sent[0]["no"] }, "draft": "1",
-        "peers": [], "saving": null }));
+        "kept": { "memo": ["his One mine", "4-2"], "name": ["Gate", "5-2"] }, "draft": "1", "peers": [], "saving": null }));
+    let again = ben.sent(300);
+    let line = &again[0]["line"];
+    assert_eq!(texts_of(line), ["One", "One mine", "One mine more"], "{again:?}");
+    assert_eq!(line[1][0], sent[0]["no"], "the room knows it by its name");
+    ben.answered(&again[0], "6-1", "his One mine more");
     assert_eq!(ben.shows("F.memo"), "his One mine more");
-    let sent = ben.sent(300);
-    assert_eq!(
-        (&sent[0]["base"], &sent[0]["edit"]),
-        (&json!("4-2"), &json!([[12, 0, " more"]])),
-        "{sent:?}"
-    );
     assert_eq!(ben.question(), Some(("Fences".to_string(), "Gate".to_string())));
 }
 
@@ -781,22 +904,25 @@ fn a_draft_that_is_gone_is_made_again_of_what_each_has() {
     let mut ben = Ben::new();
     ben.alt_e();
     ben.sent(0);
-    ben.told(joined("1", json!({})));
+    ben.joined_as("k1", joined("1", json!({})));
     ben.ana("memo", "One two", "2-2");
     ben.reconnected();
-    ben.told(joined("5", json!({})));
+    ben.joined_as("k1", joined("5", json!({})));
     let sent = ben.sent(300);
     assert_eq!(
-        (&sent[0]["from"], &sent[0]["edit"]),
-        (&json!("One"), &json!([[3, 0, " two"]])),
+        change(&sent[0]),
+        ("One".to_string(), json!([[3, 0, " two"]])),
         "{sent:?}"
     );
     ben.acked(&sent[0], "6-1");
     ben.typed("F.memo", " three");
     ben.reconnected();
-    ben.told(joined("8", json!({ "memo": ["Now One two", "9-2"] })));
+    ben.joined_as("k1", joined("8", json!({ "memo": ["Now One two", "9-2"] })));
+    let sent = ben.sent(300);
+    assert_eq!(texts_of(&sent[0]["line"]), ["One", "One two", "One two three"]);
+    ben.answered(&sent[0], "10-1", "Now One two three");
     assert_eq!(ben.shows("F.memo"), "Now One two three");
-    assert_eq!(ben.sent(300)[0]["edit"], json!([[11, 0, " three"]]));
+    assert!(ben.sent(300).is_empty());
 }
 
 /// The screen was read again after Ben asked to be in the room: the answer is of the one before, and may lack what the record
@@ -824,7 +950,7 @@ fn an_answer_for_a_screen_read_again_since_is_asked_for_once_more() {
     ben.session.on_time(Instant::now());
     let second = number(ben.session.take_frames()).expect("asked again");
     assert_ne!(first, second);
-    ben.told(answer(&second, true, json!({ "memo": ["One new two", "3-2"] })));
+    ben.joined_as("k1", answer(&second, true, json!({ "memo": ["One new two", "3-2"] })));
     assert_eq!(ben.shows("F.memo"), "One new two", "once");
 }
 
@@ -892,15 +1018,15 @@ fn a_text_changed_in_many_places_goes_out() {
     ben.session.set_buffer("F.memo", new.join(" "));
     let sent = ben.sent(5000);
     assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0]["edit"].as_array().unwrap().len(), 1);
+    assert_eq!(change(&sent[0]).1.as_array().unwrap().len(), 1);
 
-    // refused, and again with the text it is made of: the others do not have it, which the user is told
+    // refused: the others do not have it, which the user is told
     ben.told(json!({ "form": "ack", "field": "memo", "no": sent[0]["no"], "refused": true }));
     assert!(ben.session.message().contains("Memo"), "{}", ben.session.message());
     assert!(ben.sent(5000).is_empty(), "not again and again");
     ben.typed("F.memo", "!");
     let sent = ben.sent(5000);
-    assert_eq!(sent[0]["from"], json!(old.join(" ")));
+    assert_eq!((sent.len(), change(&sent[0]).1.as_array().unwrap().len()), (1, 1));
 
     // one the server would not even read is not waited for
     ben.acked(&sent[0], "2-1");
@@ -926,10 +1052,7 @@ fn a_screen_read_again_sends_nothing() {
     // the next change is made of what is shown now
     ben.typed("F.memo", "!");
     let sent = ben.sent(300);
-    assert_eq!(
-        (&sent[0]["from"], &sent[0]["edit"]),
-        (&json!("One four"), &json!([[8, 0, "!"]]))
-    );
+    assert_eq!(change(&sent[0]).1, json!([[8, 0, "!"]]));
     // and one typed back to what it was goes out too
     ben.cleared("F.name");
     ben.typed("F.name", "Fence");
@@ -1071,15 +1194,17 @@ fn a_screen_from_before_ones_own_save_is_not_told_after_it() {
     ben.session.take_frames();
     ben.push(json!({ "watch": "open" }));
     ben.sent(400);
-    ben.joined(json!({ "memo": ["One two", "2-1"] }), &[]);
+    ben.told(json!({ "form": "joined", "fields": { "memo": "long" }, "values": { "memo": ["One two", "2-1"] }, "saved": [], "peers": [],
+        "saving": null, "draft": "1", "old": false }));
     ben.session.take_frames();
     ben.session.on_time(Instant::now() + Duration::from_millis(300));
-    let frames = ben.session.take_frames().into_iter();
-    let told: Vec<Value> = frames
-        .filter(|frame| frame["form"] == "record")
-        .map(|frame| frame["value"].clone())
-        .collect();
-    assert_eq!(told, [json!("One two")]);
+    let told = ben.session.take_frames();
+    let memo = told.iter().find(|frame| frame["field"] == "memo").unwrap();
+    assert_eq!(
+        texts_of(&memo["line"]).last().map(String::as_str),
+        Some("One two three")
+    );
+    assert!(memo.get("shows").is_none(), "{memo}");
     assert_eq!(ben.shows("F.memo"), "One two three");
 }
 
@@ -1175,9 +1300,16 @@ fn a_terminal_in_no_window_is_not_there() {
     assert!(ben.session.timer(&Timer::Together).is_none());
     ben.session.set_window(Window::Shown);
     assert_eq!(ben.sent(400), [join()]);
-    ben.told(json!({ "form": "joined", "fields": { "memo": "long", "name": "text" }, "values": { "memo": ["One two", "3-1"], "name": ["Gate", "4-2"] },
-        "saved": [], "peers": [["m2", ""]], "saving": null, "had": sent[0]["no"] }));
+    ben.joined_as("k1", json!({ "form": "joined", "fields": { "memo": "long", "name": "text" }, "values": { "memo": ["One two", "3-1"], "name": ["Gate", "4-2"] },
+        "saved": [], "peers": [["m2", ""]], "saving": null, "draft": "1" }));
     assert_eq!((ben.shows("F.memo"), ben.shows("F.name")), ("One two", "Gate"));
     assert_eq!(ben.question(), None);
+    // the answer to that text was not heard: it goes again by its name
+    let again = ben.sent(300);
+    assert_eq!(again.len(), 1, "{again:?}");
+    let name = |line: &Value| line.as_array().unwrap().last().unwrap()[0].clone();
+    assert_eq!(name(&again[0]["line"]), sent[0]["no"]);
+    ben.acked(&again[0], "3-1");
+    assert_eq!(ben.shows("F.memo"), "One two");
     assert!(ben.sent(300).is_empty());
 }

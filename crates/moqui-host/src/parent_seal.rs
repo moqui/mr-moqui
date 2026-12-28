@@ -321,10 +321,21 @@ pub(crate) fn open_for_tool(runtime_dir: &std::path::Path) -> Result<(), Error> 
                      production seal, then back it up",
                 ));
             }
-            return open(&keeper, &parent);
+            return open(&keeper, &for_tool(&parent));
         }
     }
     parent(&Ask::Opened).map(drop)
+}
+
+/// The answers of `parent` for a tool, which may run beside the node that holds the seal: no new passphrase after the
+/// recovery shares, which would change the seal's file under that node. The node's next start asks for one.
+#[cfg(any(unix, test))]
+fn for_tool(parent: &Parent) -> Parent {
+    let parent = Arc::clone(parent);
+    Arc::new(move |ask: &Ask| match ask {
+        Ask::Rekey { .. } => Ok(Answer::Cancel),
+        ask => parent(ask),
+    })
 }
 
 #[cfg(any(unix, test))]

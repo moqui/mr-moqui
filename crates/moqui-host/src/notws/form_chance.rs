@@ -24,9 +24,11 @@
 //! - nothing saved is undone by an older draft.
 //!
 //! A run is its seed: `CHANCE_FROM` and `CHANCE_SEEDS` say which and how many (`CHANCE_SECONDS` for how long at most), and
-//! `CHANCE_WHO` who is there (`t` terminals, `b` browsers, `m` both; a few of each without it). What is known to fail is in
-//! plans/Remaining-Work.md. One that fails is made as short as it can be and told
-//! step by step.
+//! `CHANCE_WHO` who is there (`t` terminals, `b` browsers, `m` both; a few of each without it). With `CHANCE_STAYS=1` a page
+//! whose save names no screen stays as it is, as after a background submit. With `CHANCE_LONG` one in so many texts typed is
+//! a third of what a form shares, and in `CHANCE_BACK` of a hundred steps somebody outside takes a word out and puts it back.
+//! `CHANCE_SCRIPTS` is the folder of the page's scripts, to compare those of another version. What is known to fail is in
+//! plans/Remaining-Work.md. One that fails is made as short as it can be and told step by step.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
@@ -400,6 +402,9 @@ struct World<'a> {
     count: usize,
     log: Vec<String>,
     faults: Vec<String>,
+    /// One text in so many is a very long one, and in so many of a hundred steps somebody outside takes a word out and puts it back.
+    long: usize,
+    back: usize,
 }
 
 fn start_of_all() -> Row {
@@ -441,6 +446,8 @@ impl<'a> World<'a> {
             count: 0,
             log: Vec::new(),
             faults: Vec::new(),
+            long: usize::try_from(number("CHANCE_LONG", 300)).unwrap(),
+            back: usize::try_from(number("CHANCE_BACK", 0)).unwrap(),
             link: Arc::new(Link {
                 about: format!("{} test.Thing T1", form_text(key)),
                 row: Mutex::new(row),
@@ -849,7 +856,7 @@ impl<'a> World<'a> {
             }
             return;
         }
-        let from = message["from"].as_str().map(str::to_string);
+        let from = message["line"][0][1].as_str().map(str::to_string);
         let Some(after) = after.filter(|after| Some(*after) != before) else {
             return;
         };
@@ -947,7 +954,7 @@ impl<'a> World<'a> {
         let says = self.people[at]
             .outbox
             .iter()
-            .rposition(|text| text.contains("\"form\":\"saved\"") || text.contains("\"own\":true"));
+            .rposition(|text| text.contains("\"form\":\"saved\"") || text.contains("\"saved\":"));
         for _ in 0..says.filter(|_| reads).map_or(0, |last| last + 1) {
             self.deliver_out(at);
         }
@@ -986,17 +993,56 @@ impl<'a> World<'a> {
         }
     }
 
-    /// The record is what the person saved.
-    fn write(&mut self, at: usize, posted: &Row) {
+    /// Somebody who has no page open saves the note without one of its words, and then with it again: when the others took that in,
+    /// or before.
+    fn puts_back(&mut self, chance: &mut Chance) {
+        let all = self.link.row()["note"].clone();
+        let mut left: Vec<&str> = all.split_whitespace().collect();
+        if left.is_empty() {
+            return;
+        }
+        let out = left.remove(chance.below(left.len()));
+        let left = left.join(" ");
+        self.saves_outside(&left);
+        words(out).into_iter().for_each(|word| self.free(word));
+        if chance.one_in(2) {
+            self.quiet();
+        }
+        if self.link.row()["note"] != left {
+            return;
+        }
+        self.saves_outside(&all);
+        for word in words(out) {
+            // who saves before they saw it again takes it out for good
+            for person in &mut self.people {
+                let note = person.seen.fields.get("note");
+                if note.is_none_or(|note| !words(note).contains(&word)) {
+                    person.had.remove(word);
+                    for posted in &mut person.posted {
+                        posted.had.remove(word);
+                    }
+                }
+            }
+            // one that somebody took out may be so in their form still
+            if let Some(word) = self.words.get_mut(word).filter(|word| word.deleted.is_empty()) {
+                word.fate = Fate::Lives;
+            }
+        }
+    }
+
+    fn saves_outside(&mut self, note: &str) {
+        self.log
+            .push(format!("  somebody outside saves the note: {}", short(note)));
+        let mut row = self.link.row();
+        row.insert("note".to_string(), note.to_string());
+        self.stores(&row, Origin::default(), None);
+    }
+
+    /// The record is this, which the servers tell each other.
+    fn stores(&mut self, row: &Row, origin: Origin, at: Option<usize>) {
         self.writes += 1;
-        let before = self.link.row();
-        *lock(&self.link.row) = posted.clone();
-        self.rows.push(posted.clone());
-        let origin = Origin {
-            user: Some(self.tab(at).user),
-            tab: Some(self.tab(at).tab),
-            ..Origin::default()
-        };
+        *lock(&self.link.row) = row.clone();
+        self.rows.push(row.clone());
         let change = SharedChange {
             keys: vec![self.key],
             change: Arc::new(Change {
@@ -1010,8 +1056,19 @@ impl<'a> World<'a> {
             all: false,
         });
         for (other, person) in self.people.iter_mut().enumerate() {
-            person.behind = person.behind || other != at;
+            person.behind = person.behind || Some(other) != at;
         }
+    }
+
+    /// The record is what the person saved.
+    fn write(&mut self, at: usize, posted: &Row) {
+        let before = self.link.row();
+        let origin = Origin {
+            user: Some(self.tab(at).user),
+            tab: Some(self.tab(at).tab),
+            ..Origin::default()
+        };
+        self.stores(posted, origin, Some(at));
         for (name, acts) in &mut self.acts {
             let own = acts.iter_mut().filter(|act| act.by == at && act.value == posted[*name]);
             own.for_each(|act| act.saved = true);
@@ -1126,7 +1183,11 @@ impl<'a> World<'a> {
         match self.people[at].http.remove(place) {
             Some(Http::Save(_, Some(ok))) => {
                 self.say(at, "hears of the save");
-                self.page(at, "answered", &json!({ "ok": ok, "screen": self.link.goes_on }));
+                self.page(
+                    at,
+                    "answered",
+                    &json!({ "ok": ok, "screen": self.link.goes_on, "stays": number("CHANCE_STAYS", 0) > 0 }),
+                );
                 if ok && self.link.goes_on {
                     self.people[at].http.push_back(Http::Read(None));
                 } else if ok && !self.people[at].behind && !self.people[at].seen.notice {
@@ -1550,10 +1611,14 @@ impl<'a> World<'a> {
                 _ => return,
             }
         }
+        if op >= 100 - self.back {
+            self.puts_back(&mut chance);
+            return;
+        }
         match op {
             0..=15 => {
                 let name = LONGS[usize::from(chance.one_in(4))];
-                let long = chance.one_in(300);
+                let long = chance.one_in(self.long);
                 self.edits(at, name, &mut chance, long);
             }
             16..=21 => {
@@ -1978,9 +2043,10 @@ fn what_people_type_stays_by_chance() {
     js.run(include_str!("testdata/form_chance.js")).unwrap();
     let scripts = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../runtime/components/base/webroot/screen/webroot/js/"
+        "/../../runtime/components/base/webroot/screen/webroot/js"
     );
-    let source = |name: &str| std::fs::read_to_string(format!("{scripts}{name}.js")).unwrap();
+    let scripts = std::env::var("CHANCE_SCRIPTS").unwrap_or_else(|_| scripts.to_string());
+    let source = |name: &str| std::fs::read_to_string(format!("{scripts}/{name}.js")).unwrap();
     let sources = ["MoquiLib", "WebrootWatch", "WebrootTogether"].map(source);
     js.text(&format!("call(\"sources\", {})", json!(sources))).unwrap();
     let mut runs = Runs {
