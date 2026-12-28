@@ -112,6 +112,9 @@ pub(crate) struct Changed {
     pub cut: bool,
 }
 
+/// What [`GitProvider::merge_refs`] asks of the paths a merge changes, and whether they are not all listed; why it is refused.
+pub(crate) type CheckResult<'a> = dyn Fn(Vec<String>, bool) -> Result<(), String> + 'a;
+
 /// A ref to write: point `name` at `new` (`None` deletes it) when it points at `expected` now.
 #[derive(Clone, Debug)]
 pub(crate) struct RefWrite {
@@ -721,7 +724,8 @@ impl GitProvider {
     /// squash's author `squash_author` when given); the target moves through [`Self::write_refs`], so the branch
     /// rules run and the gitECA pre events see the commits the merge brings (a squash's or a rebase's as it made
     /// them), with the merge request `merge_request_id` when it is one's merge, which is checked as one by the
-    /// branch rules.
+    /// branch rules. `check_result` is asked before anything is written, with the paths the merge changes on the target and
+    /// whether the comparison was cut ([`Changed::cut`]): its refusal is the merge's.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn merge_refs(
         &self,
@@ -734,6 +738,7 @@ impl GitProvider {
         check_only: bool,
         merge_request_id: Option<&str>,
         source_label: Option<&str>,
+        check_result: Option<&CheckResult<'_>>,
     ) -> Result<MergeOutcome, Error> {
         let repo = self.repo(repository_id)?;
         let store = repo.store.as_ref();
@@ -795,6 +800,18 @@ impl GitProvider {
                 });
             }
         };
+        if let Some(check) = check_result {
+            let before = ops::read_commit(&overlay, &target_id)?.tree;
+            let after = ops::read_commit(&overlay, &merged.head)?.tree;
+            let changes = diff::tree_changes(&overlay, Some(&before), Some(&after), &WalkLimits::WHOLE)?;
+            let paths = changes.files.into_iter().map(|change| change.path).collect();
+            if let Err(reason) = check(paths, changes.cut) {
+                return Ok(MergeOutcome::Refused {
+                    reason,
+                    conflicts: Vec::new(),
+                });
+            }
+        }
         let written = self.write_refs(
             repository_id,
             &[RefWrite {

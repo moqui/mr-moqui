@@ -30,11 +30,11 @@ use super::{
     add_caught, add_error, add_message, add_refusal, change_value, count, flag, hidden_guard, number, out,
     path_segments, provider_and_id, text, viewable,
 };
-use moqui_core::context::ExecutionContext;
+use moqui_core::context::{Error, ErrorKind, ExecutionContext};
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_core::rust_service;
 
-use crate::hosting::{Compare, MergeOutcome, MergeSource, RefRules, RefWrite};
+use crate::hosting::{CheckResult, Compare, MergeOutcome, MergeSource, RefRules, RefWrite};
 use crate::merge::{Mergeability, Method};
 use crate::rules::{self, BranchRule};
 use crate::server::path::GIT_PATH_REDIRECT;
@@ -969,6 +969,7 @@ fn merge_refs(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         message.as_deref(),
         None,
         check_only,
+        None,
         None,
         None,
     ) {
@@ -2371,31 +2372,31 @@ fn pushers_of(
 }
 
 /// The files a merge request changes from its merge base with `target` to `head`, read only when one of `rules`
-/// protects a path (none otherwise; docs/interfaces/Git-Hosting.md, "Branch rules"). `None`, with the error added, when they cannot be read:
-/// the lock is then not decided, so the caller refuses.
+/// protects a path (none otherwise; docs/interfaces/Git-Hosting.md, "Branch rules"). An error when they cannot be read:
+/// the lock is then not decided, so it does not merge.
 fn changed_for_lock(
     provider: &GitProvider,
     id: &str,
     target: &str,
     head: &str,
     rules: &[BranchRule],
-) -> Option<Vec<String>> {
-    if rules.iter().all(|rule| rule.protected_paths.is_empty()) {
-        return Some(Vec::new());
+) -> Result<Vec<String>, Error> {
+    if !locks_paths(rules) {
+        return Ok(Vec::new());
     }
-    match provider.changed_since(id, &format!("refs/heads/{target}"), head, None) {
-        Ok(Some(changed)) => rules::every_path(changed.paths, changed.cut, target)
-            .map_err(add_error)
-            .ok(),
-        Ok(None) => {
-            add_error(format!("GitNoSuchRef: the target {target} or the head {head} is gone"));
-            None
-        }
-        Err(err) => {
-            add_caught(err.message(), &err);
-            None
-        }
+    match provider.changed_since(id, &format!("refs/heads/{target}"), head, None)? {
+        Some(changed) => rules::every_path(changed.paths, changed.cut, target)
+            .map_err(|reason| Error::of_kind(ErrorKind::BadRequest, reason)),
+        None => Err(Error::of_kind(
+            ErrorKind::BadRequest,
+            format!("GitNoSuchRef: the target {target} or the head {head} is gone"),
+        )),
     }
+}
+
+/// Whether one of `rules` protects a path.
+fn locks_paths(rules: &[BranchRule]) -> bool {
+    rules.iter().any(|rule| !rule.protected_paths.is_empty())
 }
 
 /// Whether `user` is in `group`, decided as that user; a failure to read reads as no.
@@ -2406,7 +2407,8 @@ fn user_in_group(user: &str, group: &str) -> bool {
 /// `get#MergeRequestApprovals`: for a viewer of the merge request's repository, the approvals that count toward the
 /// target's branch rules ([`counted_approvals`]; of the current head when the rules dismiss stale approvals). Out:
 /// `approvalCount`, `approverUserIdList`, `pusherUserIdList` (who approved and pushed what no other approval covers),
-/// `protectedPathRefusal`.
+/// `protectedPathRefusal`, with the files that wait for an approval as `protectedPathList` and who gives it as
+/// `protectedPathGroupId`.
 fn get_merge_request_approvals(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(mr_id) = text(parameters, "mergeRequestId") else {
         add_error("mergeRequestId is required");
@@ -2443,23 +2445,23 @@ fn get_merge_request_approvals(parameters: &Parameters, facade: &EntityFacade) -
     let approvals = counted_approvals(&provider, facade, &id, &row, &head, &found)?;
     // an open one's protected paths, as merge#MergeRequest decides them; a closed or merged one has none to approve
     let open = matches!(field(&row, "statusId").as_deref(), Some("GmrOpen" | "GmrDraft"));
-    let path_refusal = if open && !head.is_empty() {
-        let Some(changed) = changed_for_lock(&provider, &id, &target, &head, &found) else {
-            return none();
-        };
-        rules::check_paths(
-            &found,
-            &rules::PathReview {
-                changed_paths: &changed,
-                head: &head,
-                approvals: &approvals.by_commit,
-                in_group: &user_in_group,
-            },
-        )
-        .err()
+    let changed = if open && !head.is_empty() {
+        changed_for_lock(&provider, &id, &target, &head, &found)
     } else {
-        None
+        Ok(Vec::new())
     };
+    let review = rules::PathReview {
+        changed_paths: changed.as_deref().unwrap_or_default(),
+        head: &head,
+        approvals: &approvals.by_commit,
+        in_group: &user_in_group,
+    };
+    // what cannot be compared (its target is gone) does not merge, and the approvals are told all the same
+    let path_refusal = match &changed {
+        Ok(_) => rules::check_paths(&found, &review).err(),
+        Err(err) => Some(err.message().to_string()),
+    };
+    let locked = rules::locked_paths(&found, &review);
     Ok(out([
         ("approvalCount", Value::I64(approvals.counted.len() as i64)),
         (
@@ -2471,6 +2473,20 @@ fn get_merge_request_approvals(parameters: &Parameters, facade: &EntityFacade) -
             Value::List(approvals.pushers.iter().map(Value::string).collect()),
         ),
         ("protectedPathRefusal", opt(path_refusal)),
+        (
+            "protectedPathList",
+            Value::List(
+                locked
+                    .iter()
+                    .flat_map(|locked| &locked.paths)
+                    .map(|path| Value::string(*path))
+                    .collect(),
+            ),
+        ),
+        (
+            "protectedPathGroupId",
+            opt(locked.and_then(|locked| locked.group.map(str::to_string))),
+        ),
     ]))
 }
 
@@ -2576,8 +2592,23 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let found = rules::rules_for(facade, &id, &target_ref)?;
     let head_text = head.to_string();
     let approvals = counted_approvals(&provider, facade, &id, &row, &head_text, &found)?;
-    let Some(changed) = changed_for_lock(&provider, &id, &target, &head_text, &found) else {
-        return none();
+    let changed = match changed_for_lock(&provider, &id, &target, &head_text, &found) {
+        Ok(changed) => changed,
+        Err(err) => {
+            add_caught(err.message(), &err);
+            return none();
+        }
+    };
+    let refuse = |reason: String| {
+        // a refusal with a code starts with it (docs/interfaces/Git-Hosting.md, "Errors")
+        let (code, reason) = match reason.strip_prefix("GitProtectedPath: ") {
+            Some(rest) => ("GitProtectedPath: ", rest.to_string()),
+            None => ("", reason),
+        };
+        add_error(format!(
+            "{code}merge request !{} cannot merge yet: {reason}",
+            field(&row, "mergeRequestNum").unwrap_or_default()
+        ));
     };
     let successful: Vec<String> = latest_statuses(facade, &id, &[head.to_string()])?
         .values()
@@ -2599,17 +2630,21 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
     )
     .and_then(|()| rules::check_merger(&found, &target_ref, &rules::current_user_in))
     {
-        // a refusal with a code starts with it (docs/interfaces/Git-Hosting.md, "Errors")
-        let (code, reason) = match reason.strip_prefix("GitProtectedPath: ") {
-            Some(rest) => ("GitProtectedPath: ", rest.to_string()),
-            None => ("", reason),
-        };
-        add_error(format!(
-            "{code}merge request !{} cannot merge yet: {reason}",
-            field(&row, "mergeRequestNum").unwrap_or_default()
-        ));
+        refuse(reason);
         return none();
     }
+    // the paths once more, of what the merge would write: the target as it is now, and the method's own result
+    let locked = |paths: Vec<String>, cut: bool| {
+        rules::check_paths(
+            &found,
+            &rules::PathReview {
+                changed_paths: &rules::every_path(paths, cut, &target)?,
+                head: &head_text,
+                approvals: &approvals.by_commit,
+                in_group: &user_in_group,
+            },
+        )
+    };
     let author = field(&row, "authorUserId").map(|user| provider.author_for_user(&user));
     let message = text(parameters, "message");
     // exactly the commit the approvals and checks were counted for, by its id and not by a name read again: a
@@ -2624,6 +2659,7 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
         false,
         Some(&mr_id),
         Some(&source_label),
+        locks_paths(&found).then_some(&locked as &CheckResult),
     ) {
         Ok(outcome) => outcome,
         Err(err) => {
@@ -2633,6 +2669,10 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     let merged = match outcome {
         MergeOutcome::Merged(merged) => merged,
+        MergeOutcome::Refused { reason, .. } if reason.starts_with("GitProtectedPath: ") => {
+            refuse(reason);
+            return none();
+        }
         other => return Ok(merge_out(other)),
     };
     let user = current_user();

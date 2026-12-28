@@ -250,10 +250,16 @@ pub(crate) fn protected_changes<'a>(rule: &BranchRule, changed: &'a [String]) ->
         .collect()
 }
 
-/// Whether each rule's protected paths that `paths` changes have an approval of the current head by a member of
-/// the rule's approver group: an older head's never counts, whatever `dismissStaleApprovals` says
-/// (docs/interfaces/Git-Hosting.md, "Branch rules"). Why not, naming the paths.
-pub(crate) fn check_paths(rules: &[BranchRule], paths: &PathReview) -> Result<(), String> {
+/// Protected paths that wait for an approval, and the group that gives it, when the rule names one.
+pub(crate) struct Locked<'a> {
+    pub paths: Vec<&'a str>,
+    pub group: Option<&'a str>,
+}
+
+/// The first rule whose protected paths `paths` changes with no approval of the current head by a member of the
+/// rule's approver group: an older head's never counts, whatever `dismissStaleApprovals` says
+/// (docs/interfaces/Git-Hosting.md, "Branch rules").
+pub(crate) fn locked_paths<'a>(rules: &'a [BranchRule], paths: &PathReview<'a>) -> Option<Locked<'a>> {
     for rule in rules {
         let locked = protected_changes(rule, paths.changed_paths);
         if locked.is_empty() {
@@ -266,17 +272,25 @@ pub(crate) fn check_paths(rules: &[BranchRule], paths: &PathReview) -> Result<()
                 .any(|(user, commit)| commit.eq_ignore_ascii_case(paths.head) && (paths.in_group)(user, group))
         });
         if !approved {
-            let who = rule
-                .path_group
-                .as_deref()
-                .unwrap_or("an approver group (the rule names none)");
-            return Err(format!(
-                "GitProtectedPath: {} needs an approval of the head from {who}",
-                locked.join(", ")
-            ));
+            return Some(Locked {
+                paths: locked,
+                group: rule.path_group.as_deref(),
+            });
         }
     }
-    Ok(())
+    None
+}
+
+/// Whether the protected paths that `paths` changes are approved ([`locked_paths`]). Why not, naming the paths.
+pub(crate) fn check_paths(rules: &[BranchRule], paths: &PathReview) -> Result<(), String> {
+    match locked_paths(rules, paths) {
+        Some(locked) => Err(format!(
+            "GitProtectedPath: {} needs an approval of the head from {}",
+            locked.paths.join(", "),
+            locked.group.unwrap_or("an approver group (the rule names none)")
+        )),
+        None => Ok(()),
+    }
 }
 
 /// What a merge request must have before it merges into a ref with `rules`: the approvals, the commit statuses by

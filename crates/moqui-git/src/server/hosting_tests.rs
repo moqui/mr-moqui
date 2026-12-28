@@ -1357,6 +1357,22 @@ fn a_protected_path_merges_only_with_an_approver_groups_approval_of_the_head() {
         get(&approvals, "protectedPathRefusal").starts_with("GitProtectedPath"),
         "{approvals:?}"
     );
+    assert_eq!(get(&approvals, "protectedPathGroupId"), "RELEASE_OWNERS");
+    // the page's words are for a reader: no code
+    let detail = ok(
+        &fixture,
+        READER,
+        "org.moqui.git.GitReviewServices.get#MergeRequest",
+        &[("mergeRequestId", s(&mr_id))],
+    );
+    let missing: Vec<String> = list(&detail, "missingList").iter().map(text_of).collect();
+    assert!(
+        missing
+            .iter()
+            .any(|text| text
+                .starts_with("test/journeys/Sales/Lead.transcript.txt needs an approval of the newest commit")),
+        "{missing:?}"
+    );
     // an approval of the head by one outside the group: refused
     ok(
         &fixture,
@@ -1399,6 +1415,44 @@ fn a_protected_path_merges_only_with_an_approver_groups_approval_of_the_head() {
     let errors = merge(WRITER);
     assert!(errors.trim().is_empty(), "{errors}");
 
+    // the approvals of one whose target is gone since are told, and that it cannot be compared
+    ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitServices.store#GitBranchRule",
+        &[
+            ("repositoryId", s("paths")),
+            ("refPattern", s("release/*")),
+            ("allowDelete", s("Y")),
+            ("protectedPaths", s("ci.xml")),
+            ("pathApproverGroupId", s("RELEASE_OWNERS")),
+        ],
+    );
+    work.ok(&["push", "origin", "HEAD~1:refs/heads/release/1"]);
+    let created = ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitReviewServices.create#MergeRequest",
+        &[
+            ("repositoryId", s("paths")),
+            ("sourceRef", s("locked")),
+            ("targetRef", s("release/1")),
+            ("title", s("For a release")),
+        ],
+    );
+    work.ok(&["push", "origin", "--delete", "release/1"]);
+    settled(&fixture);
+    let approvals = ok(
+        &fixture,
+        READER,
+        "org.moqui.git.GitReviewServices.get#MergeRequestApprovals",
+        &[("mergeRequestId", s(get(&created, "mergeRequestId")))],
+    );
+    assert!(
+        get(&approvals, "protectedPathRefusal").contains("is gone"),
+        "{approvals:?}"
+    );
+
     // a change of no protected path merges with no approval
     work.ok(&["fetch", "origin"]);
     work.ok(&["checkout", "-b", "free", "origin/main"]);
@@ -1420,6 +1474,77 @@ fn a_protected_path_merges_only_with_an_approver_groups_approval_of_the_head() {
         "org.moqui.git.GitReviewServices.merge#MergeRequest",
         &[("mergeRequestId", s(get(&created, "mergeRequestId")))],
     );
+}
+
+/// The check of a merge's result is asked, by every method, for the paths the target would change by, and before anything
+/// is written.
+#[test]
+fn a_merge_is_asked_for_the_paths_it_changes_on_the_target() {
+    use crate::hosting::{MergeOutcome, MergeSource};
+    use crate::merge::Method;
+    if !git_available() {
+        eprintln!("skipped: git is not on the PATH");
+        return;
+    }
+    let fixture = fixture_in("hosting-result", moqui_core::context::framework_dir());
+    grant_entities(&fixture);
+    define(&fixture, "result", "db");
+    let base = http_server(fixture.context.factory());
+    let work = Work::clone(&fixture, &base, "result", WRITER);
+    work.commit(&[("a.txt", BASE), ("ci.xml", "<ci/>\n")], "First");
+    work.ok(&["push", "origin", "main"]);
+    work.ok(&["checkout", "-b", "topic"]);
+    work.commit(&[("t.txt", "topic\n")], "Topic");
+    work.commit(&[("ci.xml", "<ci name=\"b\"/>\n")], "Pipeline");
+    work.ok(&["push", "origin", "topic"]);
+    work.ok(&["checkout", "main"]);
+    work.commit(&[("m.txt", "main\n")], "The target goes on");
+    work.ok(&["push", "origin", "main"]);
+    settled(&fixture);
+    let target = head_of(&fixture, "result", "refs/heads/main");
+
+    let _entered = fixture.context.enter();
+    moqui_core::user::internal_login_user(WRITER).unwrap();
+    let provider = crate::provider(fixture.context.factory()).unwrap();
+    let merge = |method: Method, passes: bool| {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let check = |paths: Vec<String>, cut: bool| {
+            assert!(!cut);
+            *asked.borrow_mut() = paths;
+            if passes {
+                Ok(())
+            } else {
+                Err("not these".to_string())
+            }
+        };
+        let outcome = provider
+            .merge_refs(
+                "result",
+                MergeSource::Revision("topic"),
+                "main",
+                method,
+                None,
+                None,
+                false,
+                None,
+                None,
+                Some(&check),
+            )
+            .unwrap();
+        (outcome, asked.into_inner())
+    };
+    for method in [Method::Merge, Method::Squash, Method::Rebase] {
+        let (outcome, asked) = merge(method, false);
+        assert!(
+            matches!(&outcome, MergeOutcome::Refused { reason, .. } if reason == "not these"),
+            "{}",
+            method.enum_id()
+        );
+        assert_eq!(asked, ["ci.xml", "t.txt"], "{}", method.enum_id());
+        assert_eq!(head_of(&fixture, "result", "refs/heads/main"), target);
+    }
+    assert!(matches!(merge(Method::Rebase, true).0, MergeOutcome::Merged(_)));
+    assert_ne!(head_of(&fixture, "result", "refs/heads/main"), target);
 }
 
 /// A user with no right on any repository.

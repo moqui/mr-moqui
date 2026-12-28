@@ -484,7 +484,15 @@ along with this software (see the LICENSE.md file). If not, see
                 if (approvalCount < required) missingList.push(approvalCount + ' of ' + required + ' approvals')
                 if (approvalCount < required && approvals.pusherUserIdList?.length) missingList.push(ec.l10n.localize(
                     'An approval of who pushed commits counts once another person approves these commits'))
-                if (approvals.protectedPathRefusal) missingList.push(String(approvals.protectedPathRefusal))
+                if (approvals.protectedPathRefusal) {
+                    const files = Array.from(approvals.protectedPathList || []).join(', ')
+                    const groupId = approvals.protectedPathGroupId
+                    const group = groupId ? ec.entity.find('moqui.security.UserGroup').condition('userGroupId', groupId).useCache(true).disableAuthz().one() : null
+                    if (!files) missingList.push(ec.l10n.localize('What it changes cannot be compared with the protected files of the target'))
+                    else if (!groupId) missingList.push(ec.resource.expand('${files} may not change: the branch rule names no group that approves it', '', {files}))
+                    else missingList.push(ec.resource.expand('${files} needs an approval of the newest commit by a member of ${group}', '',
+                        {files, group: group?.description || groupId}))
+                }
                 const passed = checkList.filter((check) => check.state === 'success').map((check) => check.context)
                 const failing = Array.from(rules.requiredStatusContexts || []).filter((context) => !passed.includes(context))
                 if (failing.length) missingList.push('Checks not passed: ' + failing.join(', '))
@@ -771,7 +779,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="pusherUserIdList" type="List"><description>Who approved and is not counted, for the commits
                 they pushed</description></parameter>
             <parameter name="protectedPathRefusal"><description>GitProtectedPath: the paths and the group; empty when
-                no protected path waits for an approval</description></parameter>
+                no protected path waits for an approval; why, when what it changes cannot be compared</description></parameter>
+            <parameter name="protectedPathList" type="List"><description>The files that wait for it</description></parameter>
+            <parameter name="protectedPathGroupId"><description>The rule's pathApproverGroupId, whose member approves
+                them</description></parameter>
         </out-parameters>
     </service>
 

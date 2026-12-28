@@ -776,7 +776,11 @@ of its current head by a member of that group. An approval of an older head neve
 `dismissStaleApprovals` says, and with no group such a change does not merge. The refusal names the files and the
 group (`GitProtectedPath: merge request !3 cannot merge yet: test/journeys/Sales/Lead.txt needs an approval of the
 head from RELEASE_OWNERS`); `get#MergeRequestApprovals` answers it as `protectedPathRefusal`, and `get#MergeRequest`
-lists it in `missingList`. Give the group only the people who approve such a change: no agent, CI or bot account.
+lists it in `missingList`. The files are compared twice: the merge request's, and what the merge would write on the target,
+whatever its method. The lock is of merge requests: a member of `pushUserGroupId`, with neither that nor
+`requireMergeRequest` anyone with the update right, `merge#GitRefs` and `commit#GitFiles` by such a user, and a write through
+`git://` change these files with no approval, so set `requireMergeRequest` beside it, and a `pushUserGroupId` only of people
+who may (`store#GitBranchRule` says so when `requireMergeRequest` is off). Give the group only the people who approve such a change: no agent, CI or bot account.
 The git server enforces them before a pushed ref moves (the refusal shows on the client, `protected branch: main changes
 through a merge request`), and so do the ref services: they are built in, not a gitECA rule a component could remove.
 Every rule that names a ref applies. A write through `git://` (a wiki save, release notes) by a user with the update

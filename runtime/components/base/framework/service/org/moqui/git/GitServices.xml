@@ -1146,7 +1146,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="pushUserGroupId"/>
             <parameter name="protectedPaths"><description>Comma separated path patterns whose change needs an approval
                 of the head by a member of pathApproverGroupId. A call that names neither this nor pathApproverGroupId
-                leaves the rule's as they are; an empty value takes them out</description></parameter>
+                leaves the rule's as they are; an empty value takes them out. They bind merge requests: with
+                requireMergeRequest N, who may push to the branch changes these files too, and a message says so</description></parameter>
             <parameter name="pathApproverGroupId"/>
         </in-parameters>
         <out-parameters><parameter name="branchRuleId"/></out-parameters>
@@ -1181,6 +1182,8 @@ along with this software (see the LICENSE.md file). If not, see
                     rule.create()
                 }
                 branchRuleId = rule.branchRuleId
+                if (rule.protectedPaths && rule.requireMergeRequest !== 'Y') ec.message.addMessage(ec.l10n.localize(
+                    'The protected files wait for an approval in merge requests only: who may push to the branch can still change them'), 'warning')
             ]]></script>
         </actions>
     </service>
