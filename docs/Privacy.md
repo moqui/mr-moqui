@@ -121,10 +121,10 @@ built it gave it a key for that ([Reports of crashes and use](#reports-of-crashe
   contacts, puts the contacts of your server's books on the phone under your MR Moqui account, and sends what you, or
   an app you let write contacts, add, change or delete under that account back to your server. Your other contacts stay
   on the phone. Turning it off, or signing out, takes that account's contacts off the phone.
-- **Push.** A build with Firebase gets a token from Google's Firebase Cloud Messaging once an account is signed in, and
-  sends it to your server; with a UnifiedPush distributor app (such as ntfy), that app gets an endpoint for each
-  account under a random name. Either way the messages are sealed to the account's own keys on this phone, so neither
-  Google nor the distributor can read them.
+- **Push.** A build with Firebase (a custom build: the project's own have none) gets a token from Google's Firebase
+  Cloud Messaging once an account is signed in, and sends it to your server; with a UnifiedPush distributor app (such as
+  ntfy), that app gets an endpoint for each account under a random name. Either way the messages are sealed to the
+  account's own keys on this phone, so neither Google nor the distributor can read them.
 - **The picture of a sender from outside** (a message from another system, such as an XMPP or fediverse contact) is
   fetched for its notification from the address the message names, so that host sees the phone's network address; it gets
   no cookie and nothing about you. It is kept for a day, and goes when you sign the account out.

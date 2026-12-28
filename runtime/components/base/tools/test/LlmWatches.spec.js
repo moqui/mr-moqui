@@ -44,9 +44,11 @@ feature("the wake endpoints are shown with their state, without the token or the
         const hash = ec.entity.find("moqui.security.UserLoginKey").condition("userId", ec.user.userId).orderBy("-fromDate").list()[0].loginKey
         // another connection, that may watch, of an endpoint that would be on
         ec.entity.makeValue("moqui.security.UserGroupMember").setAll({userGroupId: MCP_USERS, userId: ec.user.userId, fromDate: ec.user.nowTimestamp}).create()
+        const hashes = () => ec.entity.find("moqui.security.UserLoginKey").condition("userId", ec.user.userId).list().map(row => row.loginKey)
+        // keys that are there already, of another spec too, may have ended
+        const known = hashes()
         ec.user.getLoginKey(1)
-        const hashes = ec.entity.find("moqui.security.UserLoginKey").condition("userId", ec.user.userId).list().map(row => row.loginKey)
-        const other = hashes.find(one => one !== hash)
+        const other = hashes().find(one => !known.includes(one))
         const make = fields => ec.entity.makeValue(WAKE).setAll({userId: ec.user.userId, kindEnumId: "ArekRoutine", token: "spec-shown-never", ...fields}).create()
         make({wakeEndpointId: "SPEC_WAKE_OFF", callerId: "key:" + hash, url: "https://agents.example.com/spec-live", disabled: "Y",
             lastWakeDate: ec.user.nowTimestamp})

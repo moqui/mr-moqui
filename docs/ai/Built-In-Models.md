@@ -25,7 +25,8 @@ downloaded with `hf` against a catalog entry.
 ## The catalog
 
 A component lists the models its scripts run in `ml/catalog.json` (found in each component as `skill/` is). Every file
-is its publisher's own at a pinned revision: no mirror, no conversion, no script ever downloaded (D6, D15).
+is its publisher's own at a pinned revision: the project hosts no mirror and no conversion, and no script is ever
+downloaded (D6, D15). An operator may name a mirror ([below](#a-mirror)).
 
 ```json
 {
@@ -63,7 +64,7 @@ is its publisher's own at a pinned revision: no mirror, no conversion, no script
 | `name`, `description` | For System; `name` defaults to the id. |
 | `script` | The model script's location (`component://…`), resolved by the framework. |
 | `settings` | A JSON object: the `conf` the script's `load(weights, conf)` gets. One script serves a family with different settings. |
-| `repository`, `revision` | The Hugging Face repository and a 40-hex commit (never a branch). A file's URL is then `https://huggingface.co/<repository>/resolve/<revision>/<path>`. |
+| `repository`, `revision` | The Hugging Face repository and a 40-hex commit (never a branch). A file's URL is then `https://huggingface.co/<repository>/resolve/<revision>/<path>` (at `ml@download-endpoint` when that is another: [A mirror](#a-mirror)). |
 | `files` | Each file's `path` (relative to the model's directory, the repository's own path), `sha256` (lower case hex), `size` in bytes, and `url` when it is not made from the repository (https only). Only safetensors, GGUF and JSON or text files of at most 64 MiB (`.json`, `.txt`, `.jinja`, `.md`, `.model`, `.tiktoken`); a pickle (`.bin`, `.pth`, `.pt`, `.ckpt`, `.pkl`) is code and is refused. A weight file may say how its script loads it, for the memory need: `only` (the tensors under a name prefix: Qwen3-TTS's codec decoder), `quantize: false` (loaded dense, without the settings' `quantize`), and where its dtype is not `ec.ml.load`'s own rule (the dtype asked, else f32 on a CPU and the file's own on a GPU, f32 for bf16 on a GPU without it): `dtype` (always that: Qwen3-TTS's codec at `f32`), `dtype_instead` (a dtype asked and the one loaded: `{"f16": "f32"}`) and `dtype_on` (with none asked, on a device class: `{"vulkan-integrated": "f32"}`; the classes are `cpu`, `cuda`, `metal`, `vulkan` and `vulkan-integrated`). `device_setting` names the setting that says where its script loads the file: with `cpu` there it takes nothing of the GPU (an image model's text encoder, `encoder_device`). |
 | `vision` | For `chat`, optional: the model's vision tower, one GGUF given as a file of `files` is. The model answers text without it and sees images with it. No download of the model takes it along; it is asked for by itself ([Images](#images)). |
 | `licence` | `code` and `weights`, both required, shown before a download. |
@@ -725,6 +726,34 @@ downloaded from the Built-in page.
 `ml@download` decides when a fetch happens: `ask` (an admin presses Download in System), `auto` (at first use) or
 `never` (air-gapped: copy the files in). A download only ever brings the weight files the catalog lists.
 
+### A mirror
+
+`ml@download-endpoint` is where the files the catalog has at `https://huggingface.co` are asked for: another https address
+with the same paths below it (`<endpoint>/<repository>/resolve/<revision>/<path>`), such as a mirror or a company's proxy
+repository, whose address may have a path of its own. It is what `HF_ENDPOINT` is to Hugging Face's own tools, a variable
+the server does not read. Files a component's catalog has on another host stay there.
+
+- **What is downloaded cannot differ.** Each file is checked against the catalog's size and SHA-256 wherever it comes from.
+- **Redirects are followed** (https only, at most five), so a mirror may send the server on, to a CDN or to Hugging Face
+  itself, as the public mirror `hf-mirror.com` did when tried in December 2026. The setting is where a file is
+  asked for first; what holds a production server to a list of hosts is
+  [`resource-facade@outbound-hosts`](../Run-Deploy.md#settings-and-the-environment).
+- **An address that does not read stops downloads.** It is `https://`, a host and maybe a path, with no user, password or
+  query. For anything else the log and the status line name the setting, and `ml@download` is taken as `never`: nothing
+  falls back to Hugging Face. A mirror that wants a sign-in cannot be used.
+- **A mirror inside your network** is refused by a production server (the Built-in page and `auto`), as every internal
+  address is. `moqui models fetch`, run on the machine, takes one, unless the environment or `runtime/.env` sets
+  `instance@purpose` to `production`; it never reads the list of hosts.
+- **Not covered:** the desktop and phone apps' own speech models, and what an ML helper of its own pulls
+  ([Ml-Helper](../interfaces/Ml-Helper.md#standalone)): both ask Hugging Face.
+
+Hugging Face's `hf` tool with `HF_ENDPOINT` set can bring the files too, over http or from inside the network, into the
+[store](#the-store)'s layout. A catalog model with files of several repositories needs one command for each, and a file
+whose `path` in the catalog is not its path in its repository has to be moved to it
+(`nemochonk-nano-95b-a7b-concise-v2-q3_k`, whose two are in `Q3_K/` there); `moqui models verify <id>` says what is missing.
+
+The mirror in use is in the Built-in page's status line, and in `moqui models list` and `fetch`.
+
 ### A model added by hand
 
 An admin gives a directory or a weight file under `ml@models-location` or one of `ml@model-roots`, a mode and a script:
@@ -816,8 +845,8 @@ The `ml` element of the conf (MoquiDefaultConf.xml has these defaults; each is r
 environment name, `moqui_conf__ml__download=auto`):
 
 ```xml
-<ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
-    max-memory-mb="0" idle-unload-minutes="120" call-timeout-seconds="120" parked-mb="8192" device="auto" isolation="in-process"
+<ml enabled="true" models-location="models" model-roots="" download="ask" download-endpoint="https://huggingface.co"
+    threads="0" max-concurrent="4" max-memory-mb="0" idle-unload-minutes="120" call-timeout-seconds="120" parked-mb="8192" device="auto" isolation="in-process"
     helper="auto" helper-idle-exit-minutes="120" map-weights="true"/>
 ```
 
@@ -826,6 +855,7 @@ environment name, `moqui_conf__ml__download=auto`):
 | `enabled` | Off, no engine runs and every model on the local endpoint (but the fake) answers `notBuiltIn`. |
 | `models-location`, `model-roots` | The store (relative to the runtime, or absolute), and a comma list of other directories a model may be added from by hand. A model root holds model files and nothing else: the Built-in page lists and measures what is there, and a model's script may read any file in its model's directory. |
 | `download` | `ask`, `auto` or `never` (above). |
+| `download-endpoint` | Where the catalog's Hugging Face files are asked for, `https://huggingface.co` or a mirror ([A mirror](#a-mirror)). |
 | `threads` | Compute threads: rayon's global pool, on which candle's matmul (gemm) and the tokenizers run, sized once per process. 0 is candle's own count (`RAYON_NUM_THREADS`, else the physical cores, the performance cores on Apple silicon) when that leaves at least two logical cores for requests and calls' media threads, else half the logical cores. candle splits each matmul into its own count of parts whatever the pool's size, so a number set here works best as that count or a divisor of it. candle's element-wise operations do not use this pool: they run on candle's own threads, sized by `CANDLE_NUM_THREADS` (else `RAYON_NUM_THREADS`, else the physical cores) at the normal priority (macOS raises theirs). To keep cores free for the rest of the server, set `CANDLE_NUM_THREADS` and `RAYON_NUM_THREADS` in the server's environment as well. |
 | `max-concurrent` | Session threads, busy or idle. `auto` is computed by the helper from its device: on a GPU two for each live leg it serves (two legs per 16 GB of the GPU) and two more, at least 4; 4 on a CPU. |
 | `max-memory-mb` | What loaded models may hold in all in the host's memory (a GPU's weights are the GPU's, not counted here); 0 is no limit beyond the free memory. |
@@ -1311,8 +1341,9 @@ server reads them):
 Downloads go through the server's outbound HTTP client, a stream per file (moqui-ml-meta's `store::download`, which a
 [standalone helper's](../interfaces/Ml-Helper.md#standalone) `moqui-ml-helper pull` shares over its own client).
 Hugging Face redirects a file to its CDN;
-the redirect is followed by hand, https only, at most five, with no credentials (none is needed). Internal addresses
-are refused on a production instance, as for a stored row's requests. A resumed download whose `206` starts anywhere
+the redirect is followed by hand, https only, at most five, with no credentials (none is needed). A production server
+refuses internal addresses, as for a stored row's requests; `moqui models fetch` does where the environment or
+`runtime/.env` sets `instance@purpose` to `production`, as it does not read it from the conf. A resumed download whose `206` starts anywhere
 but where the part stopped is asked again for the whole file. A download that brings no byte for 60 s is closed (and
 resumes at the next fetch), and the server's shutdown closes one in flight at once. A fetch holds an OS lock on the
 model's `.fetch.lock`, so the server and `moqui models fetch` never write the same parts; the other answers that a

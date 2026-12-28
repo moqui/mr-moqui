@@ -1047,8 +1047,13 @@ its own commit, and a release notes the ones the build machine chose (the NDK, t
 | JDK | `JAVA_HOME`, else the `javac` on the PATH: record it | not pinned |
 | CEF (desktop) | the build `patches/download-cef` takes for the `cef` crate's, checked by SHA-256 | `crates/moqui-desktop/cef-archives.sha256` |
 
-Firebase (native push) is in a build only with `gen/android/app/google-services.json` ([moqui-mobile
-README](../crates/moqui-mobile/README.md)); a release for users wants it.
+**Firebase** (push by Google's service) is an option for custom builds, with a Firebase project of your own: put its
+`google-services.json`, with a client for the app id you build, in `gen/android/app/` ([moqui-mobile
+README](../crates/moqui-mobile/README.md)), and give your server the project's service account key
+([`push/fcm@service-account`](ui/Qvt-Client.md)). Only a server with that key can push to the app by Firebase, so the
+project's own builds never have it, and `./moq release-archives` refuses the file: they get their pushes by UnifiedPush,
+from an app on the phone such as ntfy ([Mobile-Client](ui/Mobile-Client.md#chat-notifications)). A build with Firebase
+takes UnifiedPush only when the user picks it.
 
 In the Play Console, once:
 
@@ -1433,7 +1438,7 @@ names a file that is missing or does not match its sum. Then `./moq release-arch
 them again, writes `SHA256SUMS` of them all and signs it with the release's SSH key (`ssh-keygen -Y sign`) as
 `SHA256SUMS.sig`; from then on `--check` verifies the signature too. The public key is in
 [`release-signers`](release-signers), and what a user does with it in
-[Downloads](Downloads.md#check-what-you-downloaded).
+[Downloads](Downloads.md#check-what-you-downloaded). `--sign` also makes the torrents (below), so it needs cargo.
 
 - **Ready.** Each repository of the release (mr-moqui, the add-ons `addons.xml` names and `helpers/mr-gpl-helper`, all
   git clones: an unpacked zip has no tag to be checked by) is clean and at its tag `v<version>`; `--untagged` makes a rehearsal, with those as warnings and `DOWNLOADS.md`
@@ -1452,6 +1457,29 @@ them again, writes `SHA256SUMS` of them all and signs it with the release's SSH 
   release APK does not install, so the task refuses to make one.
 - **Not in the set:** the AppImage, the CUDA helper, the phone APK and the Play bundle, Linux on arm64, Windows, Intel
   Macs, Lite and Enterprise. They build from source as described in their sections.
+- **The homes.** [`release-homes`](release-homes) lists the addresses a release is published at, in the order to try them:
+  its GitHub release, and any other. Put the same files at each: every file `SHA256SUMS` names with its `.sha256`, then
+  `SHA256SUMS`, `SHA256SUMS.sig` and `DOWNLOADS.md` last. Then `./moq release-archives --check-homes --version <version>`
+  reads each of them whole at every home, against the signed list there, and asks each for a part of it, which resumed
+  downloads and torrents need. A release published before a home was added is missing there.
+- **An upload to an S3 store** such as Cloudflare R2, from the release's directory, with `user = "<key id>:<secret>"` in
+  a curl config file only you can read (`chmod 600`):
+
+  ```sh
+  put() { curl --config ~/keys/release-r2.curl --fail --aws-sigv4 aws:amz:auto:s3 -H 'If-None-Match: *' -T "$1" \
+      "https://<account>.r2.cloudflarestorage.com/<bucket>/v<version>/$1"; }
+  awk '{print $2}' SHA256SUMS | while read -r f; do put "$f"; [ ! -f "$f.sha256" ] || put "$f.sha256"; done
+  for f in SHA256SUMS SHA256SUMS.sig DOWNLOADS.md; do put "$f"; done
+  ```
+
+  `If-None-Match` has the store refuse to replace a file that is there (412), so a loop that stopped can run again and a
+  published release is never overwritten. This has not been run against R2 yet.
+- **The torrents.** Once `release-homes` lists two homes, `--sign` makes `<file>.torrent` of each file but the inventory,
+  with the homes as web seeds, before the sums, so the signature covers them. With GitHub alone it makes none: they
+  would add no address, and GitHub sends each download on to a link that is good for an hour, which the clients on
+  libtorrent do not ask for again, so a slow download of a file GitHub has in no cache can stop for good. A published release's torrents stay as signed: a home added later is in the next
+  release's. The maker is `crates/moqui-release/src/torrent.rs`; what was tried, and why one torrent a file, is in
+  [Distribution](../plans/Distribution.md).
 
 ## Rust tests and lints
 

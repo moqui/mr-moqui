@@ -166,7 +166,8 @@ struct Work {
 }
 
 pub(crate) struct PlaceVoices {
-    socket: UdpSocket,
+    /// None once it is stopped: whoever still holds this does not hold the media port.
+    socket: Mutex<Option<UdpSocket>>,
     /// The address browsers are told.
     pub(super) public: SocketAddr,
     /// The ICE-TCP address and the connections' writing halves, once its port opened.
@@ -204,7 +205,7 @@ impl PlaceVoices {
     /// The voices of a media node, with a clone of its socket and the address browsers are told.
     pub(super) fn new(socket: UdpSocket, public: SocketAddr, tell: Tell, dropped: Arc<AtomicU64>) -> Self {
         Self {
-            socket,
+            socket: Mutex::new(Some(socket)),
             public,
             tcp: Mutex::default(),
             tell,
@@ -337,7 +338,7 @@ impl PlaceVoices {
         self.wake.notify_one();
     }
 
-    /// Stop, and wait for the thread.
+    /// Stop, wait for the thread, and let the media port go.
     pub(super) fn stop(&self) {
         self.close();
         let thread = lock(&self.queue).thread.take();
@@ -346,6 +347,7 @@ impl PlaceVoices {
         if thread.is_some_and(|thread| thread.join().is_err()) {
             tracing::error!("the voices of a place failed: atStop");
         }
+        *lock(&self.socket) = None;
     }
 
     // ---- the thread ----
@@ -480,7 +482,11 @@ impl PlaceVoices {
                     }
                 }
                 VoicesOutput::Transmit(t) => {
-                    if send_now(&self.socket, t.destination, &t.contents).is_err() {
+                    let socket = lock(&self.socket);
+                    let sent = socket
+                        .as_ref()
+                        .map(|socket| send_now(socket, t.destination, &t.contents));
+                    if sent.is_some_and(|sent| sent.is_err()) {
                         self.count_dropped();
                     }
                 }

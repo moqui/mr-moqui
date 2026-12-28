@@ -17,6 +17,9 @@ The release tools, run by `./moq` (scripts/moq/release.sh), in a binary of their
   candle's ported code), each text once with the crates it covers. `./moq
   archive --ml-helper-downloads` puts the ML helpers' in their downloads as `THIRD-PARTY-NOTICES.txt`
   ([Build-Test, The ML helpers](../../docs/Build-Test.md#the-ml-helpers)).
+- `torrent`: `<file>.torrent` beside each file given, a BitTorrent v1 and v2 hybrid with the `--web-seed` addresses, for
+  `./moq release-archives --sign` ([Build-Test, Release archives](../../docs/Build-Test.md#release-archives)). Its tests
+  hold it to the bytes libtorrent makes.
 
 What each checks and when to run them: [Build-Test, Before a release](../../docs/Build-Test.md#before-a-release) and
 [Releasing](../../docs/Build-Test.md#releasing); the AUTHORS rules: [Contributions](../../docs/dev/Contributions.md#at-a-release).

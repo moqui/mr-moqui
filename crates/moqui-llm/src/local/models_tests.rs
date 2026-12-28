@@ -61,6 +61,8 @@ fn settings_read_their_defaults_paths_and_bad_values() {
     assert_eq!(defaults.models_location, runtime.join("models"));
     assert!(defaults.model_roots.is_empty());
     assert_eq!(defaults.download, DownloadPolicy::Ask);
+    assert_eq!(defaults.download_endpoint, "https://huggingface.co");
+    assert_eq!(defaults.download_text(), "ask", "Hugging Face goes without saying");
     assert_eq!(
         (defaults.threads, defaults.max_concurrent, defaults.max_memory_mb),
         (0, 4, 0)
@@ -88,6 +90,7 @@ fn settings_read_their_defaults_paths_and_bad_values() {
             "models-location" => "/data/models",
             "model-roots" => "shared, /mnt/models ,",
             "download" => "auto",
+            "download-endpoint" => " https://proxy.example/api/hf/ ",
             "threads" => "6",
             "max-concurrent" => "0",
             "max-memory-mb" => "8192",
@@ -107,6 +110,8 @@ fn settings_read_their_defaults_paths_and_bad_values() {
     assert_eq!(set.models_location, PathBuf::from("/data/models"));
     assert_eq!(set.model_roots, [runtime.join("shared"), PathBuf::from("/mnt/models")]);
     assert_eq!((set.download, set.download_name()), (DownloadPolicy::Auto, "auto"));
+    assert_eq!(set.download_endpoint, "https://proxy.example/api/hf");
+    assert_eq!(set.download_text(), "auto from https://proxy.example/api/hf");
     assert_eq!((set.threads, set.max_concurrent, set.max_memory_mb), (6, 1, 8192));
     assert_eq!(
         set.idle_unload_minutes, 120,
@@ -131,6 +136,7 @@ fn the_defaults_are_the_shipped_confs() {
     let conf = moqui_lib::node::MNode::parse_file(path).unwrap();
     let ml = conf.first_named("ml").unwrap();
     for name in [
+        "download-endpoint",
         "idle-unload-minutes",
         "call-timeout-seconds",
         "parked-mb",
@@ -144,16 +150,94 @@ fn the_defaults_are_the_shipped_confs() {
     let defaults = MlSettings::read(Path::new("/srv/moqui/runtime"), |_| String::new());
     assert_eq!(
         (
+            shipped.download_endpoint,
             shipped.idle_unload_minutes,
             shipped.parked_mb,
             shipped.helper_idle_exit_minutes
         ),
         (
+            defaults.download_endpoint,
             defaults.idle_unload_minutes,
             defaults.parked_mb,
             defaults.helper_idle_exit_minutes
         )
     );
+}
+
+/// An endpoint that does not read downloads nothing, from Hugging Face neither, and the status line says why; a password
+/// in it is in no message.
+#[test]
+fn a_download_endpoint_that_does_not_read_is_never() {
+    let set = |value: &str| {
+        MlSettings::read(Path::new("/srv/moqui/runtime"), |name| {
+            match name {
+                "download" => "auto",
+                "download-endpoint" => value,
+                _ => "",
+            }
+            .to_string()
+        })
+    };
+    for value in [
+        "mirror.example",
+        "mirror.example:8443/hf",
+        "http://mirror.example",
+        "HTTPS://mirror.example",
+        "https://",
+        "/",
+        "https://mirror.example/hf?token=x",
+        "https://mirror.example/#hf",
+    ] {
+        let ml = set(value);
+        assert_eq!(ml.download, DownloadPolicy::Never, "{value}");
+        let text = ml.download_text();
+        assert!(
+            text.starts_with(&format!(
+                "never, since ml@download-endpoint ({value:?}) is not https://"
+            )),
+            "{text}"
+        );
+    }
+    for value in ["https://user:secret@mirror.example/hf", "user:secret@mirror.example"] {
+        let ml = set(value);
+        assert_eq!(ml.download, DownloadPolicy::Never, "{value}");
+        let text = ml.download_text();
+        assert!(
+            text.starts_with("never, since ml@download-endpoint is not") && !text.contains("secret"),
+            "{text}"
+        );
+    }
+    let ml = set("https://[2001:db8::1]:8443/hf//");
+    assert_eq!(
+        (ml.download, ml.download_refusal.as_deref()),
+        (DownloadPolicy::Auto, None)
+    );
+    assert_eq!(ml.download_endpoint, "https://[2001:db8::1]:8443/hf");
+}
+
+/// Every file of the shipped catalogs is asked for at `ml@download-endpoint`.
+#[test]
+fn the_catalogs_files_are_at_the_download_endpoint() {
+    let scratch = Scratch::new("endpoint");
+    let sources = Sources::new(&moqui_core::testing::framework_dir(), &[], scratch.0.join("tmp"));
+    for (value, starts) in [
+        ("", "https://huggingface.co/"),
+        ("https://mirror.example/", "https://mirror.example/"),
+        ("https://proxy.example/api/hf", "https://proxy.example/api/hf/"),
+    ] {
+        let ml = MlSettings::read(&scratch.0, |name| {
+            if name == "download-endpoint" { value } else { "" }.to_string()
+        });
+        let catalog = sources.catalog(&ml);
+        assert!(!catalog.models.is_empty());
+        for file in catalog
+            .models
+            .iter()
+            .flat_map(|model| model.files.iter().chain(&model.vision))
+        {
+            assert!(file.url.starts_with(starts), "{value:?}: {}", file.url);
+        }
+    }
 }
 
 /// `ml@parked-mb` is the `parked_mb` of each catalog model that offers it and sets none (the UD-Q4_K_XL); an entry's own

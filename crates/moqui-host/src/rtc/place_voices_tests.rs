@@ -259,6 +259,8 @@ fn a_failure_ends_the_lines_and_not_the_thread() {
         Err("unknown"),
         "it is over"
     );
+    // whoever holds it still, as a stopped node does for a moment, does not hold the calls' port
+    assert!(lock(&world.voices.socket).is_none());
 }
 
 /// The newest state is never refused and an older one never taken; of the pages' frames so many wait and no more.
