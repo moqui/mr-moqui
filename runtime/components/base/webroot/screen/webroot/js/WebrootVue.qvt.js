@@ -1192,13 +1192,15 @@
         // the saves answered so far: a page asked for before one may show what there was before it
         saves: 0,
         // The vnodes of two templates have not the same shape, so what the compiler says of one is no guide to the other: each is
-        // compared whole. An element or component with an id is the one that had it before, wherever it is among its siblings now.
+        // compared whole. An element or component with an id is the one that had it before, wherever it is among its siblings now, and
+        // so is a part of the record layout (m-record-body), as an alert may come before it.
         loose(node) {
             if (Array.isArray(node)) {
                 const ids = new Set();
                 node.forEach((child) => {
                     inPlace.loose(child);
-                    const id = child && child.__v_isVNode && child.props && child.props.id;
+                    const props = child && child.__v_isVNode && child.props;
+                    const id = props && (props.id || (typeof props.class === "string" && (/(?:^|\s)(m-record-(?:header|body|columns|main|side|last))(?:\s|$)/.exec(props.class) || [])[1]));
                     if (!id || (child.key !== null && child.key !== undefined) || ids.has(id)) return;
                     ids.add(id);
                     child.key = "id:" + id;
@@ -1243,8 +1245,22 @@
         },
         // what shows a screen in place in vm (a level of the page, a container), or null
         of(vm) { const comp = vm && (vm.activeComponent || vm.curComponent); return (comp && comp.mqInPlace) || null; },
-        // The level of the page that shows its screen, when that takes an answer in place and those above it are kept (they show
-        // nothing of their own that a save may have changed), else null.
+        // whether a level of the page is only the place of those below it (a panel of tabs), so no save changes it
+        frame(level) {
+            const shown = inPlace.of(level);
+            const text = shown ? shown.text() : level.activeComponent && level.activeComponent.template;
+            return typeof text === "string" && /<m-subscreens-/.test(text) &&
+                !text.replace(/<!--[\s\S]*?-->/g, "").replace(/<\/?(?:div|m-subscreens-(?:panel|tabs|active))\b[^<>]*>/g, "").trim();
+        },
+        // The levels above the one that shows the page's screen that show something of the record too (a title over its tabs), each to
+        // be drawn again with it; null when one of them does not take an answer in place.
+        above(rootVm_) {
+            const levels = rootVm_.activeSubscreens.slice(0, rootVm_.currentPathList.length - 1);
+            const kept = (level) => moqui.componentCache.containsKey(rootVm_.basePath + "/" + rootVm_.currentPathList.slice(0, level.pathIndex + 1).join("/"));
+            const drawn = levels.filter((level) => !kept(level) && !inPlace.frame(level));
+            return drawn.every(inPlace.of) ? drawn : null;
+        },
+        // The level of the page that shows its screen, when that and those above it that show something take an answer in place, else null.
         page(rootVm_) {
             const levels = (rootVm_ && rootVm_.activeSubscreens) || [];
             const at = ((rootVm_ && rootVm_.currentPathList) || []).length - 1;
@@ -1254,8 +1270,7 @@
             const el = levels[at].$el && levels[at].$el.parentElement;
             if (el && el.querySelector('.m-list-views[data-view]:not([data-view="list"]):not([data-view="tree"])')) return null;
             if (Array.from(laneQueues.values()).some((queue) => queue.changes.length)) return null;
-            const kept = (level, index) => moqui.componentCache.containsKey(rootVm_.basePath + "/" + rootVm_.currentPathList.slice(0, index + 1).join("/"));
-            return levels.slice(0, at).every(kept) ? levels[at] : null;
+            return inPlace.above(rootVm_) ? levels[at] : null;
         },
         // The parameters for the screen again when url is the one shown at (a URL): what the address has and those of url, with which it
         // shows the same record. null when it is another page: another path, or a parameter with another value.
@@ -1276,20 +1291,24 @@
             formFocus.reload();
             if (moqui.watch) moqui.watch.redraws(vm, () => take(text)); else take(text);
         },
-        // The screen that vm shows is asked for again with params, and drawn in place. done(drawn) once it is, or is not to be.
-        refresh(vm, params, done) {
+        // The screen that vm shows is asked for again with params, and drawn in place. done(drawn) once it is, or is not to be. again: run
+        // when a save was answered meanwhile and the screen is asked for once more.
+        refresh(vm, params, done, again) {
             const rootVm_ = vm.$root;
             const comp = vm.activeComponent || vm.curComponent;
             const mine = vm.inPlaceAsked_ = {};
             const { saves } = inPlace;
             const isPage = !!vm.activeComponent;
-            const at = isPage ? rootVm_.basePath + "/" + rootVm_.currentPathList.join("/") : moqui.parseHref(vm.curUrl).path;
+            const page = isPage ? rootVm_.basePath + "/" + rootVm_.currentPathList.join("/") : "";
+            // a level above the page's own is asked for as loadActive does
+            const above = isPage && vm.pathIndex < rootVm_.currentPathList.length - 1;
+            const at = above ? rootVm_.basePath + "/" + rootVm_.currentPathList.slice(0, vm.pathIndex + 1).join("/") : page || moqui.parseHref(vm.curUrl).path;
             const over = (drawn, goesOn) => { rootVm_.loading = Math.max(0, rootVm_.loading - 1); if (done && !goesOn) done(drawn); };
             const there = () => vm.inPlaceAsked_ === mine && (vm.activeComponent || vm.curComponent) === comp && !vm.$.isUnmounted;
             rootVm_.loading++;
-            moqui.loadComponent({ path: at, search: moqui.objToSearch(params), extraPath: isPage ? (rootVm_.extraPathList || []).join("/") : "", renderModes: null, failed: () => over(false) }, (now) => {
+            moqui.loadComponent({ path: at, search: moqui.objToSearch(params), extraPath: isPage && !above ? (rootVm_.extraPathList || []).join("/") : "", pagePath: above ? page : undefined, renderModes: null, failed: () => over(false) }, (now) => {
                 if (!there()) { over(false); return; }
-                if (inPlace.saves !== saves) { over(false, true); inPlace.refresh(vm, params, done); return; }
+                if (inPlace.saves !== saves) { over(false, true); inPlace.refresh(vm, params, done, again); if (again) again(); return; }
                 if (now && now.mqInPlace) {
                     inPlace.put(vm, now.mqInPlace.text());
                     vm.$nextTick(() => {
@@ -1332,10 +1351,13 @@
                 root.history.replaceState(root.history.state, "", rootVm_.currentLinkUrl);
                 if (rootVm_.rememberHistory) rootVm_.rememberHistory();
             }
-            inPlace.refresh(vm, params, (drawn) => {
-                if (drawn && !alone) inPlace.panels(vm);
-                if (done) done(drawn);
-            });
+            // all at the same time, not one after the other as they load: what was saved is there for each. A panel the page no longer
+            // has is gone with its answer, one it gives another address loads that, and a new one loads as it is made.
+            const above = inPlace.above(rootVm_);
+            const panels = () => { if (!alone) above.concat(vm).forEach(inPlace.panels); };
+            inPlace.refresh(vm, params, done, panels);
+            above.forEach((level) => inPlace.refresh(level, shown));
+            panels();
             return true;
         },
         // the page again, after a change that is answered without it; alone: its panels are read again already, or show nothing of it
@@ -1344,7 +1366,11 @@
         panels(vm) {
             Object.values(vm.$root.activeContainers || {}).forEach((one) => {
                 if (one === vm || !one.shellRefresh || !one.curUrl) return;
-                for (let at = one.$parent; at; at = at.$parent) if (at === vm) { one.shellRefresh(); return; }
+                // the nearest level or container around it, so that each is asked once
+                for (let at = one.$parent; at; at = at.$parent) {
+                    if (at === vm) { one.shellRefresh(); return; }
+                    if (at.activeComponent || at.curComponent) return;
+                }
             });
         }
     };
@@ -2906,7 +2932,7 @@
 
     component("m-dynamic-container", {
         name: "mDynamicContainer",
-        inject: { mAnswer: { default: null } },
+        inject: { mAnswer: { default: null }, mInPlace: { default: null } },
         // answer: asked with the screen that a form or an in-place edit in the container, or in a dialog of it, was answered with
         // ("" for an in-place edit saved without one) and the element id of the edit; true when it shows that itself, so that the
         // page does not go there (the peek pane of m-list-views)
@@ -2971,6 +2997,8 @@
             }
         },
         watch: {
+            // the page drawn in place gives it another address: gone to, unless it shows a screen of the user's choice
+            url(now, before) { if (this.mInPlace && now && now !== this.curUrl && (before || "") === (this.curUrl || "")) this.load(now); },
             curUrl(newUrl) {
                 if (!newUrl || newUrl.length === 0) {
                     this.curComponent = moqui.EmptyComponent;
@@ -4053,7 +4081,11 @@
                 if (this.$refs.qForm.resetValidation) this.$refs.qForm.resetValidation();
                 const target = formFocus.target(el, this.refocusField || this.focusField);
                 const at = root.document.activeElement;
-                if (target && target.focus && (!at || at === root.document.body || el.contains(at))) target.focus({ preventScroll: true });
+                if (target && target.focus && (!at || at === root.document.body || el.contains(at))) {
+                    target.focus({ preventScroll: true });
+                    // left empty again it is not marked, as when the page came
+                    formFocus.quiet(this, target);
+                }
             },
             // sent: the values the form was submitted with
             handleResponse(resp, sent) {
@@ -4165,6 +4197,8 @@
         data() { return { fields: Object.assign({}, this.fieldsInitial), fieldsOriginal: Object.assign({}, this.fieldsInitial), buttonClicked: null }; },
         provide() { return { mForm: this }; },
         created() { if (moqui.watch) moqui.watch.carry(this); },
+        // as m-form's: a form without a transition shows a record's values too
+        watch: { fieldsInitial(now) { if (moqui.watch) moqui.watch.merge(this, now); } },
         template:
             '<q-form ref="qForm" @submit.prevent="submitForm" @reset.prevent="resetForm" autocapitalize="off" autocomplete="off">' +
                 '<fieldset :disabled="disable" style="border:0;padding:0;margin:0;min-width:0"><slot :clearForm="clearForm" :fields="fields" :hasFieldsChanged="hasFieldsChanged" :fieldChanged="fieldChanged"></slot></fieldset></q-form>',
@@ -4559,7 +4593,10 @@
 
     // The values of other fields a widget depends on: the fields object of its form, else the page by element id.
     // whether a field of a form's fields has the value of another who fills in the form too (WebrootTogether.js)
-    const othersValue = (fields, name) => !!(moqui.together && moqui.together.others(fields, name));
+    // what is stored is coming to the fields, with the page drawn again in place
+    const storedNow = (fields) => !!(moqui.watch && moqui.watch.taken && moqui.watch.taken.has(fields));
+    // or it is what is stored: what depends on it came with it too
+    const othersValue = (fields, name) => !!(moqui.together && moqui.together.others(fields, name)) || storedNow(fields);
     const dependsValues = (vm, dependsOn, parameters) => {
         const reqData = Object.assign({}, parameters);
         let hasAllParms = true;
@@ -4960,7 +4997,10 @@
             displayValue() { return this.curDisplay && this.curDisplay.length ? this.curDisplay : this.modelValue; },
             textForm() { return this.compactText && moqui.densityState.compact; }
         },
-        watch: { display(value) { this.curDisplay = value; } },
+        watch: {
+            display(value) { this.curDisplay = value; },
+            modelValue() { if (this.valueLoadInit && storedNow(this.fields)) this.populateFromUrl(); }
+        },
         methods: {
             populateFromUrl() {
                 if (!this.valueUrl || !this.valueUrl.length) return;
@@ -5069,7 +5109,9 @@
                 '<template v-slot:no-option><q-item><q-item-section class="text-grey">No results</q-item-section></q-item></template>' +
                 '<template v-if="$slots.after" v-slot:after><slot name="after"></slot></template>' +
             '</q-select>',
-        watch: { modelValue() {
+        watch: { modelValue(now) {
+            // nothing is stored: the option it starts with, as when it is made
+            if (!this.hasValue(now) && storedNow(this.fields)) { this.startValue(); return; }
             this.theirs = this.isTheirs();
             if (this.theirs) this.labelTheirs();
         }, options(list, before) {
@@ -5083,6 +5125,13 @@
         methods: {
             t(text) { return moqui.t(text); },
             hasValue(value) { return Array.isArray(value) ? value.length > 0 : value !== null && value !== undefined && value !== ""; },
+            // with an empty value not allowed the first option is the value, but only for one option when the user has to choose
+            startValue() {
+                if (!this.multiple && !this.allowEmpty && (!this.modelValue || !this.modelValue.length) && this.options && this.options.length &&
+                    (!this.requiredManualSelect || (!this.submitOnSelect && this.options.length === 1))) {
+                    this.$emit("update:modelValue", this.options[0].value);
+                }
+            },
             handleInput(value) {
                 if (this.onSelectGoTo && this.onSelectGoTo.length) {
                     if (value && value[this.onSelectGoTo]) this.$root.setUrl(value[this.onSelectGoTo]);
@@ -5243,11 +5292,7 @@
                     else if (this.modelValue && this.modelValue.length && moqui.isString(this.modelValue)) this.populateFromUrl({ term: this.modelValue, selected: this.modelValue });
                 } else if (this.theirs) this.labelTheirs();
             }
-            // with an empty value not allowed the first option is the value, but only for one option when the user has to choose
-            if (!this.multiple && !this.allowEmpty && (!this.modelValue || !this.modelValue.length) && this.options && this.options.length &&
-                (!this.requiredManualSelect || (!this.submitOnSelect && this.options.length === 1))) {
-                this.$emit("update:modelValue", this.options[0].value);
-            }
+            this.startValue();
         }
     });
 
@@ -5258,6 +5303,8 @@
     const defaultValueMixin = {
         props: { fields: Object, defaultUrl: String, defaultParameters: Object, dependsOn: Object, dependsOptional: Boolean, defaultLoadInit: Boolean },
         data() { return { loading: false, defaultAsks: 0 }; },
+        // nothing is stored: the default it starts with, as when it is made
+        watch: { modelValue(now) { if (this.defaultLoadInit && (now === "" || now === null || now === undefined) && storedNow(this.fields)) this.populateFromUrl(); } },
         methods: {
             populateFromUrl(others) {
                 if (!this.defaultUrl || !this.defaultUrl.length) return;
@@ -5933,17 +5980,21 @@
         props: { text: String, config: { type: Object, default: () => ({ startOnLoad: false, securityLevel: "strict" }) }, height: { type: String, default: "400px" }, width: { type: String, default: "100%" } },
         data() { return { zoom: { open: false, source: null, at: null } }; },
         computed: { diagramTheme() { return (this.config && this.config.theme) || (this.$q && this.$q.dark && this.$q.dark.isActive ? "dark" : "default"); } },
-        watch: { diagramTheme() { this.zoom.open = false; this.draw(); } },
+        watch: { diagramTheme() { this.zoom.open = false; this.draw(); }, text(now) { if (now) this.start(); } },
         template: '<div class="mermaid-container" :style="{height:height,width:width}" @click="onClick"><pre ref="source" style="display:none;"><slot></slot></pre><div ref="target" class="m-mermaid-target"></div>' +
             '<m-diagram-zoom v-model="zoom.open" :source="zoom.source" :at="zoom.at"></m-diagram-zoom></div>',
         mounted() {
-            const diagram = root.document.createElement("pre");
-            diagram.className = "mermaid";
-            diagram.textContent = (this.text || this.$refs.source.textContent).trim();
-            this.$refs.target.appendChild(diagram);
-            this.draw();
+            this.start();
         },
         methods: {
+            start() {
+                const diagram = root.document.createElement("pre");
+                diagram.className = "mermaid";
+                diagram.textContent = (this.text || this.$refs.source.textContent).trim();
+                this.zoom.open = false;
+                this.$refs.target.replaceChildren(diagram);
+                this.draw();
+            },
             draw() {
                 const diagram = this.$refs.target && this.$refs.target.firstElementChild;
                 if (!diagram) return;

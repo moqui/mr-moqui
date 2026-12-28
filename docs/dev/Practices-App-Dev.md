@@ -598,9 +598,11 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
 - **A page people stay on while they save** (a record's page with comments, dialogs and fields edited in place; a list with a Peek pane):
   `update-in-place="true"` on the `screen`. A save answered with the page draws what changed and keeps the rest, with what is typed
   ([Qvt-Client](../ui/Qvt-Client.md), Pages updated in place). It is per screen so that each is looked at. Before setting it: do each
-  kind of save the page has and compare the page with a fresh load of it in another tab; give a `.qvue` panel that shows something
-  the saves change a `shellRefresh()` method that reads its data again; and save twice in a row with each form that posts a version
-  or an operation key. The transitions need no change: their answer stays `url="."`.
+  kind of save the page has and compare the page with a fresh load of it in another tab, its text, the values in its fields and what its
+  forms would post (`moqui.watch.forms()`, the `fields` of each); do it with half a comment typed and a box open, which must stay (a
+  part that is made anew as a section appears before it needs an `id`); give a `.qvue` panel that shows something the saves change
+  a `shellRefresh()` method that reads its data again; and save twice in a row with each form that posts a version or an operation key,
+  and in a list that is one form after a row has left it. A record's parent screen that shows something of it needs the attribute too. The transitions need no change: their answer stays `url="."`.
 - **Open a dialog after a reload** with the `_openDialog=<dialog id>` parameter, for "edit this row" links that reload
   the page with the row selected, and for a "Review" transition whose answer (`url="."` with `_openDialog` in its
   `parameter-map`) hands back what to review: both clients open it, a server-static screen too.

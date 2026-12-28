@@ -770,11 +770,13 @@ archived plan:
   - **Started 2026-12-27: `update-in-place` on a screen** ([Qvt-Client](../docs/ui/Qvt-Client.md), Pages updated in place) reads the page
     once after a save and draws what differs, with Entity Watch on or off, new rows and versions included. It is set per screen, for review:
     mr-boss's task page (`WorkItemDetail`) and order page (`OrderDetail`) in every app that shows them, `OrderChangeDetail`, the task
-    lists of Projects and Commons, and the order lists of Sales, Customer Service, Commerce and Purchasing.
+    lists of Projects and Commons, and the order lists of Sales, Customer Service, Commerce and Purchasing; its request, return, shipment
+    and invoice pages and the bill match page (`Shared/`) with eight of their lists; and mr-marble's tasks, projects, requests, orders,
+    returns, shipments and invoices with their find screens, and My Account's task and request. The screens with the attribute are the list.
   - **Left:** a list shown as a board, a calendar or lanes, whose page still loads anew; the Backlog and Timeline, which are `.qvue`
     screens with loads of their own; saves that go to another record (Copy, Order again, Convert to request, Delete), which leave the page as
-    they should; the other record pages (requests, returns, shipments, invoices, projects) and mr-marble's, one at a time by the
-    checks in [Practices-App-Dev](../docs/dev/Practices-App-Dev.md#5-screens).
+    they should; the other record pages (mr-boss's projects, and Accounting's own invoice and bill pages, which are separate
+    screens), one at a time by the checks in [Practices-App-Dev](../docs/dev/Practices-App-Dev.md#5-screens).
   - **Dialogs to look at by hand:** one whose form should stay open after a save (mr-marble's Change Password: Send code closes it and drops the
     passwords typed).
 

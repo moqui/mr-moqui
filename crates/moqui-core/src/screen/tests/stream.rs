@@ -194,12 +194,17 @@ fn a_client_component_past_the_threshold_is_sent_whole_with_its_headers() {
     assert!(seen.head.is_none() && seen.body.is_empty() && !seen.finished);
 }
 
-/// A screen's `update-in-place` goes to the client with its page: a header of the qvt answer, a setting of the tui document.
+/// A screen's `update-in-place` goes to the client with its page: a header of the qvt answer, a setting of the tui document. The
+/// ids of a row and its columns are in the page, as the client finds an element of the page before by its id.
 #[test]
 fn a_screen_updated_in_place_says_so_to_each_client() {
     let world = World::open(SMALL_THRESHOLD);
     world.user("ann", None);
-    let screen = |attributes: &str| format!(r#"<screen {attributes}><widgets><label text="Task"/></widgets></screen>"#);
+    let screen = |attributes: &str| {
+        format!(
+            r#"<screen {attributes}><widgets><container-row id="Top"><row-col id="Side" lg="4"><label text="Task"/></row-col></container-row></widgets></screen>"#
+        )
+    };
     let root = r#"<screen require-authentication="false"><widgets><subscreens-active/></widgets></screen>"#;
     let [task, plain] = [screen(r#"update-in-place="true""#), screen("")];
     let site = Site::new("inplace", root, &[("Site/Task.xml", &task), ("Site/Plain.xml", &plain)]);
@@ -216,6 +221,8 @@ fn a_screen_updated_in_place_says_so_to_each_client() {
             "{name}: {}",
             page.body_text()
         );
+        let text = page.body_text();
+        assert!(text.contains(r#"id="Top""#) && text.contains(r#"id="Side""#), "{text}");
         let document = get(&format!("/{name}.tui?lastStandalone=true"));
         let document: serde_json::Value = serde_json::from_str(&document.body_text()).unwrap();
         let set = document["screen"]

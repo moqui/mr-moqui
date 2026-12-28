@@ -244,7 +244,10 @@ that changes nothing else on the page ([Practices-App-Dev](../dev/Practices-App-
 **Pages updated in place** (`update-in-place="true"` on a screen; `moqui.inPlace`). A save whose answer is the page shown makes that
 page anew: its elements, its panels' data, and what was typed elsewhere on it are gone. A screen with the attribute answers its merged
 `.qvt` with the header `X-Moqui-In-Place`, and `moqui.qvtHandlers` makes a component of it that takes another template text
-(`inPlace.component`): Vue then compares the two and changes what differs. Elements with an `id` are matched by it.
+(`inPlace.component`): Vue then compares the two and changes what differs. Elements with an `id` are matched by it, the parts of the
+record layout (`m-record-header`, `-body`, `-columns`, `-main`, `-side`, `-last`) by their class, others by their place among those
+beside them: give an `id` to the container, `container-row` or `row-col` around something that must stay (chatter, an open box) when a
+save adds or removes something before it.
 
 - **When**: the answer of an `m-form`, an `m-link-form` or an `m-editable` names the page shown (`inPlace.same`): the same path, and no
   parameter with another value than the address has. `_openDialog` is not compared; that dialog opens once the page is drawn. Any other
@@ -252,11 +255,16 @@ page anew: its elements, its panels' data, and what was typed elsewhere on it ar
   wait to be saved ([List views](#the-changes-of-the-lanes-and-of-a-tree)).
 - **What it does** (`inPlace.answer`): the dialogs and menus the form is in close, the screen is asked for once, and its text is put in
   (`inPlace.put`, through `moqui.watch.redraws`). The form saved goes on from what the page says now, so a hidden version or operation
-  key is the new one; what was typed in other forms stays, in a list by the row's record. When a further save is answered meanwhile
+  key is the new one; what was typed in other forms stays, in a list by the row's record. Every form, one without a transition too,
+  holds what a page loaded anew would (`moqui.watch.merge`): a field its new data lacks is not posted, nor any of a row that left a
+  list that is one form, and what was typed in such a row is offered to be copied. When a further save is answered meanwhile
   the page is asked for again. When the request fails the page stays as it was, the error shows and the form can be sent again.
+- **A record's parent screen** that shows something of the record over its tabs (a title, a status) needs the attribute too: it is asked
+  for at the same time as the page and drawn in place (`inPlace.above`). One that is only its panel of tabs, or that the client keeps
+  (`componentCache`), is not asked for; with any other the page loads as before.
 - **Panels that load their own data**: a component in the page with a `shellRefresh()` method is asked to read again
-  (`inPlace.panels`; mr-boss's `Chatter.qvue` and `RecordFiles.qvue` have one), and a `dynamic-container` loads its screen again, in
-  place when that screen has the attribute too.
+  (`inPlace.panels`, at the same time as the page; mr-boss's `Chatter.qvue` and `RecordFiles.qvue` have one), and a `dynamic-container`
+  loads its screen again, in place when that screen has the attribute too, or the new one when the page gives it another address.
 - **Lists**: rows ticked are found by their values and those a bulk action was for are cleared; the open levels of a tree are read again;
   the Peek pane stays, and shows its record again in place.
 - **Dialogs that stay open** stay as they are, with no dialog made again in their place.

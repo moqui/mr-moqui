@@ -1246,7 +1246,24 @@
         // m-form: its first values are others now, in a server-static screen that took the changes without being made again.
         merge(form, now) {
             if (watch.now() > (watch.mergeUntil || 0) || (watch.spared && watch.spared.has(form))) return;
+            // no choice of the user's, which would clear the fields that depend on it (a drop-down's depends-on)
+            const { fields } = form;
+            watch.taken.add(fields);
+            root.Vue.nextTick(() => watch.taken.delete(fields));
             const typed = new Set(watch.typedNames(form));
+            // A field that is not there now would still be posted: a row that left a list saved again as it was, over what it is by now. All
+            // of such a row goes, also what its controls set. What was typed in it waits (kept), to be copied.
+            const row = (name) => (/_\d+$/.exec(name) || [""])[0];
+            const rows = new Set(Object.keys(now || {}).map(row));
+            const multi = form.fields._isMulti === "true";
+            const waits = (name) => watch.kept.some((item) => item.form === form && item.field === name);
+            Object.keys(Object.assign({}, form.fields, form.fieldsOriginal)).forEach((name) => {
+                if (own(now || {}, name)) return;
+                const gone = multi && row(name) && !rows.has(row(name));
+                if (!gone && !own(form.fieldsOriginal, name)) return;
+                if (gone || !typed.has(name) || waits(name)) { delete form.fields[name]; typed.delete(name); }
+                delete form.fieldsOriginal[name];
+            });
             Object.keys(now || {}).forEach((name) => {
                 if (!typed.has(name)) form.fields[name] = copy(now[name]);
                 form.fieldsOriginal[name] = copy(now[name]);
@@ -1254,12 +1271,14 @@
             // One whose text waits to be put back shows what is stored until carry has looked at both. It is drawn more than once with the same
             // data, and what carry put back stays then.
             typed.forEach((name) => {
-                if (own(now || {}, name) && watch.kept.some((item) => item.form === form && item.field === name)) form.fields[name] = copy(now[name]);
+                if (own(now || {}, name) && waits(name)) form.fields[name] = copy(now[name]);
             });
             form.watchSaved_ = null;
             watch.carry(form, true);
             if (moqui.together) moqui.together.anew(form);
         },
+        // the fields of the forms that are taking what is stored just now
+        taken: new Set(),
         // a server-static screen is about to take other data in place
         merging(vm) {
             setTimeout(() => { watch.spared = null; }, SECOND);
@@ -1271,14 +1290,17 @@
         // with Entity Watch turned off.
         redraws(vm, draw) {
             const here = moqui.stillHere();
-            const typed = watch.forms().filter((form) => watch.within(form, vm)).reduce((all, form) => all.concat(watch.typedIn(form)), []);
+            // those of the levels below are not drawn with it
+            const below = (vm.$root.activeSubscreens || []).filter((level) => level.pathIndex > vm.pathIndex);
+            const drawn = (form) => watch.within(form, vm) && !below.some((level) => watch.within(form, level));
+            const typed = watch.forms().filter(drawn).reduce((all, form) => all.concat(watch.typedIn(form)), []);
             const lost = typed.filter((item) => !keepable(item));
             lost.forEach((item) => { item.form.fields[item.field] = copy(item.form.fieldsOriginal[item.field]); });
             if (typed.length) watch.keep(typed.map((item) => (keepable(item) ? Object.assign(item, { here }) : { form: null, label: item.label, mineText: item.mineText })));
             draw();
             watch.merging(vm);
             // a row that has another number now has another form
-            if (typed.length) vm.$nextTick(() => watch.forms().forEach((form) => { if (watch.kept.length && watch.within(form, vm)) watch.carry(form); }));
+            if (typed.length) vm.$nextTick(() => watch.forms().forEach((form) => { if (watch.kept.length && drawn(form)) watch.carry(form); }));
         },
         // The fields both changed show the others' values now: ask.
         ask() {
