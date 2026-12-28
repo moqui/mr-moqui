@@ -938,19 +938,21 @@
             if (view && view.callSessionId === state.current) return legs.find((leg) => leg.callLegId === state.legId) || null;
             return (moqui.tab && legs.find((leg) => leg.tab === moqui.tab.label)) || null;
         },
-        // A new leg here (move#Call; options as join's, and fromLegId: which of the user's it moves from); the other device's leaves once this one's media is connected, so the other side
-        // hears no gap. A call on the direct path stays on it: this page connects to the other person's page, which keeps
+        // A new leg here (move#Call; options as join's, fromLegId: which of the user's it moves from, and signal as startCall's); the other device's
+        // leaves once this one's media is connected, so the other side hears no gap, and stays when the move was given up. A call on the direct path stays on it: this page connects to the other person's page, which keeps
         // its connection to the old leg until this one's media is connected (directMoveTo); if they do not connect, the
         // call goes to the media server (toRelay).
         moveHere(callSessionId, options) {
             if (call.needsConnection()) return Promise.resolve({ reasonCode: "offline" });
+            if (call.aborted(options)) return Promise.resolve(call.giveUp({}, callSessionId, options));
             if (call.takenInShell(options)) return call.toShell(callSessionId, options);
             const view = state.calls[callSessionId];
             const video = options && options.video != null ? options.video : !!(view && view.video);
             state.movedAway = null;
             return call.requestWithDevice("moveCall", Object.assign({ callSessionId }, call.tabOf(), options && options.fromLegId ? { fromLegId: options.fromLegId } : {}), !!(view && view.e2ee), callSessionId, options).then((json) => {
+                if (call.aborted(options)) return call.giveUp(json, callSessionId, options);
                 if (!json.callLegId) return json;
-                return call.take(callSessionId, json.callLegId, Object.assign({}, options, { video })).then(() => json);
+                return call.take(callSessionId, json.callLegId, Object.assign({}, options, { video })).then(() => call.joined(json, options));
             });
         },
         // the push that this page's leg moved: its media stops (the server closed the leg; nothing to leave)

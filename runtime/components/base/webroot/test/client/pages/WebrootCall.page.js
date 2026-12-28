@@ -335,7 +335,7 @@ test("a join or a start given up leaves the leg it is given, and neither enters 
     let answer = null, connected = null;
     moqui.request = (url, options) => {
         asked.push([url.split("/").pop(), options.params.callSessionId, options.params.callLegId]);
-        if (!/(join|start)Call$/.test(url)) return Promise.resolve({ json: {} });
+        if (!/(join|start|move)Call$/.test(url)) return Promise.resolve({ json: {} });
         return new Promise((resolve) => { answer = () => resolve({ json: { callSessionId: "G2", callLegId: "N2" } }); });
     };
     Object.assign(call, { connect: () => new Promise((resolve) => { connected = resolve; }), prepareKeys: () => Promise.resolve(null), send: () => {} });
@@ -344,7 +344,7 @@ test("a join or a start given up leaves the leg it is given, and neither enters 
     let stopped = 0;
     own.getTracks()[0].stop = () => { stopped += 1; };
     try {
-        for (const ask of [(options) => call.joinCall("G2", options), (options) => call.startCall({ chatRoomId: "R2", quiet: true }, options)]) {
+        for (const ask of [(options) => call.joinCall("G2", options), (options) => call.startCall({ chatRoomId: "R2", quiet: true }, options), (options) => call.moveHere("G2", options)]) {
             asked.length = 0;
             Object.assign(state, { current: "G1", legId: "L1", phase: "connected", calls: { G1: view("G1") } });
             const giving = new AbortController(), joining = ask({ listenOnly: true, stream: own, signal: giving.signal, through: "/apps/hall/R2" });
@@ -356,7 +356,7 @@ test("a join or a start given up leaves the leg it is given, and neither enters 
             assert.equal((await ask({ listenOnly: true, signal: giving.signal })).reasonCode, "aborted");
             assert.deepEqual(asked, [], "given up before it was asked: nothing is");
         }
-        assert.equal(stopped, 2, "the lobby's devices go off");
+        assert.equal(stopped, 3, "the lobby's devices go off");
         // the call this page has on hold is asked for, and given up: the leg is the held one, which stays
         reset();
         asked.length = 0;
