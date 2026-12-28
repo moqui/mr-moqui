@@ -16,7 +16,7 @@ Contents: [kinds](#kinds-of-session) · [the screen](#the-terminal-screen) · [k
 
 | Kind | What | Who |
 | --- | --- | --- |
-| Apps | The terminal client of the apps (`moqui tui`'s), as the signed-in user | Every user, every purpose |
+| Apps | The terminal client of the apps (`moqui tui`'s), as the signed-in user | Every user but an [account from outside](TUI.md#over-ssh), every purpose |
 | Command line | The `moqui>` prompt of SSH's admin shell: `service`, `entity`, `js`, `cache clear`, `status`, `apps`, `sh`, `profiles`, `sessions`, and over SSH `attach` | `SSH_SHELL`, on a dev instance |
 | Host | A program on the server's operating system on a pseudo-terminal: the server user's shell, bash, zsh, an agent, a log | `TERMINAL_HOST`, on a dev instance |
 

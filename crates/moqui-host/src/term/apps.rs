@@ -164,6 +164,8 @@ struct Gate {
     /// The transport's part in a dialog login.
     done: Option<Arc<dyn super::DialogLogin>>,
     failures: AtomicUsize,
+    /// Whose session it is: the transport's user, or whoever logged in to the dialog last.
+    account: Mutex<Option<Account>>,
     /// Why the gate closed the session, for the user.
     note: Mutex<Option<String>>,
 }
@@ -273,6 +275,7 @@ impl ScreenLink for GatedLink {
                 gate.logins.fetch_add(1, Ordering::AcqRel);
                 // the link keeps the account its own login answered
                 let account = self.link.account();
+                (*lock(&gate.account)).clone_from(&account);
                 if let (Some(done), Some(standing), Some(account)) =
                     (&gate.done, self.link.take_password_standing(), &account)
                 {
@@ -383,6 +386,15 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, sta
         Who::User(user) => user.name.clone(),
         Who::Login { .. } => String::new(),
     };
+    if let Who::User(user) = &start.who {
+        if super::refused_to(&start.factory, &user.id).await {
+            tracing::info!("{label} refused: the account is one from outside");
+            return Ended {
+                status: 1,
+                note: Some(super::NOT_OPEN.to_string()),
+            };
+        }
+    }
     let admission = std::mem::replace(&mut start.admission, super::Admission::Counted);
     let slot = match admission {
         super::Admission::Take => start.sessions.take(&username).map(Some),
@@ -413,6 +425,10 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, sta
             Who::User(_) => None,
         },
         failures: AtomicUsize::new(0),
+        account: Mutex::new(match &start.who {
+            Who::User(user) => Some(user.clone()),
+            Who::Login { .. } => None,
+        }),
         note: Mutex::new(None),
     });
     // The log pane, WARN and ERROR only, for a user who may read Monitor Logs, which shows the same log.
@@ -487,6 +503,8 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, sta
     let mut note = None;
     // off once a write failed or stalled: later frames are dropped while the session ends
     let mut writing = true;
+    let mut check = tokio::time::interval(crate::recheck::every());
+    check.tick().await;
     let redraw = start.redraw.clone();
     let mut window = start.window.clone();
     if let Some(window) = &mut window {
@@ -519,6 +537,17 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, sta
                 tracing::info!("{label} ended: no login within {LOGIN_WAIT:?}");
                 note = Some(format!("closed: no login within {} minutes", LOGIN_WAIT.as_secs() / 60));
                 let _ = events.send(SessionEvent::Close);
+            }
+            _ = check.tick(), if reading => {
+                let user_id = lock(&gate.account).as_ref().map(|account| account.id.clone());
+                if let Some(user_id) = user_id {
+                    if super::now_outside(&start.factory, &user_id).await {
+                        reading = false;
+                        tracing::info!("{label} ended: the account is one from outside now");
+                        note = Some(super::NOT_OPEN.to_string());
+                        let _ = events.send(SessionEvent::Close);
+                    }
+                }
             }
             frame = frames.recv() => match frame {
                 Some(frame) => {

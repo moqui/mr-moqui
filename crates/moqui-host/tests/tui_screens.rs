@@ -557,6 +557,7 @@ fn log_in_with_a_code_and_from_an_address(factory: &Arc<ExecutionContextFactory>
                 account.set("ipAllowed", Value::string(ip));
             }
             account.create(&facade).unwrap_or_else(|err| panic!("{id}: {err}"));
+            common::put_in_a_group(&facade, id);
         }
         let mut factor = facade
             .make_value("moqui.security.UserAuthcFactor")

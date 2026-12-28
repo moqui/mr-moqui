@@ -168,6 +168,18 @@ fn signed_in() -> Option<String> {
     user
 }
 
+/// The signed-in user, for a service that tells of a Constitution: it is the organization's word to its own people and
+/// their agents, so an account from outside ([`moqui_core::user::is_outside_account`]) is refused. What the server does
+/// itself (the prompt of a run) resolves the document without these services.
+fn reader() -> Option<String> {
+    let user = signed_in()?;
+    if moqui_core::user::is_outside_account(&user) {
+        add_error("the Constitution is for the people of this organization");
+        return None;
+    }
+    Some(user)
+}
+
 fn has(permission: &str) -> bool {
     matches!(moqui_core::user::has_permission(permission), Ok(true))
 }
@@ -411,9 +423,10 @@ fn resolved_fields(resolved: &Resolved) -> Vec<(&'static str, Value)> {
 
 /// `get#Constitution`: the document that applies (the user's active organization's, else the global one), or with
 /// `scope` global or shipped that one, or with `organizationPartyId` that organization's when the user may read it;
-/// localized for reading in `locale`. `includeDocument` adds the whole JSON. Out also `globalHash` (what a global store or reset names), `customized`, `canEdit`.
+/// localized for reading in `locale`. `includeDocument` adds the whole JSON. Out also `globalHash` (what a global store or
+/// reset names), `customized`, `canEdit`. Refused to an account from outside, as the other readers are ([`reader`]).
 fn get_constitution(parameters: &Parameters, _facade: &EntityFacade) -> Out {
-    let Some(user_id) = signed_in() else {
+    let Some(user_id) = reader() else {
         return Ok(BTreeMap::new());
     };
     let Some(factory) = factory() else {
@@ -527,7 +540,7 @@ fn edit_constitution_document(parameters: &Parameters, _facade: &EntityFacade) -
 /// `locale`, with the application notes of `domains` (a comma list, as an agent's `constitutionDomains`): its text,
 /// the fields that fell back to another locale, and its size.
 fn preview_constitution_prompt(parameters: &Parameters, _facade: &EntityFacade) -> Out {
-    let Some(user_id) = signed_in() else {
+    let Some(user_id) = reader() else {
         return Ok(BTreeMap::new());
     };
     let Some(factory) = factory() else {
@@ -770,7 +783,7 @@ fn still_readable(factory: &ExecutionContextFactory, picked: &RunConstitution, u
 /// order with their localized titles and exact URLs. In an agent run, from the document that run uses; otherwise from
 /// the document that applies to the user. An unknown rule id is an error, never a guessed link.
 fn get_constitution_references(parameters: &Parameters, facade: &EntityFacade) -> Out {
-    let Some(user_id) = signed_in() else {
+    let Some(user_id) = reader() else {
         return Ok(BTreeMap::new());
     };
     let Some(factory) = factory() else {
@@ -870,7 +883,7 @@ fn get_constitution_references(parameters: &Parameters, facade: &EntityFacade) -
 /// `get#ConstitutionSnapshot`: a run's document for reading ("Rules used for this run"), for the run's user or an
 /// AgentAdmin, while the user may still read its organization's document.
 fn get_constitution_snapshot(parameters: &Parameters, facade: &EntityFacade) -> Out {
-    let Some(user_id) = signed_in() else {
+    let Some(user_id) = reader() else {
         return Ok(BTreeMap::new());
     };
     let Some(factory) = factory() else {
@@ -910,7 +923,7 @@ fn get_constitution_snapshot(parameters: &Parameters, facade: &EntityFacade) -> 
 /// document, and an external URL's origin must be trusted now. Out `allowed` and, when not, `reasonCode`
 /// (`unknownReference`, `notReadable`, `originNotAllowed`, `invalidUrl`).
 fn resolve_constitution_reference(parameters: &Parameters, facade: &EntityFacade) -> Out {
-    let Some(user_id) = signed_in() else {
+    let Some(user_id) = reader() else {
         return Ok(BTreeMap::new());
     };
     let Some(factory) = factory() else {

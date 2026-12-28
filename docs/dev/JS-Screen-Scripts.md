@@ -414,7 +414,7 @@ a form's or tree's data are covered as the render is. The code may call:
 | Messages and text | `ec.message`, `ec.l10n`, `ec.logger`; `ec.resource.expand`, `expandNoL10n`, `expression` and `condition`, which run more of the same text on the same host, their value copied out as data; `ec.resource.script` of a `component://` location, which runs inside the same region on the same list |
 | Settings | `ec.factory.getConfValue` (a secret one reads as null) |
 | Context | names read and written, `ec.context`, its shared map, `ec.user.context` reads |
-| The user | `ec.user` `userId`, `username`, `hasPermission`, `isInGroup`, `getUserGroupIdSet`, `getPreference`, `getPreferences`, `nowTimestamp`, `timestampMillis`, `locale`, `timeZone`, `getLocale`, `getTimeZone`, `userAccount` |
+| The user | `ec.user` `userId`, `username`, `hasPermission`, `isInGroup`, `isOutsideAccount`, `getUserGroupIdSet`, `getPreference`, `getPreferences`, `nowTimestamp`, `timestampMillis`, `locale`, `timeZone`, `getLocale`, `getTimeZone`, `userAccount` |
 | Helpers | `StringUtilities`, `CollectionUtilities`, the pure `WebUtilities` encoders, `compare`, the decimal and date globals |
 | `sri` | the reads of the render, its field values, options and validations, and the URL builders (`buildUrl`, `makeUrlByType`, `UrlInstance`); no render, write or redirect |
 | Authorization | `ec.artifactExecution.authzLocked()`, `isPermitted`, `isPermittedOwn` |

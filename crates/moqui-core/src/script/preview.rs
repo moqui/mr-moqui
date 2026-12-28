@@ -276,6 +276,7 @@ const USER_READS: &[&str] = &[
     "username",
     "hasPermission",
     "isInGroup",
+    "isOutsideAccount",
     "getUserGroupIdSet",
     "getPreference",
     "getPreferences",

@@ -1597,6 +1597,25 @@ pub fn add_user_like_john(facade: &moqui_core::entity::EntityFacade, user_id: &s
     account.create(facade).unwrap();
 }
 
+/// Put the account in a group that grants nothing: one in no group is an account from outside, which the terminal, others'
+/// presence and the Constitution are closed to.
+#[allow(dead_code)]
+pub fn put_in_a_group(facade: &moqui_core::entity::EntityFacade, user_id: &str) {
+    use moqui_lib::object::Value;
+    const GROUP: &str = "TEST_INSIDERS";
+    let groups = facade.find("moqui.security.UserGroup").unwrap();
+    if groups.eq("userGroupId", Value::string(GROUP)).one().unwrap().is_none() {
+        let mut group = facade.make_value("moqui.security.UserGroup").unwrap();
+        group.set("userGroupId", Value::string(GROUP));
+        group.create(facade).unwrap();
+    }
+    let mut member = facade.make_value("moqui.security.UserGroupMember").unwrap();
+    member.set("userGroupId", Value::string(GROUP));
+    member.set("userId", Value::string(user_id));
+    member.set("fromDate", Value::I64(0));
+    member.create(facade).unwrap();
+}
+
 /// `mail.user` (`MAIL_USER`), with john.doe's password and the email factor `MAIL_FACTOR`.
 #[allow(dead_code)]
 pub fn add_mail_user(factory: &std::sync::Arc<moqui_core::context::ExecutionContextFactory>) {

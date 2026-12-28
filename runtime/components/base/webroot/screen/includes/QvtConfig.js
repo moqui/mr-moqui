@@ -90,8 +90,9 @@ function build(ec, sri, options) {
         notificationEndpoint: (ec.user.userId && System.getProperty('webapp_notification_endpoint')) || '',
         // calls (js/WebrootCall.js): the Comms app the call links and transitions are under, for a signed-in user with the socket
         calls: (ec.user.userId && System.getProperty('webapp_notification_endpoint')) ? { appRoot: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms').replace(/\/+$/, '') } : null,
-        // the account menu's Terminal, when the host serves the browser terminal (the /termws endpoint)
-        terminalUrl: (ec.user.userId && System.getProperty('webapp_terminal_endpoint')) ? '/qapps/Terminal' : '',
+        // the account menu's Terminal, when the host serves the browser terminal (the /termws endpoint), but for an account from
+        // outside, to which no client of the terminal is open
+        terminalUrl: (ec.user.userId && System.getProperty('webapp_terminal_endpoint') && !ec.user.isOutsideAccount()) ? '/qapps/Terminal' : '',
         navPlugins: sri.getThemeValues('STRT_HEADER_NAVBAR_COMP'), accountPlugins: sri.getThemeValues('STRT_HEADER_ACCOUNT_COMP'),
         // Assist (js/WebrootAssist.js): the agents are built and on, and the user may use them (AgentUse); else the drawer makes no request
         assist: !!(ec.user.userId && ec.llm && ec.llm.isEnabled() && ec.user.hasPermission('AgentUse')),

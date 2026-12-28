@@ -765,7 +765,8 @@ type AgentAccess = Result<super::agent::AgentAccess, &'static str>;
 #[cfg(not(feature = "tui"))]
 type AgentAccess = Result<(), &'static str>;
 
-/// The SSH permissions of the user now logged in. Without any of them the user still gets `apps`.
+/// The SSH permissions of the user now logged in. Without any of them the user still gets `apps`, unless their account is
+/// one from outside (`crate::term` refuses it).
 #[derive(Clone, Copy, Debug)]
 struct Permissions {
     sftp: bool,
@@ -1221,13 +1222,21 @@ async fn run_agent<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
 ) -> u32 {
     match access {
         #[cfg(feature = "tui")]
-        Ok(access) => match super::agent::one_shot(&access, args).await {
-            Some((text, status)) => {
-                let _ = stream.write_all(format!("{text}\n").as_bytes()).await;
-                status
+        Ok(access) => {
+            // asked at each command, one in a session that is open too
+            if crate::term::refused_to(&access.factory, &access.user.id).await {
+                let refusal = format!("--- error {}\n", crate::term::NOT_OPEN);
+                let _ = stream.write_all(refusal.as_bytes()).await;
+                return 2;
             }
-            None => super::agent::lines(stream, &access).await,
-        },
+            match super::agent::one_shot(&access, args).await {
+                Some((text, status)) => {
+                    let _ = stream.write_all(format!("{text}\n").as_bytes()).await;
+                    status
+                }
+                None => super::agent::lines(stream, &access).await,
+            }
+        }
         #[cfg(not(feature = "tui"))]
         Ok(()) => {
             let _ = args;

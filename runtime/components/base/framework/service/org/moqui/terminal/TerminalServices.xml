@@ -18,7 +18,9 @@ along with this software (see the LICENSE.md file). If not, see
         it, and the socket (/termws?session=) attaches to it by id. Each service works on the signed-in user's own
         sessions, whatever calls it; another user's id answers as one that does not exist. A refusal adds an error and
         answers reasonCode: notSignedIn, notAvailable (a kind this server does not offer to this user from here, with
-        nothing that tells why), reauthRequired (sign in again first), limit (the terminal limits) or notFound. -->
+        nothing that tells why), reauthRequired (sign in again first), limit (the terminal limits) or notFound. The terminal
+        is not open to an account from outside (ec.user.isOutsideAccount): each but close#TerminalSession answers it
+        notAvailable. -->
     <service verb="get" noun="TerminalOptions" type="rust" location="moqui_host::term::services::get_terminal_options"
             allow-remote="false" transaction="ignore">
         <description>What this user may open from here: kinds (apps; command and host on a dev instance for a user who
