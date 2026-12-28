@@ -337,7 +337,7 @@ Theme, menus and the shell:
 | `getMenuData(pathNames)` | The data of the `menuData` transition, or null after an error was sent |
 | `getExtItems(pathNames)` | The declared actions and panels of the screen at the path, or null after an error was sent |
 | `getShellData()` | The data of the `shellData` transition |
-| `getShellProviders(kind)` | The `shell-providers` of the apps the user may open, only `kind` when given |
+| `getShellProviders(kind, everySuite)` | The `shell-providers` of the apps the user may open, only `kind` when given; those of the page's [suite](../ui/Qvt-Client.md#suites) and of none, or with `everySuite` true of all |
 | `getShellSearch(text, groups, limit)` | The palette groups of the `shellSearch` transition |
 
 Server-static screens and xlsx:

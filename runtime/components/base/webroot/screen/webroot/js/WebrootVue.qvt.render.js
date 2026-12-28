@@ -13953,7 +13953,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-qapps-root": { hash: "92cbf5d9", make: function (Vue) {
+        "m-qapps-root": { hash: "3767c0ae", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, withKeys: _withKeys, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, resolveDynamicComponent: _resolveDynamicComponent, vShow: _vShow } = Vue
 
             return function render(_ctx, _cache) {
@@ -15129,7 +15129,7 @@
                         (_ctx.assistOn)
                           ? (_openBlock(), _createBlock(_component_m_assist_canvas, { key: 0 }))
                           : _createCommentVNode("", true),
-                        (_ctx.trayTabs.length)
+                        (_ctx.trayScreens.length)
                           ? (_openBlock(), _createBlock(_component_m_shell_tray, { key: 1 }))
                           : _createCommentVNode("", true),
                         (_ctx.callsOn)
@@ -16652,7 +16652,7 @@
               }, 8, ["model-value", "onUpdate:modelValue", "title", "onOnShow", "onOnHide"]))
             }
         } },
-        "m-shell-tray": { hash: "3ff14ca", make: function (Vue) {
+        "m-shell-tray": { hash: "6ebbbfec", make: function (Vue) {
             const { normalizeClass: _normalizeClass, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createVNode: _createVNode, createElementVNode: _createElementVNode, vShow: _vShow, withDirectives: _withDirectives, Teleport: _Teleport, normalizeStyle: _normalizeStyle } = Vue
 
             return function render(_ctx, _cache) {
@@ -16815,20 +16815,20 @@
                                 : _createCommentVNode("", true)
                             ]),
                             _createVNode(_component_q_separator),
-                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.$root.trayTabs, (tab) => {
+                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.$root.trayScreens, (tab) => {
                               return (_openBlock(), _createBlock(_Teleport, {
-                                key: tab.key,
+                                key: tab.id,
                                 to: _ctx.$root.trayFloatTarget(tab.key) || 'body',
                                 disabled: !_ctx.$root.trayFloatTarget(tab.key)
                               }, [
                                 _withDirectives(_createElementVNode("div", {
                                   ref_for: true,
-                                  ref: (el) => { _ctx.bodies[tab.key] = el; },
+                                  ref: (el) => { _ctx.bodies[tab.id] = el; },
                                   class: "col scroll q-pa-sm m-tray-body",
-                                  "data-tray-tab": tab.key,
-                                  onScroll: $event => (_ctx.onScroll(tab.key, $event))
+                                  "data-tray-tab": tab.current ? tab.key : undefined,
+                                  onScroll: $event => (_ctx.onScroll(tab, $event))
                                 }, [
-                                  (tab.key === 'dialer' && _ctx.$root.missedCalls)
+                                  (tab.current && tab.key === 'dialer' && _ctx.$root.missedCalls)
                                     ? (_openBlock(), _createBlock(_component_q_item, {
                                         key: 0,
                                         id: "m-tray-missed-calls",
@@ -16871,17 +16871,17 @@
                                         _: 1
                                       }, 8, ["onClick"]))
                                     : _createCommentVNode("", true),
-                                  (_ctx.$root.trayLoaded[tab.key])
+                                  (tab.loaded)
                                     ? (_openBlock(), _createBlock(_component_m_dynamic_container, {
-                                        key: tab.loadUrl,
+                                        key: 1,
                                         ref_for: true,
-                                        ref: (vm) => { _ctx.containers[tab.key] = vm; },
-                                        id: 'm-tray-' + tab.key,
+                                        ref: (vm) => { _ctx.containers[tab.id] = vm; },
+                                        id: tab.containerId,
                                         url: tab.loadUrl
                                       }, null, 8, ["id", "url"]))
                                     : _createCommentVNode("", true)
                                 ], 40, ["data-tray-tab", "onScroll"]), [
-                                  [_vShow, _ctx.$root.trayTab === tab.key || _ctx.$root.trayFloating[tab.key]]
+                                  [_vShow, tab.current && (_ctx.$root.trayTab === tab.key || _ctx.$root.trayFloating[tab.key])]
                                 ])
                               ], 8, ["to", "disabled"]))
                             }), 128))

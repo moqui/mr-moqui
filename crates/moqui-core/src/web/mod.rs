@@ -446,6 +446,23 @@ pub(crate) fn page_parameter(name: &str) -> Option<String> {
     })
 }
 
+/// All the request's header names of the page parameters, in one order whatever the header's, for a key.
+pub(crate) fn named_page_parameters() -> String {
+    WEB.with(|slot| {
+        let slot = slot.borrow();
+        let Some(web) = slot.as_ref() else {
+            return String::new();
+        };
+        let mut named: Vec<String> = web
+            .page_parameters
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        named.sort();
+        named.join("\u{1}")
+    })
+}
+
 /// Keep the names of the parameters the request does not have itself: the last response of its session saved them, which
 /// may be one of another tab.
 pub(crate) fn set_saved_names(names: BTreeSet<String>) {

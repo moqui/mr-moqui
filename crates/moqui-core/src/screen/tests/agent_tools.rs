@@ -68,7 +68,7 @@ fn fixture(name: &str) -> Fixture {
                 <description>What is on
                     the board.</description>
                 <in-parameters><parameter name="wikiPageId" required="true"/></in-parameters>
-                <actions><script>return {page: wikiPageId, owner: ownerId}</script></actions>
+                <actions><script>return {page: wikiPageId, owner: ownerId, ...(ec.user.context.board ? {board: ec.user.context.board} : {})}</script></actions>
             </agent-tool>
             <agent-tool name="board_draw" title="Draw" authz-action="update" document="wikiPageId">
                 <description>Add shapes.</description>
@@ -83,6 +83,7 @@ fn fixture(name: &str) -> Fixture {
             <agent-tool name="old_tool"><actions><script>return 'base'</script></actions></agent-tool>
             <always-actions>
                 <set field="ownerId" value="the-owner"/>
+                <script>ec.user.context.board = 'open'</script>
                 <if condition="wikiPageId == 'SECRET'"><return error="true" message="BOARD_UNAVAILABLE"/></if>
             </always-actions>
             <widgets><label text="board"/></widgets></screen>"#,
@@ -453,6 +454,13 @@ fn what_the_screen_sets_is_not_the_calls_to_give() {
             json!({"drew": 3, "on": "P1", "owner": "the-owner", "title": "Plan"}),
             "converted, with the page's and the screen's values"
         );
+        // what the screen sets for the user is the tool's alone: the caller's own is as it was
+        let set_for_user = || ExecutionContext::with_current(|ec| ec.user_context().get("board").cloned()).flatten();
+        ExecutionContext::with_current(|ec| ec.user_context().insert("board".to_string(), Value::string("mine")));
+        let read = fixture.run("/Board", "board_read", &page, &json!({})).unwrap();
+        assert_eq!(read["board"], "open");
+        assert_eq!(set_for_user(), Some(Value::string("mine")));
+
         let tail = fixture.run("/Board?wikiPageId=P7", "board_draw", &json!({}), &json!({"count": 1}));
         assert_eq!(tail.unwrap()["on"], "P7");
         // a name the screen sets is not the call's to give, and the call is told so

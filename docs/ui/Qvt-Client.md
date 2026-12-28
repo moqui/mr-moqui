@@ -503,6 +503,7 @@ once per page load:
               keymaps:          [ { scope, keys: [ { keys, label, url, action } ] } ],
               accountMenuItems: [ { label, icon, url, sequence } ] },
             pageParameters: [ name ],                                 // the root's page parameters, when it declares any (below)
+            followsPage: true,                                        // when which kinds it offers follows their values
             recordScreens: { chatter: { url, renderModes } | null,     // the theme's record panels this app root mounts (R5)
                              recordFiles: { url, renderModes } | null } } ],
   shell: { trayToday, trayChat, trayNotifications, quickCreate, mailScreen, messagesScreen,   // links, or null
@@ -524,7 +525,8 @@ once per page load:
   authorization and entity filters, a transaction of its own) with `kind`, answers `offer` true for the session's user
   (`org.moqui.ui.ShellServices.offer#QuickCreate`); false, no answer, or a service that fails or is missing leaves out that kind alone,
   and a failure is logged with the app, kind and service. It runs on each `getShellData`, and `getShellProviders` keeps its answer as
-  it keeps the rest (below).
+  it keeps the rest (below). Where the root also has a `context-service` and page parameters, the answer is for what the page was opened
+  for: the entry says `followsPage`, and the client, which sends the values of its address with the first ask, asks again when the page has others.
   `action` of a key is a client action of the shell (`palette`, `quickCreate`) for a key with no `url`.
 - Another component adds to an app root's providers with a `screen-extend` of it: each child merges by its element and key (a
   quick-create by `kind`, a palette source by `group`, a key of a keymap by `keys`, a provider hook by `name`; the XSD's
@@ -550,11 +552,12 @@ once per page load:
   `notifications` (unviewed in the Notifications inbox, approvals included), `approvals` and `updates` (unviewed in the Updates inbox,
   which no header badge shows). Null when the theme names none, or the service is missing or fails (logged once per service name).
 
-**`sri.getShellProviders(kind)`**, for a screen that only reads the providers (the tray's Today panel reads `todaySources`, the
+**`sri.getShellProviders(kind, everySuite)`**, for a screen that only reads the providers (the tray's Today panel reads `todaySources`, the
 Notifications panel `notificationTopics`): `{apps: [{name, title, image, imageType, path, providers}]}`, the apps and providers of
 `getShellData` without the menus, record screens, theme values and counts; with `kind` (`quickCreate`, `todaySources`,
 `paletteActions`, `paletteTypes`, `paletteSources`, `notificationTopics`, `keymaps`, `accountMenuItems`) each app's `providers` holds
-that list alone, and another kind is an error. It is kept per session (visit), user, locale and theme while the app root screens are
+that list alone, and another kind is an error. With `everySuite` true it has the apps of every [suite](#suites), for a choice among all of the user's
+apps (the one to start in). It is kept per session (visit), user, locale and theme, and by the page parameters where an app `followsPage`, while the app root screens are
 current (a screen file changed in development, an app added) for up to ten minutes, and dropped on a login or logout in the session;
 no user gives no apps. `getShellData` is unchanged.
 
@@ -664,11 +667,11 @@ The shell of a page is that of the suite of its app. An app root says which it i
   A provider begins with the user context of the page, one of another suite than the page's with an empty one.
 
 **What the server leaves out.** On a page of a suite, the apps of another are left out of `getShellData` and `getShellProviders` as a screen reads
-them, of `/shellSearch`, and of the providers `call#Providers` and `get#Providers` find, before what two apps register is taken once. `/shellData`
+them, of `/shellSearch`, of `/apps/recentRecords` (`get#OtherSuiteApps`), and of the providers `call#Providers` and `get#Providers` find, before what two apps register is taken once. `/shellData`
 itself lists every app with its `suite`, for the client that goes from one to the other. `sms-consent` asks every suite: what the owner of a number
 agreed to is the same in each.
 A notification topic that only apps of the other shell register is neither listed, counted nor marked read on a page of this one
-(`get#OtherSuiteTopics`); one of both, or of no app, is in both. `/shellCounts` and the `shellCounts` push have the theme's counts as ever, and
+(`get#OtherSuiteTopics`), nor set up there; one of both, or of no app, is in both. So a user whose other suite has no shell of its own finds its topics here. `/shellCounts` and the `shellCounts` push have the theme's counts as ever, and
 each suite's own under `suites`.
 
 **Who may be reached** (`chat-target`, `call-target`). A page of a suite asks the providers of that suite: a colleague is reached in the business's apps
@@ -683,7 +686,9 @@ caller's word, and [chooses only among what the user has](../security/Attack-Sur
 **In the client.** `pageSuite` is the suite of the page: the current app's, else the one this tab was last in (`sessionStorage`; a new tab the browser's
 last), else the user's only one. The tray, the header's buttons and `shellCounts` are those of `shellSuite` (the suite when it has its own shell); the
 `+` and account menus, the go-to keys, the notification topics and the palette take the providers of `suiteApps`. A tray tab open while the suite
-changes shows the other suite's screen. The drawer and the App List list all apps. The terminal does the same as its screen changes apps, and the desktop shell is of the suite of
+changes shows the other suite's screen, and so does a tab in a window of its own. What was opened in the tray of the suite left stays mounted, out of sight, and the
+windows of tabs the other has not are hidden (`trayScreens`, `changeTrayShell`): back there each is where it was, with what was typed in it, and is
+refreshed. The drawer and the App List list all apps. The terminal does the same as its screen changes apps, and the desktop shell is of the suite of
 its Comms app.
 
 ### The shell in the client
@@ -765,13 +770,14 @@ desktop and mobile shell has the same palette ([Desktop-Client](Desktop-Client.m
 app home's `recent-records` lists them (Home pins and recent records, above), so the palette and the home agree across tabs, sessions
 and the terminal: `/apps/recentRecords` answers `HomeServices.get#ShellRecentRecords`, the user's records in every app under the apps
 root, newest first (15), each checked with its app's root (the apps root's subscreen of that name) as the screen root, so the two
-share the kept checks. A row is the record's title under its app's title, to its screen with its parameters. The palette never waits
+share the kept checks. A row is the record's title under its app's title, to its screen with its parameters. On a page of a [suite](#suites) the records of another suite's apps are left out before the 15 are taken. The palette never waits
 for it: the shell asks as the palette opens once the answer is a minute old (`recentDue`), in the background, and shows the answer it
 has; a page asks a moment after its shell data only once the palette has been opened in the browser session (`recentUsed`,
 `sessionStorage`). An answer that comes while the palette is open is shown from its next opening, so no row moves under the user.
 While the answer is fresh an open asks nothing, and the server's checks are kept a minute too, so no screen is rendered on each
 open. A record the tab shows goes first at once (`recentNoted`), before the next ask lists it, and the record of the screen shown is
-left out. With no answer yet, or an empty one, Recent is the screens of this page before the current one.
+left out. With no answer yet, or an empty one, Recent is the screens of this page before the current one, those of the suite. It is asked anew
+once the page is of another suite.
 
 **Keys** (`moqui.keymap`, design §1.7): `registerScope(scope, bindings)` returns the function that takes them back; a binding is
 `{keys, label, run(event), action, when(), notInEditor}`, keys like `Mod+K` (Ctrl or Cmd), `Ctrl+Shift+A`, `Esc`, `?` or the chord `g c`

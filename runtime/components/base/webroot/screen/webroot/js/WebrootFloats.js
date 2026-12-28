@@ -827,7 +827,8 @@
                 if (!f) continue;
                 const rect = floats.clampRect(item, floats.state.area, floats.kinds[f.kind]?.minSize);
                 Object.assign(f, rect, {restoreRect: null, snap: validSnap(item.snap) ? item.snap : null, edgeGap: item.edgeGap, z: num(item.z) ? item.z : f.z,
-                    hidden: !!item.hidden, minimized: !!item.minimized, maximized: !!item.maximized, collapsed: !!item.collapsed});
+                    // one that belongs to a shell not shown now stays out of sight (the tray's, WebrootVue.qvt.js changeTrayShell)
+                    hidden: !!item.hidden || !!(f.data && f.data.away), minimized: !!item.minimized, maximized: !!item.maximized, collapsed: !!item.collapsed});
             }
             floats.layout();
             floats.save();

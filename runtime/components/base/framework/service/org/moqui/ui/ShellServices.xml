@@ -49,6 +49,12 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="userId"><description>Default the current user</description></parameter></in-parameters>
         <out-parameters><parameter name="topicList" type="List"/></out-parameters>
     </service>
+    <service verb="get" noun="OtherSuiteApps" type="rust" location="moqui_core::service::shell::get_other_suite_apps"
+            allow-remote="false" transaction="ignore">
+        <description>The names under the apps root of the current user's apps that are of another suite than the page's, which a list
+            over all apps leaves out here. Empty with no page and on a page of no suite.</description>
+        <out-parameters><parameter name="appNameList" type="List"/></out-parameters>
+    </service>
     <service verb="enter" noun="ProviderContext" type="interface">
         <description>The contract of a shell-providers context-service (mr-xml-screen.xsd): set in ec.user.context what the
             providers of the app root are of. Beside appName it gets each page parameter the root declares that the page the request

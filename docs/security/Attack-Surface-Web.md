@@ -26,7 +26,7 @@ A request may name in the header `X-Moqui-Suite` the suite of apps its page is o
 
 It is no credential, and a caller may name either of their suites or none. It never changes who the user is, a grant, an entity filter or an organization: each provider runs as the app that declares it, by the user's own grant of that app, and in the context that app's own service sets. What it changes is which of the user's own apps answer:
 
-- Lists (quick create, palette search, notifications) lose the apps of the other suite. Naming the other suite, or none, lists what the user sees by opening an app of it.
+- Lists (quick create, palette search and recent records, notifications and their settings) lose the apps of the other suite. Naming the other suite, or none, lists what the user sees by opening an app of it.
 - Whom the user may reach (`chat-target`, `call-target`) is what the providers of the named suite allow; with none named, what either suite allows. So a caller reaches at most the people they reach by opening their apps of the two suites one after the other. Naming a suite that has no provider of the hook does not skip the other's, a provider that fails refuses everybody in its suite, and the refusals of an app of no suite, a user's own blocks and the rule for external users hold whatever is named.
 - `sms-consent` asks every provider whatever is named.
 

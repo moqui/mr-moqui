@@ -3003,6 +3003,8 @@
             }
         },
         watch: {
+            // a tray tab out of sight gives its id to the one shown in its place (trayScreens), and has it again after
+            id(now, before) { this.$root.removeContainer(before, this); this.$root.addContainer(now, this); },
             // the page drawn in place gives it another address: gone to, unless it shows a screen of the user's choice
             url(now, before) { if (this.mInPlace && now && now !== this.curUrl && (before || "") === (this.curUrl || "")) this.load(now); },
             curUrl(newUrl) {
@@ -14978,10 +14980,10 @@
     // Undocked (plans/archive/Terminal-Fancy.md §10.6, D17) a tab is a float of kind tray on its own: its body is held
     // in a teleport that targets the float's body while it floats ($root.trayFloatTarget) and is off while docked, so
     // the tab's screen is the same instance in both places (a chat's draft stays); it leaves the strip, and the tray
-    // shows only the docked tabs.
+    // shows only the docked tabs. What was opened in the shell of another suite stays mounted too, out of sight ($root.trayScreens).
     component("m-shell-tray", {
         name: "mShellTray",
-        // the containers and scroll elements of the tabs, by key, from the function refs: not reactive
+        // the containers and scroll elements of the screens, by their id in $root.trayScreens, from the function refs: not reactive
         data() { return { containers: markRaw({}), bodies: markRaw({}) }; },
         computed: {
             // Move the card as a unit. Individual tab teleports remain independent.
@@ -15014,35 +15016,37 @@
                         '<q-btn v-if="!$root.trayGroup" flat round dense icon="sym_o_close" :aria-label="$root.labels.closeTray" @click="$root.closeTray()"><q-tooltip>{{$root.labels.closeTray}}</q-tooltip></q-btn>' +
                     '</div>' +
                     '<q-separator></q-separator>' +
-                    '<template v-for="tab in $root.trayTabs" :key="tab.key">' +
+                    '<template v-for="tab in $root.trayScreens" :key="tab.id">' +
                         '<teleport :to="$root.trayFloatTarget(tab.key) || \'body\'" :disabled="!$root.trayFloatTarget(tab.key)">' +
-                            '<div v-show="$root.trayTab === tab.key || $root.trayFloating[tab.key]" :ref="(el) => { bodies[tab.key] = el; }"' +
-                                    ' class="col scroll q-pa-sm m-tray-body" :data-tray-tab="tab.key" @scroll="onScroll(tab.key, $event)">' +
+                            '<div v-show="tab.current && ($root.trayTab === tab.key || $root.trayFloating[tab.key])" :ref="(el) => { bodies[tab.id] = el; }"' +
+                                    ' class="col scroll q-pa-sm m-tray-body" :data-tray-tab="tab.current ? tab.key : undefined" @scroll="onScroll(tab, $event)">' +
                                 // the calls the Call button counts: the dialer in the tab does not list them
-                                '<q-item v-if="tab.key === \'dialer\' && $root.missedCalls" id="m-tray-missed-calls" clickable dense class="rounded-borders" @click="$root.openMissedCalls()">' +
+                                '<q-item v-if="tab.current && tab.key === \'dialer\' && $root.missedCalls" id="m-tray-missed-calls" clickable dense class="rounded-borders" @click="$root.openMissedCalls()">' +
                                     '<q-item-section avatar><q-icon name="sym_o_phone_missed" color="negative"></q-icon></q-item-section>' +
                                     '<q-item-section>{{$root.labels.missedCalls}}</q-item-section>' +
                                     '<q-item-section side><q-badge color="negative" rounded>{{$root.missedCalls.count}}</q-badge></q-item-section></q-item>' +
-                                '<m-dynamic-container v-if="$root.trayLoaded[tab.key]" :key="tab.loadUrl" :ref="(vm) => { containers[tab.key] = vm; }" :id="\'m-tray-\' + tab.key" :url="tab.loadUrl"></m-dynamic-container>' +
+                                '<m-dynamic-container v-if="tab.loaded" :ref="(vm) => { containers[tab.id] = vm; }" :id="tab.containerId" :url="tab.loadUrl"></m-dynamic-container>' +
                             '</div>' +
                         '</teleport>' +
                     '</template>' +
                 '</q-card></teleport>' +
             '</q-page-sticky>',
         methods: {
-            onScroll(key, event) { this.$root.keepTrayScroll(key, event.target.scrollTop); },
+            // the id of the screen a tab shows now
+            idOf(key) { return (this.$root.trayScreens.find((tab) => tab.current && tab.key === key) || {}).id; },
+            onScroll(tab, event) { if (tab.current) this.$root.keepTrayScroll(tab.key, event.target.scrollTop); },
             // the tab's last scroll position, once it shows again (a hidden element loses it, and so does one moved to or from a
             // float); taken now, as the move may report a scroll of 0
             restoreScroll(key) {
                 const top = this.$root.trayScroll[key];
                 this.$nextTick(() => {
-                    const body = this.bodies[key];
+                    const body = this.bodies[this.idOf(key)];
                     if (body && top) body.scrollTop = top;
                 });
             },
             // a tab's screen refreshes itself when it can (m-dynamic-container.shellRefresh), else it is loaded again
             reload(key) {
-                const container = this.containers[key];
+                const container = this.containers[this.idOf(key)];
                 if (container && container.shellRefresh) container.shellRefresh();
                 else if (container && container.reload) container.reload();
             },
@@ -15509,7 +15513,7 @@
         // an Assist canvas takes the page while the drawer stays docked; the page stays mounted under it (WebrootAssist.js)
         "        <q-page v-show=\"!assistCanvasShown\" class=\"q-pa-sm m-layout-page\"><m-subscreens-active></m-subscreens-active></q-page>\n" +
         "        <m-assist-canvas v-if=\"assistOn\"></m-assist-canvas>\n" +
-        "        <m-shell-tray v-if=\"trayTabs.length\"></m-shell-tray>\n" +
+        "        <m-shell-tray v-if=\"trayScreens.length\"></m-shell-tray>\n" +
         // calls: the ring bar, the LiveCall window and the call's audio on every screen (WebrootCall.js)
         "        <m-call-dock v-if=\"callsOn\"></m-call-dock>\n" +
         "    </q-page-container>\n" +
@@ -15612,6 +15616,10 @@
                 // the palette's Recent from the server (loadRecentRecords): null until answered, and when it was last asked
                 recentRecords: null, recentRecordsAt: 0, recentPending: null,
                 trayOpen: false, trayTab: "", trayMounted: false, trayLoaded: {}, trayScroll: {},
+                // the shell the tray shows ("": the theme's), what was loaded in the others, and the tab each was left on (changeTrayShell)
+                trayShell: "", trayKept: [], trayLeft: {},
+                // what the shell data was last asked for: the page parameters sent with it (followPage)
+                shellAsked: null,
                 // the tray's width (QUASAR_TRAY_WIDTH), and while its border is dragged
                 trayWidth: moqui.drawerWidth(config.trayWidth, 0, moqui.traySizes), trayResizing: false, trayResizeTimer: null, trayResizeFrom: 0,
                 // the page's space between the docked drawers, which the tray lies over: its width, and its right end from the
@@ -15760,6 +15768,7 @@
                     moqui.pageParameters[name] = told[name];
                     if (!this.currentParameters[name]) missing[name] = told[name];
                 });
+                this.followPage();
                 if (moqui.isEmptyObject(missing)) return;
                 this.currentParameters = Object.assign({}, this.currentParameters, missing);
                 const at = root.location;
@@ -15866,27 +15875,52 @@
             // The shell data of the page: the apps, their providers, the theme's shell values and the first counts. Fetched
             // once when the page starts and again after a re-login; the keys of the providers are registered from it.
             loadShellData() {
-                return moqui.request(this.appRootPath + "/shellData").then((result) => {
+                // asked for what the page was opened for. Before the first answer its names are not known, so the address says all it
+                // has; the server takes those a root declares
+                const asked = Object.assign({}, moqui.pageParameters);
+                if (!this.shellData) Object.entries(moqui.searchToObj(this.currentSearch || "")).forEach(([name, value]) => {
+                    if (moqui.isString(value) && value && value.length <= 100 && asked[name] === undefined) asked[name] = value;
+                });
+                this.shellAsked = asked;
+                return moqui.request(this.appRootPath + "/shellData", { pageParameters: asked }).then((result) => {
                     const data = result.json && moqui.isPlainObject(result.json) ? result.json : null;
-                    if (!data) return;
+                    // of two asked, the later one's
+                    if (!data || asked !== this.shellAsked) return;
+                    const isFirst = !this.shellData;
                     const suites = moqui.isPlainObject(data.suites) ? data.suites : {};
                     this.shellData = { apps: Array.isArray(data.apps) ? data.apps : [], shell: moqui.isPlainObject(data.shell) ? data.shell : {}, counts: data.counts,
                         suites, tui: moqui.isPlainObject(data.tui) ? data.tui : {} };
-                    moqui.pageSuite = this.pageSuite;
+                    // the tab's own from now on, also where its suite is the one the browser was last in
+                    this.lastSuite = moqui.pageSuite = this.pageSuite;
+                    moqui.keepSuite(this.pageSuite);
+                    if (isFirst) this.trayShell = this.shellSuite;
                     this.countsBySuite = {};
                     this.takeCounts(data.counts, Object.fromEntries(Object.keys(suites).map((suite) => [suite, suites[suite].counts])));
                     this.shellData.apps.forEach((app) => { if (Array.isArray(app.pageParameters)) moqui.pageParameterNames[app.name] = app.pageParameters; });
                     this.registerProviderKeys();
                     this.restoreTray();
                     this.loadShellIndicators();
-                    // the palette's Recent, asked anew for this session's user: once the page has settled, only when the palette
-                    // was opened before in this browser session (palette.recentUsed); else as it opens
-                    this.recentRecords = null;
-                    this.recentPending = null;
-                    this.recentRecordsAt = 0;
-                    clearTimeout(this.recentTimer);
-                    if (palette.recentUsed()) this.recentTimer = setTimeout(() => this.loadRecentRecords(), 3000);
+                    this.renewRecentRecords();
+                    this.followPage();
                 }, moqui.handleAjaxError);
+            },
+            // The shell data asked again where an app's offers follow what the page was opened for (followsPage: a + menu kind with a
+            // condition), and the page has a value of it since that the data was not asked with.
+            followPage() {
+                const asked = this.shellAsked;
+                if (!this.shellData || !asked) return;
+                const has = moqui.pageParameters;
+                if (this.shellData.apps.some((app) => app.followsPage && (app.pageParameters || []).some((name) => has[name] && has[name] !== asked[name]))) this.loadShellData();
+            },
+            // The palette's Recent, asked anew for this session's user and this suite: once the page has settled, only when the palette
+            // was opened before in this browser session (palette.recentUsed); else as it opens. An answer on its way is not taken.
+            renewRecentRecords() {
+                this.recentRecords = null;
+                this.recentPending = null;
+                this.recentRecordsAt = 0;
+                this.recentAsk = (this.recentAsk || 0) + 1;
+                clearTimeout(this.recentTimer);
+                if (palette.recentUsed()) this.recentTimer = setTimeout(() => this.loadRecentRecords(), 3000);
             },
             // The palette's Recent (palette.recentRows): /apps/recentRecords, asked as the palette opens once the answer is a minute
             // old (palette.recentDue), and a moment after the shell data once the palette has been opened in the session, in the
@@ -16019,6 +16053,19 @@
             },
             // whether an app's providers are for the page: those of its suite and of the apps of none, all while it has none
             isOfPage(app) { return !app.suite || !this.pageSuite || app.suite === this.pageSuite; },
+            // the tray's tabs of a shell's values; id: the tab and its screen
+            trayTabsOf(values) {
+                const labels = this.labels;
+                // in the order of the header's buttons, which have the tabs' names and icons
+                return [{ key: "today", icon: "sym_o_today", label: labels.today, url: values.trayToday },
+                    { key: "notifications", icon: "sym_o_notifications", label: labels.trayNotifications, url: values.trayNotifications },
+                    { key: "chat", icon: "sym_o_chat", label: labels.chat, url: values.trayChat },
+                    { key: "dialer", icon: "sym_o_call", label: labels.trayDialer, url: values.trayDialer }]
+                    .filter((tab) => tab.url).map((tab) => {
+                        const loadUrl = this.shellLoadPath(tab.url);
+                        return Object.assign(tab, { loadUrl, id: tab.key + " " + loadUrl });
+                    });
+            },
             // the screens of a suite's own shell, else the theme's
             shellValuesOf(suite) {
                 const data = this.shellData || {};
@@ -16054,7 +16101,10 @@
                 this.trayLoaded[key] = true;
                 this.trayMounted = true;
                 this.trayOpen = !this.trayGroup;
-                if (this.trayGroup) moqui.floats.focus(this.trayGroup.id);
+                if (this.trayGroup) {
+                    this.trayWindowBack(this.trayGroup);
+                    moqui.floats.focus(this.trayGroup.id);
+                }
                 this.saveTray();
             },
             closeTray() { this.trayOpen = false; this.saveTray(); },
@@ -16121,6 +16171,68 @@
             },
             // the float body a tab's teleport targets, while it floats and the body is mounted (moqui.floats.target)
             trayFloatTarget(key) { return this.trayFloating[key] ? moqui.floats.target("tray", key) : null; },
+            // The tray of another suite's shell (docs/ui/Qvt-Client.md, "Suites"): before are the tabs of the one left. What was loaded there
+            // stays, out of sight, with what was typed in it, and its windows are hidden; back there both are as they were. A tab whose
+            // screen is the same in both goes on, and a window of a tab both have shows this shell's screen.
+            changeTrayShell(before, tabs) {
+                const left = this.trayShell, now = this.shellSuite, floats = moqui.floats;
+                this.trayShell = now;
+                const back = this.trayLeft[now];
+                this.trayLeft[left] = { tab: this.trayTab, open: before.length ? this.trayOpen : !!(this.trayLeft[left] && this.trayLeft[left].open) };
+                const goesOn = (tab, list) => list.some((one) => one.id === tab.id);
+                before.filter((tab) => this.trayLoaded[tab.key] && !goesOn(tab, tabs))
+                    .forEach((tab) => this.trayKept.push({ id: tab.id, key: tab.key, loadUrl: tab.loadUrl, scroll: this.trayScroll[tab.key] }));
+                const loaded = {}, scroll = {}, returned = [];
+                tabs.forEach((tab) => {
+                    const kept = this.trayKept.find((one) => one.id === tab.id);
+                    if (goesOn(tab, before)) {
+                        loaded[tab.key] = !!this.trayLoaded[tab.key];
+                        scroll[tab.key] = this.trayScroll[tab.key];
+                    } else if (kept) {
+                        loaded[tab.key] = true;
+                        scroll[tab.key] = kept.scroll;
+                        returned.push(tab.key);
+                    }
+                });
+                this.trayKept = this.trayKept.filter((one) => !goesOn(one, tabs));
+                this.trayLoaded = loaded;
+                this.trayScroll = scroll;
+                if (floats) {
+                    floats.state.floats.filter((f) => f.kind === "tray" && !tabs.some((tab) => tab.key === f.key)).forEach((f) => this.trayWindowAway(f));
+                    tabs.forEach((tab) => {
+                        // one floated before the page loaded, whose shell was not the first shown
+                        if (!floats.find("tray", tab.key) && floats.wasFloated("tray", tab.key)) this.undockTrayTab(tab.key, true);
+                        const f = floats.find("tray", tab.key);
+                        if (!f) return;
+                        loaded[tab.key] = true;
+                        this.trayWindowBack(f);
+                    });
+                    if (this.trayGroup && this.trayDockedTabs.length) this.trayWindowBack(this.trayGroup);
+                }
+                if (back && this.trayDockedTabs.some((tab) => tab.key === back.tab)) this.trayTab = back.tab;
+                // the shell left had no tray, which closed the one before it
+                if (back && !before.length && !this.trayGroup) this.trayOpen = back.open;
+                this.trayLoaded = Object.assign({}, loaded, (this.trayOpen || this.trayGroup) && this.trayDockedTabs.some((tab) => tab.key === this.trayTab) ? { [this.trayTab]: true } : {});
+                this.saveTray();
+                this.$nextTick(() => {
+                    if (!this.shellTray) return;
+                    Object.keys(this.trayLoaded).forEach((key) => this.shellTray.restoreScroll(key));
+                    // what happened meanwhile was told to the other shell's tabs
+                    returned.forEach((key) => this.reloadTrayTab(key));
+                });
+            },
+            // a window of a tab this shell does not have, hidden until the user is back; one they hid themselves stays theirs
+            trayWindowAway(f) {
+                if (f.hidden) return;
+                f.data = Object.assign({}, f.data, { away: true });
+                moqui.floats.hide(f.id);
+            },
+            trayWindowBack(f) {
+                if (!f.data || !f.data.away) return;
+                f.data = undefined;
+                f.hidden = false;
+                moqui.floats.save();
+            },
             undockTrayGroup(restore) {
                 const floats = this.trayFloatKind();
                 if (!floats || !floats.canFloat() || !this.trayTabs.length) return false;
@@ -16130,8 +16242,10 @@
                 this.trayOpen = false;
                 this.trayMounted = true;
                 this.trayTab = current?.key || "";
-                if (current) this.trayLoaded[current.key] = true;
-                else floats.hide(id);
+                if (current) {
+                    this.trayLoaded[current.key] = true;
+                    this.trayWindowBack(this.trayGroup);
+                } else this.trayWindowAway(this.trayGroup);
                 this.saveTray();
                 return true;
             },
@@ -16143,6 +16257,7 @@
                 this.trayLoaded[key] = true;
                 this.trayMounted = true;
                 if (!floats.open("tray", key, { restore: !!restore })) return false;
+                this.trayWindowBack(floats.find("tray", key));
                 if (this.trayTab === key) {
                     const next = this.trayDockedTabs[0];
                     this.trayTab = next ? next.key : "";
@@ -16679,36 +16794,33 @@
             qLayoutMinHeight(offset) { return { minHeight: offset ? "calc(100vh - " + offset + "px)" : "100vh" }; }
         },
         watch: {
-            // Another suite's app, another shell: its counts, and its tray, whose tabs not in view load as they are opened. A tab
-            // whose screen is the same in both stays as it is.
-            shellSuite(suite, before) {
-                this.shellCounts = this.countsBySuite[suite] || {};
-                const values = this.shellData ? this.shellValuesOf(before) : {}, now = this.shellValues;
-                [["today", "trayToday"], ["notifications", "trayNotifications"], ["chat", "trayChat"], ["dialer", "trayDialer"]].forEach(([key, value]) => {
-                    if (values[value] === now[value]) return;
-                    delete this.trayScroll[key];
-                    if (!this.trayFloating[key] && !(this.trayOpen && this.trayTab === key)) delete this.trayLoaded[key];
-                });
-            },
+            // another suite's app, another shell: its counts here, its tray with its tabs below
+            shellSuite(suite) { this.shellCounts = this.countsBySuite[suite] || {}; },
             // the suite goes with the page's requests, and is the tab's own for the apps of none
             pageSuite: { immediate: true, handler(suite, before) {
                 moqui.pageSuite = suite;
                 if (!this.shellData) return;
                 this.lastSuite = suite;
                 moqui.keepSuite(suite);
-                if (before) this.loadShellIndicators();
+                if (before) {
+                    this.loadShellIndicators();
+                    this.renewRecentRecords();
+                }
             } },
-            // A changed theme can remove or replace tabs while the windows are open.
-            trayTabs(tabs) {
+            // A changed theme can remove or replace tabs while the windows are open, and an app of another suite brings its shell's.
+            trayTabs(tabs, before) {
+                if (this.trayShell !== this.shellSuite) this.changeTrayShell(before || [], tabs);
+                const all = this.trayTabsOfAll;
+                this.trayKept = this.trayKept.filter((kept) => all.some((tab) => tab.id === kept.id));
                 const floats = moqui.floats;
                 if (!floats || !this.trayMounted) return;
                 for (const f of [...floats.state.floats]) {
-                    if (f.kind === "tray" && !tabs.some(tab => tab.key === f.key)) floats.close(f.id);
+                    if (f.kind === "tray" && !(f.data?.away ? all : tabs).some(tab => tab.key === f.key)) floats.close(f.id);
                 }
                 if (!this.trayDockedTabs.some(tab => tab.key === this.trayTab)) {
                     this.trayTab = this.trayDockedTabs[0]?.key || "";
                     if (this.trayTab) this.trayLoaded[this.trayTab] = true;
-                    else if (this.trayGroup) floats.hide(this.trayGroup.id);
+                    else if (this.trayGroup) this.trayWindowAway(this.trayGroup);
                     else this.closeTray();
                 }
             },
@@ -16920,15 +17032,20 @@
                 return out;
             },
             // the tabs of the tray: the screens the suite's shell or the theme names (STRT_TRAY_TODAY, STRT_TRAY_CHAT, STRT_TRAY_NOTIFICATIONS, STRT_TRAY_DIALER)
-            trayTabs() {
-                const values = this.shellValues;
-                const labels = this.labels;
-                // in the order of the header's buttons, which have the tabs' names and icons
-                return [{ key: "today", icon: "sym_o_today", label: labels.today, url: values.trayToday },
-                    { key: "notifications", icon: "sym_o_notifications", label: labels.trayNotifications, url: values.trayNotifications },
-                    { key: "chat", icon: "sym_o_chat", label: labels.chat, url: values.trayChat },
-                    { key: "dialer", icon: "sym_o_call", label: labels.trayDialer, url: values.trayDialer }]
-                    .filter((tab) => tab.url).map((tab) => Object.assign(tab, { loadUrl: this.shellLoadPath(tab.url) }));
+            trayTabs() { return this.trayTabsOf(this.shellValues); },
+            // those of every shell the user has
+            trayTabsOfAll() {
+                const suites = (this.shellData && this.shellData.suites) || {};
+                return [""].concat(Object.keys(suites)).flatMap((suite) => this.trayTabsOf(this.shellValuesOf(suite)));
+            },
+            // The screens the tray holds: its tabs' (current), and those loaded in the shell of another suite, out of sight with what was
+            // typed in them until the user is back there. In one order whatever is shown: a moved element loses its scroll.
+            trayScreens() {
+                const tabs = this.trayTabs.map((tab) => ({ id: tab.id, key: tab.key, loadUrl: tab.loadUrl, containerId: "m-tray-" + tab.key,
+                    current: true, loaded: !!this.trayLoaded[tab.key] }));
+                const kept = this.trayKept.filter((one) => !tabs.some((tab) => tab.id === one.id)).map((one) => ({ id: one.id, key: one.key, loadUrl: one.loadUrl,
+                    containerId: "m-tray-" + one.key + "-away", current: false, loaded: true }));
+                return tabs.concat(kept).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
             },
             // the tabs that float, by key (moqui.floats, kept with the float places), and the ones left in the tray's strip
             trayFloating() {
@@ -17046,8 +17163,11 @@
             // the palette's Recent: the server's recent records (palette.recentRows), else the screens of this page before the
             // current one, newest first
             paletteRecent() {
-                const history = this.navHistoryList.slice(1).map((item) => ({ title: item.title, url: item.pathWithParams, image: item.image, imageType: item.imageType }));
+                // both of the page's suite: the server lists no other's, but one noted or shown before a change may be
                 const others = this.shellApps.filter((app) => !this.isOfPage(app)).map((app) => app.name);
+                const appOf = (url) => { const text = String(url || ""), base = this.linkBasePath + "/"; return text.indexOf(base) === 0 ? text.slice(base.length).split(/[/?#]/)[0] : ""; };
+                const history = this.navHistoryList.slice(1).filter((item) => !others.length || !others.includes(appOf(item.pathWithParams)))
+                    .map((item) => ({ title: item.title, url: item.pathWithParams, image: item.image, imageType: item.imageType }));
                 const recent = others.length && this.recentRecords ? this.recentRecords.filter((record) => !record || !others.includes(record.app)) : this.recentRecords;
                 return palette.recentRows(recent, this.shellApps, this.linkBasePath, history, this.screenRecord);
             },

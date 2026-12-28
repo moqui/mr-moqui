@@ -41,6 +41,7 @@ pub(in crate::service) fn register(
 ) -> Result<(), String> {
     rust_service!(map, get_shell_counts)?;
     rust_service!(map, get_other_suite_topics)?;
+    rust_service!(map, get_other_suite_apps)?;
     rust_service!(map, publish_shell_counts)?;
     rust_service!(map, call_providers)?;
     rust_service!(map, get_providers)?;
@@ -503,6 +504,17 @@ fn get_other_suite_topics(
     };
     let topics = topics.into_iter().map(Value::String).collect();
     Ok(BTreeMap::from([("topicList".to_string(), Value::List(topics))]))
+}
+
+/// `get#OtherSuiteApps`: the names under the apps root of the current user's apps of another suite than the page's
+/// ([`crate::screen::suites::apps_of_others`]), for a list over all apps. Out: `appNameList`.
+fn get_other_suite_apps(
+    _parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let names = crate::screen::suites::apps_of_others(&factory_now()?);
+    let names = names.into_iter().map(Value::String).collect();
+    Ok(BTreeMap::from([("appNameList".to_string(), Value::List(names))]))
 }
 
 // ---- the appearance ----

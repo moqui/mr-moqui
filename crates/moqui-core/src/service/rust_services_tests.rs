@@ -166,6 +166,7 @@ fn registry_keys_are_the_function_paths() {
         "moqui_core::service::shell::get_appearance",
         "moqui_core::service::shell::get_appearance_policy",
         "moqui_core::service::shell::get_color_scheme_css",
+        "moqui_core::service::shell::get_other_suite_apps",
         "moqui_core::service::shell::get_other_suite_topics",
         "moqui_core::service::shell::get_providers",
         "moqui_core::service::shell::get_scheme_contrast",

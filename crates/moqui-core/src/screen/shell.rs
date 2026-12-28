@@ -877,6 +877,22 @@ pub(super) struct App {
 }
 
 impl App {
+    pub(super) fn name(&self) -> &str {
+        &self.item.name
+    }
+
+    /// Whether which of its quick-create kinds are offered follows the page parameters of the page: a kind has a condition, which is
+    /// asked with what the root's context service sets by them.
+    fn follows_page(&self) -> bool {
+        self.def.shell_providers.as_ref().is_some_and(|providers| {
+            !providers.context_service.is_empty()
+                && providers
+                    .quick_create
+                    .iter()
+                    .any(|link| !link.condition_service.is_empty())
+        }) && super::root_parameters::declared_by(&self.def).next().is_some()
+    }
+
     /// Whether the current user may open it.
     pub(super) fn is_permitted(&self) -> bool {
         let parents = self.defs.len().saturating_sub(1);
@@ -912,6 +928,8 @@ struct Shell<'a> {
     /// The root screen has an apps root. A render from another root (a screen test from an app's own screen) has no apps
     /// and no shell links, which is not an error.
     has_apps_root: bool,
+    /// What the context services set for the kinds asked for.
+    contexts: AppContexts,
 }
 
 fn leave_app_out(name: &str, location: &str, err: &Error) {
@@ -962,6 +980,7 @@ impl<'a> Shell<'a> {
             apps_names: vec![APPS_PATH.to_string()],
             link_base: LINK_BASE.to_string(),
             has_apps_root,
+            contexts: AppContexts::default(),
         })
     }
 
@@ -1146,6 +1165,10 @@ impl<'a> Shell<'a> {
         if !names.is_empty() {
             out.insert("pageParameters".to_string(), Value::List(names));
         }
+        if app.follows_page() {
+            // the client asks again once its page has other values
+            out.insert("followsPage".to_string(), Value::Bool(true));
+        }
         Ok(Some(Value::Map(out)))
     }
 
@@ -1247,7 +1270,7 @@ impl<'a> Shell<'a> {
         let Some(url) = url else {
             return Ok(None);
         };
-        if what == "quick-create" && !link.condition_service.is_empty() && !Self::offered(app, link) {
+        if what == "quick-create" && !link.condition_service.is_empty() && !self.offered(app, link) {
             return Ok(None);
         }
         let mut out = Item::default();
@@ -1268,13 +1291,13 @@ impl<'a> Shell<'a> {
     /// transaction of its own as the app root that declares the kind (its authorization and entity filters) with `kind`,
     /// answers `offer` true. False, no answer, or a service that fails or is missing leaves out this kind alone; a failure
     /// is logged with the app, the kind and the service (AGENTS.md failure tolerance).
-    fn offered(app: &App, link: &ShellLink) -> bool {
+    fn offered(&self, app: &App, link: &ShellLink) -> bool {
         let parameters = BTreeMap::from([("kind".to_string(), Value::string(&link.kind))]);
         let options = crate::service::call::CallOptions {
             require_new_transaction: Some(true),
             ..Default::default()
         };
-        let answer = run_in_app(&app.runs_as(), &AppContexts::default(), || {
+        let answer = run_in_app(&app.runs_as(), &self.contexts, || {
             crate::service::shell::call_tolerant_with(&link.condition_service, &parameters, &options)
         });
         match answer {
@@ -1675,18 +1698,19 @@ pub const PROVIDER_KINDS: [&str; 11] = [
     "pageActions",
 ];
 
-/// `sri.getShellProviders(kind)`: the providers of the apps the user may open, as `getShellData` gives them but without
+/// `sri.getShellProviders(kind, everySuite)`: the providers of the apps the user may open, as `getShellData` gives them but without
 /// the menus, record screens and counts, `{apps: [{name, title, image, imageType, path, providers: {<kind>: [...]}}]}`;
 /// with a `kind` (one of [`PROVIDER_KINDS`]) only that list in each app's `providers`. A screen that reads the providers
 /// (the tray's Today and Notifications panels) asks for this on each load. On a page of a suite only the apps of the suite and of
-/// none are listed (`suites.rs`). What all the user's apps offer is kept per session (visit), user,
-/// locale and theme while the screens it was read from are current (a screen file that changes in development, an app
-/// root added) for up to ten minutes, and dropped on a login or logout in the session. No user: no apps.
+/// none are listed (`suites.rs`), but with `every_suite` those of all, as the launcher lists them. What all the user's apps
+/// offer is kept per session (visit), user, locale and theme, and by the page parameters the request names where an app's
+/// kinds follow them ([`App::follows_page`]), while the screens it was read from are current (a screen file that changes in
+/// development, an app root added) for up to ten minutes, and dropped on a login or logout in the session. No user: no apps.
 ///
 /// # Errors
 ///
 /// Returns an error for a kind that is not a provider kind, or when the root screen of the request is not known.
-pub fn shell_providers(state: &RenderState, kind: Option<&str>) -> Result<Value, Error> {
+pub fn shell_providers(state: &RenderState, kind: Option<&str>, every_suite: bool) -> Result<Value, Error> {
     let kind = kind.map(str::trim).filter(|kind| !kind.is_empty());
     if let Some(kind) = kind {
         if !PROVIDER_KINDS.contains(&kind) {
@@ -1713,10 +1737,12 @@ pub fn shell_providers(state: &RenderState, kind: Option<&str>) -> Result<Value,
     // a narrowed session (an agent's, Assist settings) sees fewer apps than the user's own: it neither reads nor keeps
     // the visit's entry
     let narrowed = crate::user::withhold::withheld().is_some();
+    let page_key = format!("{key}\u{1}{}", web::named_page_parameters());
     let cached = if narrowed {
         None
     } else {
-        state.facade.cached_shell_providers(&state.factory, &key)
+        let kept = |key: &str| state.facade.cached_shell_providers(&state.factory, key);
+        kept(&key).or_else(|| kept(&page_key))
     };
     let all = match cached {
         Some(found) => found,
@@ -1761,6 +1787,11 @@ pub fn shell_providers(state: &RenderState, kind: Option<&str>) -> Result<Value,
             // read with authorization disabled, every app counts as permitted: never kept for the user's shell
             let unchecked = crate::context::ExecutionContext::with_current(|ec| ec.authz_disabled()).unwrap_or(false);
             if !unchecked && !narrowed {
+                let key = if opened.iter().any(App::follows_page) {
+                    page_key
+                } else {
+                    key
+                };
                 state.facade.put_shell_providers(key, value.clone(), defs);
             }
             value
@@ -1778,9 +1809,11 @@ pub fn shell_providers(state: &RenderState, kind: Option<&str>) -> Result<Value,
                 .unwrap_or_default(),
             _ => String::new(),
         };
-        let names: Vec<String> = apps.iter().map(suite_in).collect();
-        if let Some(page) = suites::of_page(names.iter().map(String::as_str)) {
-            apps.retain(|app| suites::is_for(Some(&page), &suite_in(app)));
+        if !every_suite {
+            let names: Vec<String> = apps.iter().map(suite_in).collect();
+            if let Some(page) = suites::of_page(names.iter().map(String::as_str)) {
+                apps.retain(|app| suites::is_for(Some(&page), &suite_in(app)));
+            }
         }
         // only the kind asked for in each app's providers
         let Some(kind) = kind else {

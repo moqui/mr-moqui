@@ -179,6 +179,20 @@ pub(crate) fn shells_for(factory: &Arc<ExecutionContextFactory>, user_id: &str) 
         .collect()
 }
 
+/// The names under the apps root of the current user's apps that are of another suite than the page's ([`of_page`]).
+pub(crate) fn apps_of_others(factory: &Arc<ExecutionContextFactory>) -> Vec<String> {
+    if page_suite().is_none_or(|page| page.is_empty()) {
+        return Vec::new();
+    }
+    // by what the user may open, also for a service that asks with authorization disabled
+    let _checked = ExecutionContext::with_current(|ec| ec.require_authz());
+    let mut apps = super::shell::mounted(factory);
+    apps.retain(|app| !suite_of(&app.def).is_empty() && app.is_permitted());
+    let page = of_page(apps.iter().map(|app| suite_of(&app.def)));
+    apps.retain(|app| !is_for(page.as_deref(), suite_of(&app.def)));
+    apps.iter().map(|app| app.name().to_string()).collect()
+}
+
 /// The notification topics that belong to another shell than the page's: the user finds them there, so this one neither lists nor counts
 /// them. A topic belongs to the shells of the suites whose apps register it, one that an app of no suite registers to every one, and
 /// one of an app the user may not open to nobody's. None with no page, and where the user has the theme's shell alone.

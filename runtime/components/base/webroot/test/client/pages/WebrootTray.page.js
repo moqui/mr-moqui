@@ -25,7 +25,7 @@ const beside = Vue.reactive({ left: 0, right: 0 });
 const app = Vue.createApp({ data: options.data, computed: options.computed, watch: {trayTabs: options.watch.trayTabs, shellSuite: options.watch.shellSuite}, methods: options.methods, provide: options.provide,
     template: '<q-layout view="hHh LpR fFf"><q-header id="top"><div style="height:50px"></div></q-header>' +
         '<q-drawer v-for="side in [\'left\', \'right\']" :key="side" :side="side" :model-value="beside[side] > 0" :width="beside[side] || 100" :breakpoint="0"></q-drawer>' +
-        '<q-page-container id="m-canvas"><q-page><m-shell-tray v-if="trayTabs.length"></m-shell-tray></q-page></q-page-container></q-layout><m-float-layer></m-float-layer>' });
+        '<q-page-container id="m-canvas"><q-page><m-shell-tray v-if="trayScreens.length"></m-shell-tray></q-page></q-page-container></q-layout><m-float-layer></m-float-layer>' });
 app.use(Quasar);
 Object.keys(qvt.components).forEach((name) => app.component(name, qvt.components[name]));
 // a tab's screen: a draft in its own data and a list long enough to scroll; shellRefresh is how the tray reloads it
@@ -363,23 +363,70 @@ test("the Call tab counts the missed calls and links to them while there are som
     await settle();
 });
 
-test("in an app of another suite the open tab shows that suite's screen, and back the one before", async () => {
+test("in an app of another suite the tray and its windows are that suite's, and back the ones before are as they were left", async () => {
+    const type = (key, text) => {
+        const input = body(key).querySelector(".m-test-draft");
+        input.value = text;
+        input.dispatchEvent(new Event("input"));
+        return input;
+    };
     vm.openTray("today");
     await settle();
     const first = body("today").querySelector("#m-tray-today");
-    vm.shellData.suites = { home: { shell: { trayToday: "/qapps/House/Panel/Today" }, counts: { today: 4 } } };
+    type("today", "typed in the drawer");
+    vm.undockTrayTab("chat");
+    vm.undockTrayTab("notifications");
+    await settle();
+    const alerts = type("notifications", "typed in a window");
+    floats.minimize(floats.find("tray", "chat").id);
+    vm.openTray("today");
+    await settle();
+    reloads.length = 0;
+    vm.shellData.suites = { home: { shell: { trayToday: "/qapps/House/Panel/Today", trayChat: "/qapps/House/Panel/Chat" }, counts: { today: 4 } } };
     vm.shellData.apps = [{ name: "House", title: "House", suite: "home", path: "/qapps/House", menu: [] }];
     vm.lastSuite = "home";
     await settle();
     assert.deepEqual(tabs(), ["Today"]);
     assert.equal(vm.trayTabs[0].loadUrl, "/apps/House/Panel/Today");
     assert.notEqual(body("today").querySelector("#m-tray-today"), first, "another screen, loaded anew");
+    assert.equal(body("today").querySelector(".m-test-draft").value, "");
+    // a window both have shows this suite's screen, one it has not is out of sight
+    assert.equal(body("chat").closest("#m-float-body-tray-chat") !== null, true);
+    assert.deepEqual(["chat", "notifications"].map((key) => [floats.find("tray", key).minimized, floats.find("tray", key).hidden]), [[true, false], [false, true]]);
+    assert.equal(body("notifications"), null);
+    // told of here, not to the screens left
+    vm.onShellNotification({ topic: "todayItems" });
+    vm.onShellNotification({ topic: "notifications" });
+    assert.deepEqual(reloads.splice(0), ["m-tray-today"]);
+    const suites = vm.shellData.suites;
+    vm.lastSuite = "";
     vm.shellData.apps = [];
+    await settle();
+    assert.deepEqual(tabs(), ["Today"]);
+    assert.equal(vm.trayTabs.length, 3);
+    assert.equal(body("today").querySelector("#m-tray-today"), first, "the same screen");
+    assert.equal(first.querySelector(".m-test-draft").value, "typed in the drawer");
+    assert.equal(body("notifications").querySelector(".m-test-draft"), alerts);
+    assert.deepEqual([alerts.value, floats.find("tray", "notifications").hidden], ["typed in a window", false]);
+    assert.deepEqual(reloads.splice(0).sort(), ["m-tray-chat", "m-tray-notifications", "m-tray-today"], "what they missed");
+    // a suite with no tray closes it, and it is open again after
+    suites.home.shell = {};
+    vm.shellData.apps = [{ name: "House", title: "House", suite: "home", path: "/qapps/House", menu: [] }];
+    vm.lastSuite = "home";
+    await settle();
+    assert.deepEqual([vm.trayTabs.length, vm.trayOpen, floats.state.floats.every((float) => float.hidden)], [0, false, true]);
+    vm.lastSuite = "";
+    vm.shellData.apps = [];
+    await settle();
+    assert.deepEqual([vm.trayOpen, vm.trayTab, first.querySelector(".m-test-draft").value], [true, "today", "typed in the drawer"]);
+    // a shell the user no longer has takes what was kept of it along
     vm.shellData.suites = {};
     await settle();
-    assert.deepEqual(tabs(), ["Today", "Alerts", "Chat"]);
+    assert.equal(vm.trayKept.length, 0);
+    ["chat", "notifications"].forEach((key) => floats.close(floats.find("tray", key).id));
     vm.closeTray();
     await settle();
+    assert.deepEqual(tabs(), ["Today", "Alerts", "Chat"]);
 });
 
 test("restored at a load: a floated tab floats again; the tray's own open state stays in sessionStorage", async () => {
