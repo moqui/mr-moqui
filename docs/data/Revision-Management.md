@@ -429,6 +429,27 @@ extension, the directories of the parent path, then the file named as the page. 
 space's tree for a file of that name: a new top-level page `Travel` would be written over `Policies/Travel`. A path with a
 `.` or `..` segment is no page.
 
+### A document made a page
+
+`import#WikiPage` makes a page of a DOCX, ODT, RTF, EPUB, PPTX, ODP, HTML, Markdown or text file (`WikiImport.js`; what is kept
+of each is `convert#Document`'s, [JS-Framework-Services](../dev/JS-Framework-Services.md#a-file-as-a-page)). The file is an
+upload, or one the user has here, by its `fileSource`.
+
+- **The order.** The right to add pages and the parent page are asked first, then the file is found, scanned and converted, and
+  its pictures scanned, with no transaction in place. Each page and its files are then written in one transaction
+  (`keep#ImportedPage`): all of it, or nothing.
+- **Never over a page.** The page is named for the name given, else the document's title, else the file's name
+  (`WikiPageName.js` `cleanName`), and takes a number, `Plan (2)`, when a page, a file or a folder there has that name
+  (`freePageName`). The space's row is held from that look until the page is there, so two imports at once get two pages.
+- **The text** starts with the title as its first heading. It is cleaned of raw HTML also in a space with `allowAnyHtml`, as its
+  writer is not one of the space's.
+- **Its files** (`save#PageFiles`, one commit on a git space) are its pictures, and the original unless `keepOriginal` is false. The
+  original is kept by default but for Markdown and text, whose words are all in the page.
+- **A book.** With `split` an EPUB becomes a page with the list of its chapters and a page under it for each, at most 200, in the
+  order of the book (`sequenceNum`). Each is made in a transaction of its own: one that fails is logged and named in
+  `failedPaths`, and the others stay. A picture is a file of each chapter that shows it, at most 64 MiB in all.
+- **Notes.** With no space named the page goes to the user's own notes, where a document is always one page.
+
 ### Folder spaces
 
 A space whose `rootPageLocation` is a directory (a location whose last segment has no extension and that is no file,

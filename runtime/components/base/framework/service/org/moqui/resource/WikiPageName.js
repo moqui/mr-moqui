@@ -22,6 +22,11 @@
 //                              and the subdirectories no file page names (not _attachments or a dot directory), ref the
 //                              subdirectory's folderText
 //   hasChildPages(pageRef, folder, pageNameOf)
+//   cleanName(text, maxChars, maxBytes)
+//                              a page name made of any text, a document's title or a file's name: '' when nothing of it is left
+//   freePageName(wikiSpaceId, parentPath, name)
+//                              the name, or it with a number, "(2)" and on, that no page, file or folder there has yet. For
+//                              nobody to take it meanwhile the caller holds the WikiSpace row, as update#WikiPage does
 // CC0 plus patent grant.
 function normalPath(path) {
     return String(path == null ? "" : path)
@@ -127,4 +132,46 @@ function hasChildPages(pageRef, folder, pageNameOf = namer()) {
     }
 }
 
-;({editorSave, normalPath, pageNameOf, namer, pageOfFile, isFolderRoot, isReadme, folderText, childPages, hasChildPages})
+// What update#WikiPage takes in a name: letters, digits and combining marks (after a letter or digit) of any script and
+// .,'-_:()!? in NFC, with room for a number. No dot first, as the lists of pages leave such files out, and never the folder of
+// a page's files.
+function cleanName(text, maxChars = 80, maxBytes = 200) {
+    const plain = String(text == null ? "" : text)
+        .slice(0, 4000)
+        .normalize("NFC")
+        .replace(/[^\p{L}\p{M}\p{Nd}_.\-,':()!? ]+/gu, " ")
+        .replace(/(^|[^\p{L}\p{M}\p{Nd}])\p{M}+/gu, "$1")
+        .replace(/ +/g, " ")
+        .replace(/^[. ]+/, "")
+    const chars = Array.from(plain).slice(0, maxChars)
+    while (encodeURIComponent(chars.join("")).replace(/%[0-9A-F]{2}/g, "_").length > maxBytes) chars.pop()
+    const name = chars.join("").trim().replace(/^_attachments$/i, "attachments")
+    return StringUtilities.isAlphaNumeric(name, ".,'-_:()!? ", true) ? name : ""
+}
+
+function freePageName(wikiSpaceId, parentPath, name) {
+    const parent = normalPath(parentPath)
+    const space = ec.entity.find("moqui.resource.wiki.WikiSpace").condition("wikiSpaceId", wikiSpaceId).useCache(true).one()
+    const root = String(space?.rootPageLocation || "")
+    // update#WikiPage takes these for the space's home page, as a page's name or its parent's
+    const homeNames = [wikiSpaceId, root.replace(/\/+$/, "").replace(/^.*\//, "").replace(/\.[^.]*$/, "")]
+    const folder = isFolderRoot(root)
+    const isTaken = name => {
+        if (homeNames.includes(name) || (folder && name.toLowerCase() === "readme")) return true
+        const pagePath = parent ? parent + "/" + name : name
+        if (pageOfFile(wikiSpaceId, pagePath)) return true
+        const file = ec.service.sync().name("org.moqui.resource.WikiServices.get#WikiPageFile")
+            .parameters({wikiSpaceId, pagePath, wikiType: "md"}).call()
+        if (ec.message.hasError() || file.exists) return true
+        // pages or files whose own page is not there would become this one's
+        const below = ec.resource.getLocationReference(file.pageLocation.replace(/\.md$/, ""))
+        return below.exists && below.directory
+    }
+    for (let n = 1; n < 1000 && !ec.message.hasError(); n++) {
+        const numbered = n === 1 ? name : `${name} (${n})`
+        if (!isTaken(numbered)) return numbered
+    }
+    return null
+}
+
+;({editorSave, cleanName, freePageName, normalPath, pageNameOf, namer, pageOfFile, isFolderRoot, isReadme, folderText, childPages, hasChildPages})
