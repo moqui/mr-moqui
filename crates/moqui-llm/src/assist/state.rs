@@ -271,12 +271,9 @@ impl DrawerState {
                     artifact: text_at(editor, "artifact", 300),
                 })
             });
-        let mut parameters = string_map(value.get("parameters"), MAX_PARAMETERS, MAX_PARAMETER_CHARS, extra);
-        // the file a page was opened with is named there whether or not Assist may open it (DocumentSources.js fileFor)
-        parameters.remove("fileSource");
         Self {
             path: session_path(path_text).unwrap_or_default(),
-            parameters,
+            parameters: string_map(value.get("parameters"), MAX_PARAMETERS, MAX_PARAMETER_CHARS, extra),
             title: text_at(value, "title", 300),
             forms,
             dialogs: strings(value.get("dialogs"), MAX_DIALOGS),

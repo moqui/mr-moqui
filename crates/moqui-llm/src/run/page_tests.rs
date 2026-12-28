@@ -448,7 +448,9 @@ fn a_picture_is_drawn_from_what_the_tab_says_for_a_model_that_sees() {
     .unwrap();
     let view = json!({"width": 1200.4, "height": 800, "scale": 2, "dark": true, "locale": "es-MX", "timeZone": "America/Denver; x",
         "right": 420, "scroll": 12, "target": {"role": "button", "name": "Save", "nth": 1},
-        "state": {"path": "/qapps/tools/Orders", "parameters": {"statusId": "Open", "apiToken": "t"}, "dialogs": ["Edit"],
+        "state": {"path": "/qapps/tools/Orders", "parameters": {"statusId": "Open", "apiToken": "t",
+            // named to the server's browser only when Assist may open it, which nothing here can say
+            "fileSource": "{\"kind\":\"drive\",\"driveId\":\"HR\",\"path\":\"Pay.xlsx\"}"}, "dialogs": ["Edit"],
             "forms": [{"domId": "F", "values": {"amount": "12", "password": "hunter2"}, "dirty": ["amount", "password"]}]}});
     let seen = json!({"answer": {"ok": true, "path": "/qapps/tools/Orders", "title": "Orders", "view": view}});
 

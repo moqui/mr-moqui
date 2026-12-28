@@ -89,8 +89,9 @@ password widgets.
 
 - `path` is the screen path; `/qapps/…` is read as `/apps/…` (the screen sessions' tree), and one that is not a plain
   path from the root (a scheme, a host, `..`, `//`, a backslash, a control character) is no path. Parameters are
-  flat strings (at most 50), without `fileSource`: it names the file a page was opened with
-  ([Openers of a file](../ui/Qvt-Client.md#openers-of-a-file)), which may be one that Assist may not open. `forms` are the registered `m-form`s of the page and its open dialogs, by the qvt
+  flat strings (at most 50). `fileSource`, which names the file a page was opened with
+  ([Openers of a file](../ui/Qvt-Client.md#openers-of-a-file)), is left out by the server when Assist may not open that
+  file, for a picture of the page too. `forms` are the registered `m-form`s of the page and its open dialogs, by the qvt
   `domId`, with the values the user changed (`moqui.fieldChanged`) and their names in `dirty` (at most 20 forms of
   100 values of 4000 characters); `dialogs` are the open container dialogs' ids.
 - The sync-in (below) takes `path`, `parameters`, the dirty values and `dialogs`. The tail of the message (plan 7.1)

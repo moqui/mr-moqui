@@ -125,7 +125,15 @@ pub(super) fn page(caller: &Caller, params: &Params) -> Answer {
             .json("answer")
             .filter(Json::is_object)
             .ok_or_else(|| DrawerError::invalid("answer is required"))?;
-        found_of(&answer, &crate::facade(&caller.factory).conf().content_log.redact_keys)?
+        let mut found = found_of(&answer, &crate::facade(&caller.factory).conf().content_log.redact_keys)?;
+        // a picture is not drawn of the page with a file that Assist may not open, as the page state does not name it
+        if let Some(Json::Object(parameters)) = found.pointer_mut("/view/parameters") {
+            let source = parameters.get(super::write::FILE_SOURCE).and_then(Json::as_str);
+            if source.is_some_and(|source| !moqui_core::document::assist_may_open(source)) {
+                parameters.remove(super::write::FILE_SOURCE);
+            }
+        }
+        found
     };
     // the page a go came to is where the conversation's own screen goes on from, as after the user's navigation
     if found.get("problem").is_none() {
