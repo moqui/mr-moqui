@@ -41,6 +41,7 @@ pub(super) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::R
     rust_service!(map, cancel_git_deployment)?;
     rust_service!(map, find_git_deployments)?;
     rust_service!(map, get_git_deployment)?;
+    rust_service!(map, find_git_deployment_deciders)?;
     Ok(())
 }
 
@@ -299,6 +300,29 @@ fn may_decide(
             format!("deciding a deployment needs the delete right on repository {repository} (a maintainer)")
         })
     }
+}
+
+/// `find#GitDeploymentDeciders`: which of `userIds` decide a deployment, by the rule `decide#GitDeployment` holds its
+/// caller to, whatever state it is in: for an application that offers the decision, with authorization disabled, since it
+/// tells of the rights of others. Out: `userIds`.
+fn find_git_deployment_deciders(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if !authz_disabled() {
+        add_error("who decides a deployment is told to the application only (authorization disabled)");
+        return none();
+    }
+    let Some(deployment) = deployment_of(facade, parameters)? else {
+        return none();
+    };
+    let asked = match parameters.get("userIds") {
+        Some(Value::List(users)) => users.iter().map(moqui_lib::object::to_plain_string).collect(),
+        _ => Vec::new(),
+    };
+    let deciders = asked
+        .into_iter()
+        .filter(|user| deploy::user_decides(facade, &deployment, user, permitted_unrecorded))
+        .map(Value::string)
+        .collect();
+    Ok(out([("userIds", Value::List(deciders))]))
 }
 
 /// `decide#GitDeployment`: approve or refuse (`decision`, with a `reason`) a deployment whose pipeline passed and that

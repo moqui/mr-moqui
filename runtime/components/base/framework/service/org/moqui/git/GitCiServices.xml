@@ -586,6 +586,17 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="canCancel" type="Boolean"/>
         </out-parameters>
     </service>
+    <service verb="find" noun="GitDeploymentDeciders" type="rust" location="moqui_git::ci::service::deploys::find_git_deployment_deciders">
+        <description>Which of userIds decide a deployment, by the rule decide#GitDeployment holds its caller to (never who
+            asked for it; members of the approver group its environment names, or of a managed instances' environment's,
+            as they are now), whatever state it is in. For an application that offers the decision: authorization
+            disabled only, as it tells of the rights of others.</description>
+        <in-parameters>
+            <parameter name="deploymentId" required="true"/>
+            <parameter name="userIds" type="List" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="userIds" type="List"><description>Those of them who decide it</description></parameter></out-parameters>
+    </service>
 
     <!-- ========== usage, and a repository that goes ========== -->
     <service verb="get" noun="RunnerUsage" type="rust" location="moqui_git::ci::service::get_runner_usage">

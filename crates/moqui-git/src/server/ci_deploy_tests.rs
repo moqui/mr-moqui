@@ -1735,6 +1735,115 @@ fn a_tag_deploys_its_commit_through_the_steps_fetch_token() {
     assert!(errors.contains("deploys a branch's"), "{errors}");
 }
 
+/// Call `name` as the application does: with no user, and authorization disabled. Its result and its errors.
+fn as_application(fixture: &Fixture, name: &str, parameters: &[(&str, Value)]) -> (BTreeMap<String, Value>, String) {
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    let parameters: BTreeMap<String, Value> = parameters
+        .iter()
+        .map(|(key, value)| ((*key).to_string(), value.clone()))
+        .collect();
+    let out = moqui_core::service::sync(name, &parameters).unwrap();
+    let errors = moqui_core::context::ExecutionContext::with_current(|ec| {
+        let text = ec.message().errors_text().join("\n");
+        ec.message().clear();
+        text
+    })
+    .unwrap_or_default();
+    (out, errors)
+}
+
+/// `find#GitDeploymentDeciders` tells the application who decides a deployment, and who is told that one waits are the
+/// same accounts: with no approver group the maintainers but the requester, with one its members who view the repository
+/// and did not ask, and no maintainer outside it. A caller with authorization on is not told.
+#[test]
+fn who_decides_a_deployment_is_told_to_the_application_and_is_told_that_it_waits() {
+    if !git_available() {
+        eprintln!("skipped: git is not on the PATH");
+        return;
+    }
+    let (fixture, _base, _work, _commit) = site("ci-deploy-deciders");
+    let (target, _received) = fake_target(TOKEN);
+    let environment_id = environment(&fixture, &target, TOKEN, true);
+    // the group: a reader, the requester, an account that does not view the repository and one that was a member before
+    {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        create(
+            &fixture.entity,
+            "moqui.security.UserGroup",
+            &[("userGroupId", "SITE_APPROVERS")],
+        );
+        let at = |millis: i64| moqui_lib::object::basic_convert(&Value::I64(millis), "Timestamp").value;
+        for (user, thru) in [
+            (READER, None),
+            (WRITER, None),
+            ("git.nobody", None),
+            ("git.second", Some(2_000)),
+        ] {
+            let mut member = EntityValue::make(&fixture.entity, "moqui.security.UserGroupMember").unwrap();
+            member.set("userId", s(user));
+            member.set("userGroupId", s("SITE_APPROVERS"));
+            member.set("fromDate", at(1_000));
+            member.set("thruDate", thru.map_or(Value::Null, at));
+            member.create(&fixture.entity).unwrap();
+        }
+    }
+    let name = format!("{DEPLOYMENTS}.find#GitDeploymentDeciders");
+    let everybody = || Value::List([WRITER, READER, "git.second", "git.nobody", "git.gone"].map(s).to_vec());
+    let deciders = |deployment_id: &str| {
+        let asked = [("deploymentId", s(deployment_id)), ("userIds", everybody())];
+        let (out, errors) = as_application(&fixture, &name, &asked);
+        assert!(errors.is_empty(), "{errors}");
+        let Value::List(users) = &out["userIds"] else {
+            panic!("a list: {out:?}");
+        };
+        users.iter().map(to_plain_string).collect::<Vec<String>>()
+    };
+    let no_group = requested_and_run(&fixture, "success");
+    assert_eq!(deciders(&no_group), ["git.second"]);
+    let asked = [("deploymentId", s(&no_group)), ("userIds", everybody())];
+    let (out, errors) = call(&fixture, "git.second", &name, &asked);
+    assert!(errors.contains("the application only"), "{errors}");
+    assert!(!out.contains_key("userIds"), "{out:?}");
+
+    ok(
+        &fixture,
+        WRITER,
+        &format!("{DEPLOYMENTS}.store#CiEnvironment"),
+        &[
+            ("repositoryId", s("site")),
+            ("environmentId", s(&environment_id)),
+            ("approverGroupId", s("SITE_APPROVERS")),
+        ],
+    );
+    let waiting = requested_and_run(&fixture, "success");
+    assert_eq!(deciders(&waiting), [READER]);
+    let mut told: Vec<String> = rows(
+        &fixture,
+        "moqui.security.user.NotificationMessage",
+        &[("topic", deploy::TOPIC)],
+    )
+    .iter()
+    .filter(|notice| text(notice, "messageJson").contains(&waiting))
+    .flat_map(|notice| {
+        let id = text(notice, "notificationMessageId");
+        rows(
+            &fixture,
+            "moqui.security.user.NotificationMessageUser",
+            &[("notificationMessageId", &id)],
+        )
+    })
+    .map(|user| text(&user, "userId"))
+    .collect();
+    told.sort();
+    let mut expected = vec![READER.to_string(), WRITER.to_string()];
+    expected.sort();
+    assert_eq!(told, expected, "who decides it, and its requester");
+    // asking left no refused use behind
+    assert_eq!(refusals(&fixture, "site", "git.second"), 0);
+}
+
 /// DG13: an owner's environment (a group's, which the application keeps) is used by a repository with none of that
 /// name, when the application asks with the owner (authorization disabled); a caller with authorization on names no
 /// owner, so finds none.
@@ -1747,22 +1856,7 @@ fn a_repository_deploys_to_its_owners_environment_when_the_application_asks() {
     let (fixture, _base, _work, commit) = site("ci-deploy-owner");
     let (target, _received) = fake_target(TOKEN);
     const OWNER: &str = "group:SITE_GROUP";
-    let as_application = |name: &str, parameters: &[(&str, Value)]| {
-        let _entered = fixture.context.enter();
-        let _authz = fixture.context.disable_authz();
-        let parameters: BTreeMap<String, Value> = parameters
-            .iter()
-            .map(|(key, value)| ((*key).to_string(), value.clone()))
-            .collect();
-        let out = moqui_core::service::sync(name, &parameters).unwrap();
-        let errors = moqui_core::context::ExecutionContext::with_current(|ec| {
-            let text = ec.message().errors_text().join("\n");
-            ec.message().clear();
-            text
-        })
-        .unwrap_or_default();
-        (out, errors)
-    };
+    let as_application = |name: &str, parameters: &[(&str, Value)]| as_application(&fixture, name, parameters);
     let (stored, errors) = as_application(
         &format!("{DEPLOYMENTS}.store#CiEnvironment"),
         &[

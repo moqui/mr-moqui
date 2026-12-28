@@ -600,6 +600,11 @@ not name it, or passes it empty; another group takes its place. A group a call n
 looked up again, so an environment whose group was deleted can still be changed; its deployments have no approver until
 another group is named.
 
+An application that offers the decision asks `find#GitDeploymentDeciders` (`deploymentId`, `userIds`; authorization
+disabled only) which of those accounts decide a deployment: the rule `decide#GitDeployment` holds its caller to and the
+opening of a lease its approver, each account asked as itself, whatever state the deployment is in. Smithy does, as it
+passes the decision on with authorization disabled.
+
 **The steps.** `request#GitDeployment` (the update right; a repository the caller does not view is not found) takes a
 branch (`refName`, the default branch when empty), protected or named by `allowedRefs`, and deploys its head, or
 `commitId` when given, a commit of that branch older than its head (a rollback, say). With `refName` a tag
@@ -671,7 +676,8 @@ or approval, deploying), then `success` (deployed), `failure` (failed) or `error
 page as its target. Whoever views the repository reads a status, so an ended one says only how it ended (`Deployed`,
 `Deploy failed`, `Deploy refused`, `Deploy cancelled`); why is in `errorText`. Keep users from posting it as for
 `ci/`: `git-server` `reserved-status-contexts="ci/,deploy/"`.
-The requester is told each end, and the approver group when one is awaited or decided, on the notification topic
+The requester is told each end, and those of the approver group who decide the deployment (they view the repository and
+did not ask for it) when one is awaited or decided, on the notification topic
 `GitDeployment` (sub-topic the repository; `{deploymentId, repositoryId, environment, commitId, statusId}`).
 
 On moqui.org: a demo instance's environment for the protected main with no approval, which a rule or a person asks
@@ -784,6 +790,7 @@ run's do once approved, and their token is the only thing that fetches the hidde
 | `store#CiEnvironment`, `delete#CiEnvironment` | as secrets | `allowedRefs`, `approvalRequired`, and for deployments `targetUrl`, `token`, `cloneUrl`, `requiredPipeline`, `approverGroupId`; delete is refused while a secret is scoped to it |
 | `request#GitDeployment` | update | `repositoryId`, `environment` (or `environmentId`), `refName`, `commitId` → `deploymentId`, `statusId`, `pipelineRunId`, `message` |
 | `decide#GitDeployment` | an approver (the approver group, else delete), never the requester; or authorization disabled | `deploymentId`, `decision` (approve, refuse), `reason` → `statusId` |
+| `find#GitDeploymentDeciders` | authorization disabled only | Which of `userIds` decide a deployment, by the same rule, for an application that offers the decision |
 | `cancel#GitDeployment` | update, or the requester | `deploymentId` → `statusId` |
 | `find#GitDeployments`, `get#GitDeployment` | view | `repositoryId`, `environment`, `statusId`, `commitId`, paged → `deploymentList`, `deploymentCount`; `deploymentId` → `deployment`, `canDecide`, `canCancel` |
 | `find#RunnerPools`, `store#RunnerPool`, `delete#RunnerPool`, `create#RunnerPoolToken`, `revoke#Runner` | `GIT_CI_ADMIN`, or authorization disabled | A token's `validDays` and `revokeRunners` |
