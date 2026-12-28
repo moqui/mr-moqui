@@ -130,7 +130,7 @@
         const query = new URLSearchParams({wikiPageId, ...(callSessionId && callLegId ? {callSessionId, callLegId} : {})}).toString();
         return {key: path + "?" + query, path, query, wikiPageId, callSessionId, callLegId, inCall: !!(callSessionId && callLegId)};
     }
-    const sceneOf = live => ({title: "", elements: board.shown(board.read(live.doc)), app: live.doc.getMap("app").toJSON(),
+    const sceneOf = live => ({title: null, elements: board.shown(board.read(live.doc)), app: live.doc.getMap("app").toJSON(),
         files: live.doc.getMap("files").toJSON(), images: live.images});
     async function savedScene(place) {
         const data = await fetchJson(place.path + "/board?" + place.query);
@@ -146,7 +146,8 @@
     });
     /**
      * Draws a board once onto a canvas, as wide as options.width (else the canvas) and as high as its drawing needs: the
-     * board as it was saved, or, while the page watches it, as it is now. Answers {width, height, isEmpty, title}.
+     * board as it was saved, or, while the page watches it, as it is now. Answers {width, height, isEmpty, title}; the
+     * title of a call's board is "" (the call's meetingBoards transition has it).
      */
     board.paint = async (address, canvas, options) => {
         const place = placeOf(address), turn = (painted.get(canvas) || 0) + 1;
@@ -161,6 +162,9 @@
             try { files[id] = await scene.images.get(id); }
             catch (err) { scene.images.delete(id); console.warn("whiteboard: image " + id + " is not shown:", err); }
         }));
+        // the room of a board tells no title: a page's is read once while it is watched; a call's board has it from the call
+        if (scene.title === null && !place.inCall) live.title = live.title || savedScene(place).then(saved => saved.title, () => { live.title = null; return ""; });
+        const title = scene.title === null ? (!place.inCall && await live.title) || "" : scene.title;
         const drawn = elements.length ? await E.exportToCanvas({elements, files, exportPadding: 16,
             appState: {...settings(scene.app), exportBackground: true, viewBackgroundColor: scene.app.viewBackgroundColor || "#ffffff"},
             getDimensions: (w, h) => { const scale = Math.min(width / w, LARGEST / h); return {width: Math.round(w * scale), height: Math.round(h * scale), scale}; }}) : null;
@@ -174,7 +178,7 @@
             if (drawn) context.drawImage(drawn, 0, 0);
             else { context.fillStyle = "#ffffff"; context.fillRect(0, 0, size.width, size.height); }
         }
-        return {...size, isEmpty: !drawn, title: scene.title};
+        return {...size, isEmpty: !drawn, title};
     };
     /**
      * Follows a board as others draw on it: listener({live: true}) once it is there and as it changes, at most four times a

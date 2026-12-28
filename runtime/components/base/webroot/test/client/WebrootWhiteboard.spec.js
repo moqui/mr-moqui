@@ -238,6 +238,16 @@ feature("a board's picture on another page: drawn once as it was saved, then as 
             {width: 320, height: 180, isEmpty: true, title: "Plan"})
         assert.equal(page.evaluate((address) => moqui.board.paint("https://evil.example" + address, wall).then(() => "drawn", (err) => err.message), board), "A local URL is required")
 
+        // a page's board has its title while it is watched too, read once
+        const named = page.evaluate(async (address) => {
+            const before = asked.length, there = new Promise((done) => (window.endPage = moqui.board.watch(address, done)))
+            await there
+            const titles = [await moqui.board.paint(address, wall), await moqui.board.paint(address, wall)].map((one) => one.title)
+            endPage()
+            sent.length = 0
+            return {titles, asked: asked.splice(before)}
+        }, board)
+        assert.deepEqual(named, {titles: ["Plan", "Plan"], asked: ["/apps/Comms/Boards/Board/board?wikiPageId=B1"]})
         // as it is now, in a call: read by the call
         page.evaluate((address) => { window.end = moqui.board.watch(address + "&callSessionId=C1&callLegId=L1", (news) => told.push(news)); return true }, board)
         page.waitFor(() => told.length === 1)

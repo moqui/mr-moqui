@@ -2278,7 +2278,8 @@ and the Y doc.
 In file mode supply `scene` (an object or JSON text) and a `save-url` that accepts a POST with the scene, note and SVG preview. `files-url` and `upload-url` locate image attachments. `preview-url` supplies the fallback image. `read-only` disables editing. `skeleton` supplies initial shapes, `libraries` supplies shape library URLs, and `link-schemes` declares application links returned to the host via `open-link`. Other events include `editors`, `saved` and `error`.
 
 **A board's picture on another page.** `moqui.board.paint(address, canvas, {width})` draws a board once onto a canvas, as
-wide as `width` and as high as the drawing needs (4,096 pixels at most), and answers `{width, height, isEmpty, title}`.
+wide as `width` and as high as the drawing needs (4,096 pixels at most), and answers `{width, height, isEmpty, title}`
+(`title` is `""` for a board read by its call: the call's `meetingBoards` transition lists it in `shown`).
 `address` is the board's screen, `/qapps/<comms>/Boards/Board?wikiPageId=...`; for one that a call shows, with
 `&callSessionId=...&callLegId=...`, which reads it by the call. The board is drawn as it was saved, or, while the page
 watches it, as it is now. `moqui.board.watch(address, listener)` follows it and answers the function that ends it:
