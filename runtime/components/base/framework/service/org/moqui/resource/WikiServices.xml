@@ -1541,8 +1541,6 @@ along with this software (see the LICENSE.md file). If not, see
                     if (!keptImages.some((kept) => kept.filename === filename)) keptImages.push({filename, content: given[index].content})
                     markdown = String(markdown).split('](' + written + ')').join('](_attachments/' + filename + ')')
                 })
-                // an address taken out of raw HTML may have had a quote in it
-                if (keptImages.length) markdown = StringUtilities.cleanMarkdown(markdown)
             ]]></script>
             <service-call name="org.moqui.resource.WikiServices.keep#WikiPageCapture" out-map="context" in-map="{wikiSpaceId:wikiSpaceId,
                     wikiPageId:wikiPageId, pagePath:pagePath, parentPath:parentPath, pageName:pageName, markdown:markdown,
@@ -1590,7 +1588,9 @@ along with this software (see the LICENSE.md file). If not, see
                 const title = plain(sourceTitle).slice(0, 300) || ec.l10n.localize('Captured')
                 const url = /^https?:\/\//i.test(String(sourceUrl || '')) && !/[\s<>()]/.test(String(sourceUrl)) ? String(sourceUrl).slice(0, 2048) : ''
                 const when = ec.l10n.format(ec.user.nowTimestamp, 'yyyy-MM-dd HH:mm')
-                section = '### ' + title + '\n\n' + (url ? '[' + url + '](' + url + ') · ' : '') + when + '\n\n' + String(markdown).trim() + '\n'
+                // cleaned as it is kept: without the spaces of its first line, or the address of an image, a text is read otherwise
+                section = StringUtilities.cleanMarkdown('### ' + title + '\n\n' + (url ? '[' + url + '](' + url + ') · ' : '') + when + '\n\n' +
+                    String(markdown).replace(/^\s*\n/, '').trimEnd() + '\n')
                 if (!pagePath && pageName) pagePath = parentPath ? parentPath + '/' + pageName : pageName
                 // the version's note: the source's title or link as plain words
                 note = ec.l10n.localize('Captured') + ': ' + String(sourceTitle || sourceUrl || '')
@@ -1618,11 +1618,20 @@ along with this software (see the LICENSE.md file). If not, see
                 <script><![CDATA[
                     let current = info.pageReference?.getText() ?? ''
                     current = current.trim() ? current.replace(/\s+$/, '') + '\n\n' : ''
-                    // after a block of code or HTML that the page leaves open, the section would be read otherwise than it was
-                    // cleaned, and a space of any HTML does not clean the page: there it has no tag
-                    const html = text => ec.resource.markdownHtml(text)
-                    if (info.wikiSpace?.allowAnyHtml === 'Y' && info.wikiType !== 'html' && !html(current + section).endsWith(html(section)))
-                        section = section.replace(/</g, '&lt;')
+                    // A space of any HTML does not clean the page, so the page and the section must read together as each does alone. A
+                    // block of code that the page leaves open is ended first. After a comment left open, or where one has a link
+                    // definition ([a]: /b) that the other uses, the section has no tag, and no definition that changes the page.
+                    if (info.wikiSpace?.allowAnyHtml === 'Y' && /^(md|markdown)$/.test(info.wikiType)) {
+                        const html = text => ec.resource.markdownHtml(text)
+                        const before = html(current)
+                        const both = before + html(section)
+                        const end = ['', '```\n\n', '~~~\n\n'].find(end => html(current + end + section) === both)
+                        if (end != null) current += end
+                        else {
+                            section = section.replace(/</g, '&lt;')
+                            if (!html(current + section).startsWith(before)) section = section.replace(/\[/g, '&#91;')
+                        }
+                    }
                     newText = current + section
                 ]]></script>
                 <service-call name="org.moqui.resource.WikiServices.update#WikiPage" out-map="updated"

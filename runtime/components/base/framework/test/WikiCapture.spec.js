@@ -107,17 +107,21 @@ feature("in a space that allows any HTML a capture and a board's link bring none
         capture("Kept", "One <b>b</b>\n\n```\ncode")
         const closed = shown("Kept")
         capture("Kept", CODE)
+        const kept = shown("Kept")
+        // an indented block of code, and a definition that makes HTML of what was a link's address in the capture before it
+        const refs = ["    <img src=x onerror=x()>", "[b][a](<img src=x onerror=x()>)", "[a]: /x"].map(text => (capture("Kept", text), shown("Kept")))
         capture("Html", CODE)
         const script = capture("Script", "${1 + 1}").error
         const [plain, quoted] = ["See [[Plan]].", 'See <b title="[[Plan]]<img src=x onerror=x()>">[[Plan]]</b>'].map((text, index) => {
             invoke("import#WikiPage", {...page, pageName: "Notes " + index, file: uploadedFile("Notes.md", text)})
             return shown("Notes " + index)
         })
-        return {closed, kept: shown("Kept"), html: shown("Html"), script, plain, quoted}
+        return {closed, kept, refs, html: shown("Html"), script, plain, quoted}
     },
-    then({closed, kept, html, script, plain, quoted}) {
+    then({closed, kept, refs, html, script, plain, quoted}) {
         closed.includes("One <b>b</b>")
-        kept.includes("&lt;img src=x") && !kept.includes("<img")
+        kept.split("<h3>T</h3>").length == 3 && kept.includes("<code>&lt;img src=x onerror=x()&gt;") && !kept.includes("<img")
+        refs[0].endsWith("<pre><code>&lt;img src=x onerror=x()&gt;\n</code></pre>\n") && refs[1].includes(">b") && !refs[2].includes("<img")
         html.includes("<h3>T</h3>") && html.includes("&lt;img src=x") && !html.includes("<img")
         script == "No such page to keep it in"
         plain.includes("/Boards/Board?wikiPageId=")
