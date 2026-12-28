@@ -19,7 +19,7 @@ const timeline = { eventList: [{ eventSeq: 1, type: "message", senderUserId: "bo
     body: "<p>hello</p>", bodyText: "hello", reactions: [], attachments: [] }], hasMoreBefore: false, hasMoreAfter: false };
 const answers = {
     "/qapps/clientConfig": () => ({ userId: "ann", username: "ann", userFullName: "Ann", locale: "en", server: { name: "Test Server", clientApi: 4 },
-        calls: { appRoot: "/qapps/BasicComms" }, notificationEndpoint: "/notws" }),
+        calls: { appRoot: "/qapps/BasicComms" }, notificationEndpoint: "/notws", darkMode: false }),
     "/shellData": () => ({ apps: [{ name: "Other", path: "/apps/other", label: "Other app" }], counts: {} }),
     "/apps/l10nCatalog": () => ({}),
     "/apps/BasicComms/Chat/chatData": () => ({ me: { userId: "ann" }, prefs: {}, roomList: [room] }),
@@ -80,6 +80,12 @@ test("a link at a cold start has the start screen under it: Back goes to the sta
     await Vue.nextTick();
     assert.ok(!backButton(), "no Back in the header at the start screen");
     assert.deepEqual(host.remotes, [], "no server page opened");
+});
+
+test("the shell is light or dark as the user chose, whatever the system says", async () => {
+    await mount();
+    assert.equal(window.Quasar.Dark.mode, false, "the user's choice");
+    assert.ok(document.body.classList.contains("body--light"));
 });
 
 test("the start screen is the home: no list of apps and no chat panel; Back from a place it opened goes back to it", async () => {

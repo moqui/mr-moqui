@@ -58,6 +58,8 @@ along with this software (see the LICENSE.md file). If not, see
                 : L('Only the mail you link goes on a record'),
             membersText: Array.from(detail.memberList || []).map((member) => member.name + ' (' + member.permissionText + ')').join(', ') || (account.isShared ? L('Nobody yet') : '')}
         reviewShared = account.isShared === true
+        // no line of records where the app that mounts the settings has no choice of them (ScreenMount.js)
+        filingShown = !ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').state().hide.mailFiling
         finish = {emailAccountId: emailAccountId}
     ]]></script></actions>
     <widgets>
@@ -83,7 +85,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="outgoingText"><default-field title="Outgoing"><display/></default-field></field>
                     <field name="windowText"><conditional-field condition="!deliveredHere" title="Mail from"><display/></conditional-field>
                         <default-field><ignored/></default-field></field>
-                    <field name="filingText"><default-field title="Records"><display/></default-field></field>
+                    <field name="filingText"><conditional-field condition="filingShown" title="Records"><display/></conditional-field>
+                        <default-field><ignored/></default-field></field>
                     <field name="membersText"><conditional-field condition="reviewShared" title="Shared with"><display/></conditional-field>
                         <default-field><ignored/></default-field></field>
                     <field-layout>

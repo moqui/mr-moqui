@@ -52,6 +52,8 @@ mod form;
 pub(crate) mod link;
 mod room;
 #[cfg(feature = "rtc")]
+pub(crate) use room::voice_line;
+#[cfg(feature = "rtc")]
 pub(crate) mod rtc;
 #[cfg(not(feature = "rtc"))]
 #[path = "notws/rtc_off.rs"]
@@ -115,8 +117,9 @@ fn sockets() -> &'static Mutex<Registry> {
 const SOCKET_QUEUE: usize = 256;
 /// A ping goes out this often, so a dead peer is noticed and proxies keep the connection.
 const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
-/// While the socket carries a call, this often instead: a mobile network's NAT that drops a quiet TCP mapping sooner
-/// keeps it, and a dead socket is noticed in time for the leg's reconnect (plans/archive/Comms-Messaging.md §8.3 item 13).
+/// While the socket carries a call, or its page has a line for a voice in its place, this often instead: a mobile network's
+/// NAT that drops a quiet TCP mapping sooner keeps it, and a dead socket is noticed in time for the leg's reconnect
+/// (plans/archive/Comms-Messaging.md §8.3 item 13).
 const PING_IN_CALL: std::time::Duration = std::time::Duration::from_secs(10);
 /// A send to a socket whose client takes nothing for this long fails, and the socket closes, so a blocked write does
 /// not hold up the loop's own timeouts (`plans/archive/High-Level-Review.md` HL-027). The connection's write timeout does the
@@ -192,6 +195,7 @@ struct Slot {
     overflow: tokio::sync::Notify,
     /// What it is to be sent of the people in its place, the newest alone and never in the queue ([`room`]).
     latest: room::Latest,
+    voice: room::OfSlot,
 }
 
 struct Push {
@@ -615,6 +619,7 @@ async fn run_socket(
         tx,
         overflow: tokio::sync::Notify::new(),
         latest: room::Latest::default(),
+        voice: room::OfSlot::default(),
     });
     register(&slot);
     tracing::debug!(session_id = %slot.session_id, user_id = %slot.user_id, "notification socket open");
@@ -692,7 +697,7 @@ async fn run_socket(
                     tracing::debug!(session_id = %slot.session_id, "notification socket idle, closed");
                     break;
                 }
-                if pinged.elapsed() + PING_IN_CALL / 2 < PING_EVERY && !rtc::in_call(id) {
+                if pinged.elapsed() + PING_IN_CALL / 2 < PING_EVERY && !rtc::in_call(id) && !slot.voice.has_line() {
                     continue;
                 }
                 pinged = tokio::time::Instant::now();
@@ -871,6 +876,11 @@ pub(crate) fn push_to_socket(slot_id: u64, text: String) -> bool {
             message_id: String::new(),
         })
         .is_ok()
+}
+
+#[cfg(feature = "rtc")]
+fn slots_of(user_id: &str) -> Vec<u64> {
+    lock(sockets()).by_user.get(user_id).cloned().unwrap_or_default()
 }
 
 fn has_socket(user_id: &str) -> bool {

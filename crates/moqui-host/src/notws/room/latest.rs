@@ -68,6 +68,8 @@ pub(super) struct View {
     pub(super) people: BTreeMap<u32, Arc<str>>,
     /// Those of them that may be told apart by their tabs.
     pub(super) tabs: Vec<Tab>,
+    /// Those of them whose cards say that they listen.
+    pub(super) listeners: HashSet<u32>,
     pub(super) at: Vec<(u32, Spot)>,
     pub(super) veiled: Vec<Veiled>,
     pub(super) more: usize,
@@ -122,6 +124,14 @@ struct Out {
     marks: HashSet<u32>,
     gone: HashMap<u32, Instant>,
     unmarked: HashMap<u32, Instant>,
+    /// Those the client was sent last as people who listen; what of that it has not read yet, each with how much was sent
+    /// then; and those it is known to have read of.
+    listeners: HashSet<u32>,
+    unread: VecDeque<(u64, HashSet<u32>)>,
+    known: HashSet<u32>,
+    /// What holds of the page's voice, and the number of the newest: it is of the page and not of its place.
+    voice: Option<String>,
+    voice_no: u64,
     /// Something was held back that is to be sent with no other change.
     held_back: bool,
     sent: u64,
@@ -181,6 +191,16 @@ impl Latest {
         }
     }
 
+    /// What holds of the page's voice now, unless one with a greater number was told already.
+    pub(super) fn voice(&self, no: u64, frame: &Json) {
+        let mut out = lock(&self.out);
+        if no > out.voice_no {
+            out.voice_no = no;
+            out.voice = Some(frame.to_string());
+            self.ready.notify_one();
+        }
+    }
+
     pub(super) fn say(&self, say: Say) {
         let mut out = lock(&self.out);
         if out.says.len() >= SAYS {
@@ -197,9 +217,22 @@ impl Latest {
         };
         let mut out = lock(&self.out);
         out.read = out.read.max(u64::from_be_bytes(read).min(out.sent));
+        while out.unread.front().is_some_and(|(sent, _)| *sent <= out.read) {
+            out.known = out
+                .unread
+                .pop_front()
+                .map(|(_, listeners)| listeners)
+                .unwrap_or_default();
+        }
         if out.held_back {
             self.ready.notify_one();
         }
+    }
+
+    /// Those the client is known to have read of that they listen to the voices of their place.
+    #[cfg_attr(not(feature = "rtc"), allow(dead_code))]
+    pub(super) fn listeners(&self) -> HashSet<u32> {
+        lock(&self.out).known.clone()
     }
 
     /// The frames to send now.
@@ -209,11 +242,18 @@ impl Latest {
             out.held_back = true;
             return Vec::new();
         }
+        let before = out.listeners.clone();
         let frames = out.frames(now);
         let bytes: usize = frames.iter().map(String::len).sum();
         out.sent += u64::try_from(bytes).unwrap_or_default();
         let mut messages: Vec<Message> = frames.into_iter().map(|frame| Message::Text(frame.into())).collect();
-        if out.sent - out.pinged >= PING_AFTER {
+        // who listens is asked after at once: a voice waits for it
+        let is_new = out.listeners != before;
+        if is_new {
+            let told = (out.sent, out.listeners.clone());
+            out.unread.push_back(told);
+        }
+        if is_new || out.sent - out.pinged >= PING_AFTER {
             out.pinged = out.sent;
             messages.push(Message::Ping([&PING[..], &out.sent.to_be_bytes()].concat().into()));
         }
@@ -236,6 +276,9 @@ impl Out {
         self.view = None;
         self.says.clear();
         self.snap.clear();
+        self.listeners.clear();
+        self.unread.clear();
+        self.known.clear();
         self.held_back = false;
     }
 
@@ -243,7 +286,7 @@ impl Out {
     /// sent and when: neither one who walked from a zone it sees in full into a veiled one, nor one who came out.
     fn frames(&mut self, now: Instant) -> Vec<String> {
         self.held_back = false;
-        let mut frames: Vec<String> = self.notes.drain(..).collect();
+        let mut frames: Vec<String> = self.notes.drain(..).chain(self.voice.take()).collect();
         let Some(view) = self.view.take() else {
             return frames;
         };
@@ -277,6 +320,8 @@ impl Out {
             }
         }
         self.people = people.into_iter().collect();
+        let listeners = view.listeners.iter().filter(|id| self.people.contains_key(id));
+        self.listeners = listeners.copied().collect();
         let place = &*view.place;
         for say in std::mem::take(&mut self.says) {
             if !self.may_hear(&say, view.me) {

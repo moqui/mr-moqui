@@ -343,6 +343,20 @@ curl https://erp.example.com/llm/v1/images/edits -H "Authorization: Bearer $KEY"
   | jq -r '.data[0].b64_json' | base64 -d > fox-night.png
 ```
 
+## From a service's script
+
+A script of this server that wants one answer of an alias calls `org.moqui.llm.ModelGatewayServices.call#Model` with `alias`,
+`messages` and the `apiKey` of an account that may use the gateway, outside a transaction. With a `responseSchema` the answer is
+checked and comes parsed. The gateway asked is `llm-facade/gateway@client-url`, to its `/llm/v1` (none by default), or the
+call's `gatewayBaseUrl`; only the conf's may be an internal address on a production server. An error starts with its code: `MODEL_ALIAS_UNBOUND`, `MODEL_UNAVAILABLE`, `MODEL_SCHEMA_MISMATCH`,
+`MODEL_INVALID_REQUEST`, or `MODEL_REFUSED` for a user no model works for ([Guarded accounts](Guarded-Accounts.md)).
+`check#ModelReadiness` says which of the aliases an app needs are not bound.
+
+The call counts for the key's user, not for the person it is for. With an `idempotencyKey` the answer is kept for a day in this
+server's memory and given again to the same user for the same alias, key and request; the key with another request is refused, and
+two calls at the same time may both run. `ec.llm` ([JS-Core-API](../dev/JS-Core-API.md)) needs no key and counts for the current user: use it unless the gateway's
+aliases or another server are what is wanted.
+
 ## Limits and usage
 
 Before a call: the user's quota for the `gateway` scope (`LlmQuota`, else the conf's daily limits) and the client's

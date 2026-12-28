@@ -181,7 +181,7 @@ pub(crate) fn off_for(repository_id: &str) -> String {
 ///
 /// A file over `most` bytes is not read: its size is answered (`Err` of the inner result), so a large `ci.xml` or
 /// `component.xml` costs no memory on each event or for each viewer (SEC-GIT-89).
-fn read_at(
+pub(crate) fn read_at(
     provider: &GitProvider,
     repository_id: &str,
     commit_id: &str,

@@ -64,3 +64,29 @@ fn the_word_that_one_may_chat_ends_when_it_cannot_be_asked_again() {
         (false, "chat-cy")
     );
 }
+
+/// Who writes a block, or lifts one, has both ways forgotten; what was asked before that says nothing, and what is asked after
+/// it is kept. Whoever keeps a copy sees that something was forgotten.
+#[test]
+fn a_forgotten_pair_is_not_told_by_an_older_answer() {
+    use std::time::{Duration, Instant};
+    let (one, other) = ("forget-ada", "forget-bob");
+    for (viewer, named) in [(one, other), (other, one), (one, "forget-cy")] {
+        names::put_person_for_test(viewer, named, named, true);
+    }
+    let known = names::known(one, other).unwrap();
+    assert!(known.holds(Instant::now()) && !known.holds(Instant::now() + Duration::from_secs(120)));
+    let (times, began) = (names::times_forgotten(), Instant::now());
+    names::forget(other, one);
+    assert_ne!(names::times_forgotten(), times);
+    assert_eq!((names::known(one, other), names::known(other, one)), (None, None));
+    assert!(names::known(one, "forget-cy").is_some());
+    assert!(!names::answer_for_test(one, other, began) && !names::answer_for_test(other, one, began));
+    assert_eq!(names::known(one, other), None);
+    assert!(names::answer_for_test(
+        one,
+        other,
+        Instant::now() + Duration::from_millis(1)
+    ));
+    assert!(names::known(one, other).unwrap().may_chat);
+}

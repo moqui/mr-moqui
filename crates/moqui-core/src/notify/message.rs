@@ -100,9 +100,10 @@ pub struct NotificationMessage {
     message_map: Option<moqui_lib::object::ValueMap>,
     message_json: Option<String>,
     given_title: Option<GivenTitle>,
-    link_template: Option<String>,
+    /// The links given, in the order they are tried ([`Self::links`]); none for the topic's own.
+    given_links: Vec<String>,
     title_text: Option<String>,
-    /// The first link, everyone's but the recipients' who may open only a later one of the topic.
+    /// The first link, everyone's but the recipients' who may open only a later one.
     link_text: Option<String>,
     type_name: Option<String>,
     show_alert: Option<bool>,
@@ -203,7 +204,21 @@ impl NotificationMessage {
     /// callers build it from request and record values, where `${...}` would run as script
     /// (plans/archive/Security-Review.md SEC-SCR-05). No caller passed a template here.
     pub fn link(&mut self, link: impl Into<String>) -> &mut Self {
-        self.link_template = Some(link.into());
+        self.links([link])
+    }
+
+    /// Several links, for a record that more than one app has a page for: each recipient gets the first they may open, as
+    /// with the links of a topic. Each is taken as [`Self::link`] takes its one; the empty ones are left out.
+    pub fn links<I, S>(&mut self, links: I) -> &mut Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.given_links = links
+            .into_iter()
+            .map(Into::into)
+            .filter(|link: &String| !link.is_empty())
+            .collect();
         self
     }
 
@@ -311,7 +326,7 @@ impl NotificationMessage {
         self.title_text.as_deref()
     }
 
-    /// The expanded link from the last [`Self::send`], the first when the topic has more: a recipient who may open only a
+    /// The expanded link from the last [`Self::send`], the first when there are more: a recipient who may open only a
     /// later one has that one on their `NotificationMessageUser` row. Not expanded again.
     pub fn link_text(&self) -> Option<&str> {
         self.link_text.as_deref()
@@ -371,7 +386,6 @@ impl NotificationMessage {
                 .flatten()
                 .filter(|id| !id.is_empty());
         }
-        let given_link = self.link_template.clone().filter(|text| !text.is_empty());
         self.title_text = Some(match &self.given_title {
             Some(GivenTitle::Text(text)) if !text.is_empty() => text.clone(),
             Some(GivenTitle::Template(template)) if !template.is_empty() => expand_template(template, &message)?,
@@ -380,9 +394,10 @@ impl NotificationMessage {
                 expand_template(template.as_deref().unwrap_or(""), &message)?
             }
         });
-        let links = match given_link {
-            Some(link) => links::given(&self.topic, &link),
-            None => links::of_topic(&facade, &self.topic, topic.as_ref(), &message)?,
+        let links = if self.given_links.is_empty() {
+            links::of_topic(&facade, &self.topic, topic.as_ref(), &message)?
+        } else {
+            links::given(&self.topic, &self.given_links)
         };
         self.link_text = Some(links.first().cloned().unwrap_or_default());
         let resolved = resolve_users(

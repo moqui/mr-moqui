@@ -83,6 +83,7 @@ instead; the two never share a page (both define `window.moqui`). The full refer
 | `WebrootFloats.js` | `moqui.floats`: the floating windows over the shell (`m-float-layer`, `m-float`) with reserved space and snap targets for Assist, the drawer, its tabs and a terminal ([Qvt-Client](../../../../../../../docs/ui/Qvt-Client.md#floats)) |
 | `WebrootWatch.js` | `moqui.watch`: tells the user when a record the page shows was changed elsewhere, and applies the change around what they typed ([Qvt-Client](../../../../../../../docs/ui/Qvt-Client.md#changes-made-elsewhere)) |
 | `WebrootTogether.js` | `moqui.together`: a form filled in by several people together, its values over the notification socket ([Entity-Watch](../../../../../../../docs/logic/Entity-Watch.md#editing-a-form-together)) |
+| `WebrootVoice.js` | `moqui.voice`: hearing and speaking to who is near in a place of the notification socket, loaded by the page that draws the place ([Qvt-Client](../../../../../../../docs/ui/Qvt-Client.md#talking-in-a-place)) |
 | `WebrootAssist.js` | `moqui.assist`: the Assist drawer, its store, transport and follow ([Assist](../../../../../../../docs/ai/Assist.md)) |
 | `WebrootAssistPage.js`, `WebrootAssistAct.js`, `WebrootAssistCover.js`, `WebrootAssistPicture.js` | `moqui.assist.page`: the user's page for Assist, read and pointed at, worked where that writes nothing, and pictured ([Assist, The user's page](../../../../../../../docs/ai/Assist.md#the-users-page)) |
 | `MoquiFind.js` | `moqui.find`: the semantic find of a page an app turns on with `moqui.find.attach` (Ctrl+F by meaning, ranked by `/find/rank`); it needs no other file and works on any page ([Semantic find](../../../../../../../docs/ui/Semantic-Find.md)) |
@@ -106,5 +107,5 @@ needs a real browser is the Gate 3 Chromium smoke (`crates/moqui-host/tests/gate
 
 Sections of the reference: Page shell and settings · Loading a screen · The components the macros write · Shell data
 and providers · Floats · Preferences (and a screen's handheld density) · Appearance · Record panels, rich text, avatars and record
-cards · List views: board, calendar and tree · Scan input · Layout panels: split, wizard and stack · Chat store and presence · Emoji picker · Notification listeners ·
+cards · List views: board, calendar and tree · Scan input · Layout panels: split, wizard and stack · Chat store and presence · Emoji picker · Notification listeners · Talking in a place ·
 In the desktop app · Collaborative editing · Mail sign-in popup · Server-static screens · The tui screen model · Not here.

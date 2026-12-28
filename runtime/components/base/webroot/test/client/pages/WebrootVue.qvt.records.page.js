@@ -213,6 +213,20 @@ test("an avatar's initials are the first and last word's first letters, and its 
     assert.equal(moqui.avatar.imageUrl(null, template), "");
 });
 
+test("an avatar's picture, given or of a user, is asked for what the page is of, under an app that has page parameters", () => {
+    const pictureOf = (props) => moqui.qvt.components["m-avatar"].computed.resolvedImage.call(props);
+    const before = [moqui.pageParameters, moqui.pageParameterNames, moqui.config];
+    try {
+        moqui.pageParameterNames = { hub: ["placeId"] };
+        moqui.pageParameters = { placeId: "PLACE_B" };
+        moqui.config = { avatarUrl: "/apps/hub/userPhoto?userId=${userId}" };
+        assert.equal(pictureOf({ image: "/apps/hub/face?partyId=P1" }), "/apps/hub/face?partyId=P1&placeId=PLACE_B");
+        assert.equal(pictureOf({ userId: "bob" }), "/apps/hub/userPhoto?userId=bob&placeId=PLACE_B");
+        assert.equal(pictureOf({ image: "/apps/other/face?partyId=P1" }), "/apps/other/face?partyId=P1");
+        assert.equal(pictureOf({}), "");
+    } finally { [moqui.pageParameters, moqui.pageParameterNames, moqui.config] = before; }
+});
+
 test("a record card is read from the card JSON: title, type, status, two fields with a value, the link", () => {
     const card = moqui.recordCard.normalize({ title: "Acme order", typeLabel: "Sales order", icon: "sym_o_receipt_long", id: "SO10023",
         url: "/qapps/sales/Order?orderId=SO10023", status: { label: "Approved", color: "positive" },

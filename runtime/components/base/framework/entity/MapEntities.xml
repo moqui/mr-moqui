@@ -532,7 +532,8 @@ along with this software (see the LICENSE.md file). If not, see
         first), then the rows of no app, never another app's (a HOME dialog does not link into BOSS for a user of both); the
         first whose urlTemplate every placeholder of is in the link's parameters and whose screenLocation the user's own
         grants open (isPermittedOwn, view). A key no row resolves is left out silently. The row adds no right: the screen
-        opened checks the user again. -->
+        opened checks the user again. A component also keeps the addresses of its pages here, by keys of its own, and reads them by
+        MapRoutes.js rowsOf and firstRoute (Mantle's record/RecordRoutes.js, whose keys begin page.). -->
     <entity entity-name="MapRoute" package="moqui.maps" use="configuration" cache="true">
         <field name="mapRouteId" type="id" is-pk="true"/>
         <field name="routeKey" type="id"/>

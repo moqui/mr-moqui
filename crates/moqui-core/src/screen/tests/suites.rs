@@ -53,7 +53,7 @@ const SERVICES: &str = r#"<services>
             <parameter name="topics" type="List"/><parameter name="apps" type="List"/><parameter name="mode"/></out-parameters>
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.ui.ShellServices.call#Providers')
-                .parameters({hook: hook, parameters: {userIdList: ['carol', 'dan', 'eve', 'sam']}}).disableAuthz().call() || {}
+                .parameters({hook: hook, everySuite: ec.web.parameters.every === 'true', parameters: {userIdList: ['carol', 'dan', 'eve', 'sam']}}).disableAuthz().call() || {}
             const results = Array.from(out.results || [])
             sources = results.map((one) => one.sourceId)
             of = results.map((one) => one.of ?? null)
@@ -417,6 +417,23 @@ fn a_hook_asks_the_providers_of_the_suite_each_with_its_own_context() {
     let consent = suites.ask("bob", "/apps/House/ask", None, "sms-consent");
     assert_eq!(consent["sources"], json!(["work.consent", "house.consent"]));
     assert_eq!(consent["of"], json!([null, "House:any"]));
+    // what is of no suite asks them all, each with its own context; whom a page may reach is still its suite's to say
+    let every = |hook: &str| {
+        let query = [("hook", hook), ("every", "true")];
+        suites.get("bob", "/apps/Maps/ask", Some("house"), &query)
+    };
+    let all = every("home-source");
+    assert_eq!((&all["sources"], &all["of"]), (&json!(["work.home"]), &json!([null])));
+    // one that apps of two suites register is each suite's own
+    let both = every("record-lookup");
+    assert_eq!(
+        both["sources"],
+        json!(["shared.lookup", "shared.lookup", "house.lookup"])
+    );
+    assert_eq!(both["of"], json!([null, "House:any", "House:any"]));
+    let reached = suites.ask("bob", "/apps/Maps/ask", Some("house"), "chat-target");
+    assert_eq!(reached["refused"], json!(["carol", "eve"]));
+    assert_eq!(every("chat-target")["refused"], reached["refused"]);
     // the house the page names in its header
     let mut named = request("GET", "/apps/House/ask");
     named.query.push(("hook".to_string(), "record-lookup".to_string()));

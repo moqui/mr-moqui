@@ -1539,6 +1539,25 @@ cluster when the entity database is not Postgres. OpenSearch is optional:
   there, and there is no pid file. `moqui_conf__search_facade__cluster__run=false` (or `--no-run-es`) turns that off;
 - `./moq opensearch-start` and `opensearch-stop` run it as a daemon with a pid file.
 
+### Object stores
+
+An application's services can keep files in a directory of the server or an S3 bucket by a named profile
+(`org.moqui.storage.ObjectStoreServices`). None ships; add one in the instance's conf, with the keys from the environment or
+a sealed setting:
+
+```xml
+<resource-facade>
+    <object-store name="media" url="s3://example-media?region=eu-central-1" prefix="moqui/"/>
+    <object-store name="scans" url="file:///srv/moqui/scans"/>
+</resource-facade>
+```
+
+- An S3-compatible server is `endpoint`, on a private address only with `allow-private-network="true"`.
+- A bucket needs a lifecycle rule that aborts incomplete multipart uploads after some days: an upload nobody completes or
+  aborts is stored, and paid for, until then. A `file:` store removes such uploads after 7 days.
+- A cluster's `file:` store is a directory that all its members share.
+- Neither is in the backups below: back the directory or the bucket up by its own means.
+
 ### Snapshots
 
 `./moq save-db [name]` writes the embedded database to `runtime/save/<name>/moqui.dump`, and the content database beside

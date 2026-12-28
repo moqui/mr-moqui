@@ -7,6 +7,7 @@
 //! ([`super::annotations::record_release`]).
 
 pub mod causes;
+pub mod client;
 pub mod compare;
 
 use super::{fail, input, output, Error, ExecutionContext, Parameters, ServiceInfo, Value};
@@ -23,6 +24,7 @@ pub const BOUNDS: [f64; 14] = [
 ];
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 3_600_000;
+const DAY: i64 = 24 * HOUR;
 pub(crate) const BASELINE: &str = "moqui.monitor.MonitorBaseline";
 pub(crate) const REGRESSION: &str = "moqui.monitor.MonitorRegression";
 /// The lease the detector holds for a pass.
@@ -52,6 +54,8 @@ pub struct Settings {
     pub resolve_after: i64,
     pub incident_severity: Severity,
     pub thresholds: Thresholds,
+    /// The client metrics' windows and thresholds ([`client`]).
+    pub client: client::ClientSettings,
 }
 
 impl Settings {
@@ -87,6 +91,7 @@ impl Settings {
                 critical_rate: number("critical-rate", defaults.critical_rate),
                 critical_ratio: number("critical-ratio", defaults.critical_ratio),
             },
+            client: client::ClientSettings::read(&number),
         }
     }
 }
@@ -422,13 +427,18 @@ fn stored_baseline(
     release_time: i64,
 ) -> Result<(String, Stats), Error> {
     let _authz = ec.disable_authz();
+    // a client baseline of the same version has a subject ([`client`])
     let existing = entity
         .find(BASELINE)?
         .eq("serviceName", Value::string(service))
         .eq("version", Value::string(version))
         .eq("baselineKind", Value::string("version"))
         .eq("thruDate", stamp(release_time))
-        .one()?;
+        .list()?
+        .values()
+        .iter()
+        .find(|row| field(row, "subject").is_empty())
+        .cloned();
     if let Some(row) = existing {
         let stats = serde_json::from_str(&field(&row, "statsJson")).unwrap_or_default();
         return Ok((field(&row, "monitorBaselineId"), stats));
@@ -459,7 +469,7 @@ fn stored_baseline(
 
 /// What one pass did.
 #[derive(Default)]
-struct Pass {
+pub(crate) struct Pass {
     compared: usize,
     regressions: usize,
     resolved: usize,
@@ -501,9 +511,16 @@ fn detect(ec: &ExecutionContext, _: &ServiceInfo<'_>, _: &Parameters) -> Result<
     }
     let services: std::collections::BTreeSet<&str> = versions.iter().map(|(service, _)| service.as_str()).collect();
     for service in services {
-        if let Err(error) = super::incident::settle(ec, &entity, service, now, settings.resolve_after) {
+        if let Err(error) = super::incident::settle(ec, &entity, service, false, now, settings.resolve_after) {
             tracing::error!(service, %error, "could not settle the incidents of a service");
             pass.failed.push(format!("{service}: {error}"));
+        }
+    }
+    // the client versions, whose regressions open and join client incidents
+    for service in client::detect(ec, &entity, &search, &settings, now, &mut pass) {
+        if let Err(error) = super::incident::settle(ec, &entity, &service, true, now, settings.resolve_after) {
+            tracing::error!(service, %error, "could not settle the client incidents of a service");
+            pass.failed.push(format!("client {service}: {error}"));
         }
     }
     super::lock::release(ec, &entity, DETECTOR, &lease);
@@ -537,7 +554,7 @@ fn compare_version(
     let candidate = stats(search, window)?;
     for metric in Metric::ALL {
         let verdict = compare::compare(metric, &baseline.stats, &candidate, &settings.thresholds);
-        let open = open_regression(ec, entity, service, metric, version)?;
+        let open = open_regression(ec, entity, service, metric, version, None)?;
         if verdict.regressed {
             let (locality, affected, healthy) = locality(search, &baseline, window, metric, &settings.thresholds)?;
             let fresh = open.is_none();
@@ -545,13 +562,15 @@ fn compare_version(
                 ec,
                 entity,
                 open,
-                service,
-                version,
-                &baseline,
+                Subject {
+                    service,
+                    version,
+                    subject: None,
+                    baseline_id: baseline.id.clone(),
+                    baseline_version: &baseline.version,
+                },
                 &verdict,
-                locality,
-                &affected,
-                &healthy,
+                (locality, &affected, &healthy),
                 window.from,
                 now,
             )?;
@@ -580,14 +599,8 @@ fn compare_version(
                     pass.incidents += 1;
                 }
             }
-        } else if let Some(mut open) = open {
-            // Only good data says a regression is gone; gaps or too few samples leave it open.
-            if verdict.quality == Quality::Good {
-                let _authz = ec.disable_authz();
-                open.set("statusId", Value::string("MrgResolved"));
-                open.set("resolvedDate", stamp(now));
-                open.set("candidateValue", Value::F64(verdict.candidate_value));
-                open.update(entity)?;
+        } else if let Some(open) = open {
+            if resolve(ec, entity, open, &verdict, now)? {
                 pass.resolved += 1;
             }
         }
@@ -595,21 +608,56 @@ fn compare_version(
     Ok(())
 }
 
+/// Resolve an open regression whose metric no longer regressed, when the data says so: gaps or too few samples leave
+/// it open. True when it was resolved.
+fn resolve(
+    ec: &ExecutionContext,
+    entity: &EntityFacade,
+    mut open: EntityValue,
+    verdict: &Verdict,
+    now: i64,
+) -> Result<bool, Error> {
+    if verdict.quality != Quality::Good {
+        return Ok(false);
+    }
+    let _authz = ec.disable_authz();
+    open.set("statusId", Value::string("MrgResolved"));
+    open.set("resolvedDate", stamp(now));
+    open.set("candidateValue", Value::F64(verdict.candidate_value));
+    open.update(entity)?;
+    Ok(true)
+}
+
+/// The open regression of a service version's metric, of `subject` for a client metric.
 fn open_regression(
     ec: &ExecutionContext,
     entity: &EntityFacade,
     service: &str,
     metric: Metric,
     version: &str,
+    subject: Option<&str>,
 ) -> Result<Option<EntityValue>, Error> {
     let _authz = ec.disable_authz();
-    entity
+    Ok(entity
         .find(REGRESSION)?
         .eq("serviceName", Value::string(service))
         .eq("metric", Value::string(metric.as_str()))
         .eq("candidateVersion", Value::string(version))
         .eq("statusId", Value::string("MrgOpen"))
-        .one()
+        .list()?
+        .values()
+        .iter()
+        .find(|row| field(row, "subject") == subject.unwrap_or(""))
+        .cloned())
+}
+
+/// What a regression is of: the service version, the subject of a client metric, and its baseline.
+pub(crate) struct Subject<'a> {
+    pub service: &'a str,
+    pub version: &'a str,
+    pub subject: Option<&'a str>,
+    pub baseline_id: Option<String>,
+    pub baseline_version: &'a str,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -617,13 +665,9 @@ fn save_regression(
     ec: &ExecutionContext,
     entity: &EntityFacade,
     open: Option<EntityValue>,
-    service: &str,
-    version: &str,
-    baseline: &Baseline,
+    of: Subject<'_>,
     verdict: &Verdict,
-    locality: Locality,
-    affected: &[String],
-    healthy: &[String],
+    (locality, affected, healthy): (Locality, &[String], &[String]),
     onset: i64,
     now: i64,
 ) -> Result<EntityValue, Error> {
@@ -634,19 +678,19 @@ fn save_regression(
         None => {
             let mut row = entity.make_value(REGRESSION)?;
             row.set_sequenced_id_primary(entity)?;
-            row.set("serviceName", Value::string(service));
+            row.set("serviceName", Value::string(of.service));
             row.set("metric", Value::string(verdict.metric.as_str()));
-            row.set("candidateVersion", Value::string(version));
+            if let Some(subject) = of.subject {
+                row.set("subject", Value::string(subject));
+            }
+            row.set("candidateVersion", Value::string(of.version));
             row.set("statusId", Value::string("MrgOpen"));
             row.set("firstObserved", stamp(onset));
             row
         }
     };
-    row.set(
-        "monitorBaselineId",
-        baseline.id.clone().map_or(Value::Null, Value::String),
-    );
-    row.set("baselineVersion", Value::string(&baseline.version));
+    row.set("monitorBaselineId", of.baseline_id.map_or(Value::Null, Value::String));
+    row.set("baselineVersion", Value::string(of.baseline_version));
     row.set("baselineValue", Value::F64(verdict.baseline_value));
     row.set("candidateValue", Value::F64(verdict.candidate_value));
     row.set("magnitude", Value::F64(verdict.magnitude));
@@ -775,9 +819,21 @@ fn cause_candidates(
         candidates.push(causes::Candidate::Instance { id: instance.clone() });
     }
     candidates.extend(slower_dependencies(search, baseline, window)?);
+    candidates.extend(new_error_groups(
+        search,
+        &scope.service,
+        scope.onset - settings.lookback,
+    )?);
+    Ok(candidates)
+}
+
+/// The ten largest error groups of a service first seen since `since`: a page's or an app's crashes are grouped with
+/// the server's.
+fn new_error_groups(search: &SearchFacade, service: &str, since: i64) -> Result<Vec<causes::Candidate>, Error> {
+    let mut candidates = Vec::new();
     let mut request = SearchRequest::new(Query::all(vec![
-        Query::eq("service.name", Value::string(&scope.service)),
-        Query::range("first_seen", Some(Value::I64(scope.onset - settings.lookback)), None),
+        Query::eq("service.name", Value::string(service)),
+        Query::range("first_seen", Some(Value::I64(since)), None),
     ]));
     request.sort = vec![SortField {
         field: "count".into(),

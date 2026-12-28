@@ -64,8 +64,10 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="chatData" method="get" read-only="true">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.ChatScreenServices.get#ChatData').parameter('limit', limit ? Number(limit) : 200).call()
+            // with what the app that mounts Chat leaves out of it and its words (ScreenMount.js), for the page and the tray's panel
+            const {mounted, hide, words} = ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').state()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {me: out.me, prefs: out.prefs, roomList: out.roomList, unreadTotal: out.unreadTotal,
-                mentionTotal: out.mentionTotal, filteredCount: out.filteredCount || 0})
+                mentionTotal: out.mentionTotal, filteredCount: out.filteredCount || 0, ...(mounted ? {mount: {hide, words}} : {})})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
@@ -83,8 +85,10 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.ChatScreenServices.get#RoomView').parameters({chatRoomId: chatRoomId || '',
                 aroundSeq: aroundSeq ? Number(aroundSeq) : null, limit: limit ? Number(limit) : 50}).call()
+            const {mounted, hide} = ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').state()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {room: out.room, member: out.member, access: out.access, memberList: out.memberList, removedList: out.removedList,
-                timeline: out.timeline})
+                // what the app that mounts Chat leaves out (ScreenMount.js), as chatData's
+                timeline: out.timeline, ...(mounted ? {hide} : {})})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
@@ -294,7 +298,10 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.ChatScreenServices.lookup#Records').parameters({operation: 'card',
                 recordEntityName: recordEntity || '', recordId: recordId || ''}).call()
-            ec.web.sendJsonResponse(ec.message.hasError() ? {} : (out.card || {}))
+            const card = out.card || {}
+            // a status that the app of the record names by its id, in the word of the app that mounts Chat (ScreenMount.js)
+            if (card.status?.statusId) card.status = {...card.status, label: ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').word(card.status.statusId, card.status.label)}
+            ec.web.sendJsonResponse(ec.message.hasError() ? {} : card)
         ]]></script></actions>
         <default-response type="none"/>
     </transition>

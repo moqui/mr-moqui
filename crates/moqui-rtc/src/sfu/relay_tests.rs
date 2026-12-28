@@ -24,8 +24,9 @@ use std::time::Duration;
 
 use str0m::media::MediaKind;
 
+use super::relay::{tagged, untagged};
 use super::testnet::{Net, LAYER_BYTES, LEG_NODE, ORIGIN, ROOM};
-use super::{LegKey, RelayMessage, RelayRole, SfuConfig, SfuError, SfuEvent, Source};
+use super::{LegKey, Proto, RelayMessage, RelayRole, SfuConfig, SfuError, SfuEvent, Source};
 use crate::tap::{Kind, Kinds, MediaTap, QueueTap, TapFrame};
 
 fn secs(s: u64) -> Duration {
@@ -91,6 +92,80 @@ fn a_room_on_two_nodes_carries_media_both_ways_over_one_link() {
         "A's audio frames over the link: {}",
         sent[0]
     );
+}
+
+/// A link takes what says that it is its own and comes from where its other end is, over UDP: nothing that a stranger sends
+/// again, that names another link, or that says nothing of a link, a check that names its ICE session included.
+#[test]
+fn a_link_takes_only_its_own_datagrams_from_its_other_end() {
+    let mut net = leg_node_net();
+    net.join("A", false);
+    net.join_leg_node("B", false);
+    net.run(secs(1));
+    let node = net.leg_node().addr;
+    let stranger = "10.66.0.9:10000".parse().expect("an address");
+    let (mut checks, mut sounds) = (0, 0);
+    while checks == 0 || sounds == 0 {
+        net.run(Duration::from_millis(2));
+        assert!(
+            net.now - net.start < secs(20),
+            "{checks} checks, {sounds} packets of sound"
+        );
+        for datagram in net.sent_by_leg_node() {
+            let (link, contents) = untagged(&datagram).expect("a link's says so");
+            let is_check = crate::voices::is_check(contents);
+            *(if is_check { &mut checks } else { &mut sounds }) += 1;
+            assert!(!net.forge(node, contents), "without its link");
+            assert!(!net.forge(node, &tagged(link + 1, contents)), "of another link");
+            let (now, to) = (net.now, net.sfu_addr);
+            assert!(!net.sfu.handle_receive(now, Proto::Tcp, node, to, &datagram));
+            // a check proves itself, wherever it comes from
+            assert!(is_check || !net.forge(stranger, &datagram), "from elsewhere");
+            assert!(net.forge(node, &datagram));
+        }
+    }
+    let start = tagged(7, &[]);
+    for len in 1..=start.len() {
+        assert!(!net.forge(node, &start[..len]), "cut off");
+    }
+}
+
+/// Two nodes have one address each for all the rooms they share, so each datagram between them says whose link it is of: every
+/// room has its media both ways, whether its link opened alone or with others, and one that ends leaves the others.
+#[test]
+fn many_rooms_are_linked_between_the_same_two_nodes() {
+    let mut net = leg_node_net();
+    let rooms = ["R1", "R2", "R3"];
+    let join = |net: &mut Net, room: &str| {
+        net.join_room(room, &format!("O{room}"));
+        net.join_room_leg_node(room, &format!("L{room}"));
+    };
+    let heard = |net: &Net, room: &str| {
+        let (origin, leg_node) = (format!("O{room}"), format!("L{room}"));
+        let there = net.received(&leg_node, &origin, MediaKind::Audio);
+        there.min(net.received(&origin, &leg_node, MediaKind::Audio))
+    };
+    join(&mut net, "R1");
+    net.run(secs(2));
+    join(&mut net, "R2");
+    join(&mut net, "R3");
+    net.run(secs(2));
+    for room in rooms {
+        assert!(heard(&net, room) > 50, "{room}: {} frames", heard(&net, room));
+        assert_eq!(net.sfu.relays(room), [(LEG_NODE.into(), RelayRole::Origin, true)]);
+    }
+
+    let now = net.now;
+    net.sfu.close_room(now, "R2");
+    let before = [heard(&net, "R1"), heard(&net, "R3")];
+    net.run(secs(12));
+    assert_eq!(down(&net.leg_node().events), ["ended"], "the others go on");
+    assert_eq!(
+        (net.sfu.links.len(), net.leg_node().sfu.links.len()),
+        (2, 2),
+        "nothing is kept of the one that ended"
+    );
+    assert!(heard(&net, "R1") > before[0] + 500 && heard(&net, "R3") > before[1] + 500);
 }
 
 #[test]

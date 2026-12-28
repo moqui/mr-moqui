@@ -11,7 +11,7 @@
  * along with this software (see the LICENSE.md file). If not, see
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
-//! The links of a notification topic with more than one: each recipient gets the first whose page they may open.
+//! The links of a notification with more than one, the topic's or its own: each recipient gets the first whose page they may open.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -169,23 +169,37 @@ fn each_recipient_gets_the_first_link_they_may_open() {
         ]
     );
 
+    let listed = |id: &str, user: &str| {
+        let row = world
+            .facade
+            .find("moqui.security.user.NotificationMessageByUser")
+            .unwrap()
+            .eq("notificationMessageId", Value::string(id))
+            .eq("userId", Value::string(user))
+            .one()
+            .unwrap()
+            .unwrap();
+        row.get("linkText").and_then(Value::as_str).map(str::to_string)
+    };
     for (user, link) in [
         ("buyer", FIRST),
         ("nobody", FIRST),
         ("shop1", SECOND),
         ("shop2", SECOND),
     ] {
-        let listed = world
-            .facade
-            .find("moqui.security.user.NotificationMessageByUser")
-            .unwrap()
-            .eq("notificationMessageId", Value::string(&id))
-            .eq("userId", Value::string(user))
-            .one()
-            .unwrap()
-            .unwrap();
-        assert_eq!(listed.get("linkText").and_then(Value::as_str), Some(link), "{user}");
+        assert_eq!(listed(&id, user).as_deref(), Some(link), "{user}");
     }
+    // the links a message has of its own take the place of the topic's, and are chosen from alike
+    let mut own = NotificationMessage::new();
+    own.topic("Approve")
+        .user_ids(["buyer", "shop1"])
+        .links(["/qapps/Shop?own=1", "/qapps/Buy?own=1"])
+        .persist(true)
+        .send()
+        .unwrap();
+    let own = own.notification_message_id().unwrap();
+    assert_eq!(listed(own, "shop1").as_deref(), Some("/qapps/Shop?own=1"));
+    assert_eq!(listed(own, "buyer").as_deref(), Some("/qapps/Buy?own=1"));
     for entity in [
         "moqui.security.ArtifactAuthzFailure",
         "moqui.security.UserLoginHistory",

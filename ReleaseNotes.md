@@ -63,6 +63,11 @@ On by default:
 - **People in one place.** Where a component has places in which people see each other move ([rooms](docs/tools/Comms.md#rooms)),
   its own service says who may be there and who sees whom, and whether they are told each other's user ids, as in a call. One who is not shown is told of nobody either, an administrator who
   signed in as somebody is in no place, and where anyone was is kept nowhere. `rooms="false"` on the `/notws` endpoint turns it off.
+- **Voices in one place.** Where the component gives a part of a place a sound and call media runs, the people in it can talk to each other
+  ([voices in a place](docs/tools/Comms.md#voices-in-a-place)). Each turns on listening and the microphone for themselves, only who is shown hears or
+  is heard, and nothing of it is recorded, logged or kept. There are none on a cluster with another live member. `room-voices="false"` on the `/notws`
+  endpoint turns them off; `room-voice-people` (50 in one space) and `room-voice-lines` (100 on the server) bound them. A block in the chat now holds at once where the
+  two meet in a place.
 - **A room's meeting.** An app can have people meet in a chat room's call by walking in: it rings nobody, nobody misses it, and
   it keeps no transcript by itself, even in a room that keeps them, until a host asks
   ([A room's meeting](docs/interfaces/WebRTC.md#a-rooms-meeting)). A call link of the room leads into the call it has. In every call one who joins later sees who is muted and whose

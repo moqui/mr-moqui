@@ -942,7 +942,9 @@ user without that provider is not offered it. Calls, Voicemail's slot is `voicem
 `{store, emailMessageId, communicationEventId}` (`store` `email` with the mail message's id, or `internal` with the internal
 message's communication event); an action there with `hook="create-from"` posts Mail's `createRecord` transition, which
 hands the message's ids and the action's `kind` to the `create-from` providers as Chat's `createFrom` does (IronStone's
-Sales adds Create lead there).
+Sales adds Create lead there). Where several apps mount Comms' screens, an action of one app's own work names that app's roots in
+`app-root`. An app that mounts them may also [leave parts out and say things in its own
+words](../ui/Qvt-Client.md#parts-and-words-of-a-mounted-screen).
 
 **Composer suggestions.** An app may put up to 3 short drafts above a member's composer in a room
 (`ChatComposerSuggestion`, `org.moqui.chat.ChatSuggestServices`). They are not messages and not room history: only that
@@ -1001,14 +1003,19 @@ see who opened the socket. So the framework refuses first, at the join and each 
 session of somebody who signed in as them (Login as), and a presenter's. An agent has no socket, and no access token, app
 password or key made for one use opens one.
 
+**Who may be there is the service's to decide.** The rooms and the voices ask for no mark of an account: whom the service admits
+is told of the others, and hears and is heard by everybody in a space with a `sound`. So the service itself decides about people from outside
+(`EXTERNAL_USER`), about [guarded accounts](../ai/Guarded-Accounts.md) (`GUARDED_ACCOUNT`, such as a child's) and about who is on the server only
+for a household. One thing holds by itself: a user from outside is told the status of nobody, as in the chat.
+
 The service's answer:
 
 | Out | |
 |---|---|
 | `admitted` | anything but true refuses them |
 | `shown` | whether the others see them. **One who is not shown is told of nobody**, unless `sees` is `all` |
-| `figure`, `status` | how they look to the others: a map passed on as it is (1,024 bytes at most), and `available`, `away`, `busy` or `call` |
-| `bounds`, `zones` | in metres: where a position may be, and the zones in it, `{id, boxes: [[x0, z0, x1, z1]], sees, enters}`. The first zone that has a position counts. `enters` is whether this user may be in it, and `sees` how they see those who are: `full`, `veiled` or `none` |
+| `figure`, `status` | how they look to the others: a map passed on as it is (1,024 bytes at most), and `available`, `away`, `busy` or `call`, which a user from outside is not told |
+| `bounds`, `zones` | in metres: where a position may be, and the zones in it, `{id, boxes: [[x0, z0, x1, z1]], sees, enters, sound}`. The first zone that has a position counts. `enters` is whether this user may be in it, and `sees` how they see those who are: `full`, `veiled` or `none`. `sound`, a text of 1 to 100 characters, lets the people in it [talk to each other](#voices-in-a-place); it counts where the user `enters` the zone and `sees` it `full` |
 | `says` | by word `{crosses, text, seconds}`: whether those who see the zone veiled are told that it was said, whether it may carry a text (80 characters), and the least time between two of one user, over all their tabs. `wave`, `nod`, `shrug`, `point`, `follow`, `unfollow`, `knock` and `bell` need no entry |
 | `userIds` | whether the page gets the user id of those this user may start a chat with |
 | `memberIds` | false unless it is true: whether the page is told the user id of everybody it is told of there, as `memberId`. For a place whose people all have each other in a list already, as those in one call do, so that the page finds somebody in that list. It is no leave to start a chat: that is `userId`, which goes by its own rule |
@@ -1027,10 +1034,12 @@ pages in a place on each server; with one more, a lost connection or else the ol
 within ten seconds: a page that joins more often gets the one that was left longest ago.
 
 **A block of the chat** between two people, whichever of them made it, holds in a place: neither is told of the other in a zone they see in
-full, nor hears them. It holds within two minutes of being set or lifted. In a zone seen veiled a mark is still told of, as it names nobody.
+full, nor hears them. It holds from the next turn after it was set or lifted on the server that wrote it, and within two minutes on another. In a zone seen veiled a mark is still told of, as it names nobody.
 
-**An answer lasts.** It is asked again every 35 seconds, and what is another then holds at once: a zone the user lost is one
-they are not in and do not see into, a refusal puts them out. A failure lengthens nothing: 60 seconds after the last good answer
+**An answer lasts.** It is asked again every 35 seconds, and at once when the user's own chat status is another or a call of theirs begins or
+ends, on whatever device, but no more than once a second. What is another then holds at once: a zone the user lost is one
+they are not in and do not see into, a refusal puts them out. Whose web session ends, by a sign-out, on *Your account* or by a new password, is out at once
+(`refused`) and not asked for. A failure lengthens nothing: 60 seconds after the last good answer
 was asked, the user is out. Answers are asked again on workers of their own (four at once), so that no crowd of joins makes the
 time of those who are in a place run out. Of joins four are asked at once, one a person, and only the last one of a page, if it
 still stands by then: one who opens several pages in slow places waits for one after the other.
@@ -1055,8 +1064,8 @@ as she leaves there is hers. Where that is too much, give the zone as `none`.
 
 | To the page | |
 |---|---|
-| `joined` `{place, no, me, tab, full, veiled, shown, people}` | `me` is the page's own id there, `tab` what others may be told of its tab, `full` and `veiled` the zones they see so. It comes again when those change |
-| `people` `{place, in, out}` | who came, or is told otherwise (`{id, name, figure, status, userId, username, memberId, tab, own}`; `name` null for one who is not named to this user; `tab` where the page is told of more than one tab of that user, `own` true for the user's own other tabs; `username` with a `userId`, where it is not the name; `memberId` where the service's answer has `memberIds`), and the ids of who went |
+| `joined` `{place, no, me, tab, full, veiled, shown, voice, people}` | `voice` is whether this page can have a voice on this server. `me` is the page's own id there, `tab` what others may be told of its tab, `full` and `veiled` the zones they see so. It comes again when those or `voice` change |
+| `people` `{place, in, out}` | who came, or is told otherwise (`{id, name, figure, status, userId, username, memberId, tab, own, hears, speaks}`; `name` null for one who is not named to this user, `status` null for a user from outside, but on their own other tabs; `tab` where the page is told of more than one tab of that user, `own` true for the user's own other tabs; `username` with a `userId`, where it is not the name; `memberId` where the service's answer has `memberIds`; `hears` and `speaks` true for one in the same space who listens, and whose microphone is on), and the ids of who went |
 | `snap` `{place, at: [[id,x,z,turn,gait]], veiled: [[id,x,z,moving]], more}` | up to five times a second, as somebody moves: all whom the page sees, in whole centimetres and degrees. The nearest 50 are told and the others counted in `more` |
 | `say` `{place, from, what, to, at, text}` | as positions are told; `from` and `to` null where the zone is seen veiled, and not told at all there within a second of the sender's crossing. What is said to one person is told to those who are told of that person too, its `text` to that person alone |
 | `left` `{place, why}` | of the page's place, or of one it asked to join and is not in: then it is still where it was. `refused`; `gone`: nothing was heard of the page; `full`: the place, or the server, is, or the page joins too often; `elsewhere`: the page joined another place, or the person has more than four pages in this one; `off` |
@@ -1076,7 +1085,7 @@ database: people then see those on their own server.
 
 **Settings** are attributes of the `webroot` webapp's `/notws` `endpoint`, and hold as soon as they are changed: `rooms` (`true`;
 `false` puts everyone out), `rooms-open` (200 places on a server), `room-people` (200 pages in a place), `room-frame-bytes` (512)
-and `room-moves-per-second` (10).
+and `room-moves-per-second` (10), and those of the [voices](#voices-in-a-place).
 
 **What it takes.** People who walk in one place, ten positions a second each, on one core of an Apple M1 Pro in a debug build:
 
@@ -1090,6 +1099,53 @@ by hand). The bytes grow with the square of the people up to 50 in sight, then w
 their turns one after the other, five times a second: when all of them together need more than 200 ms, positions and joins come
 later, and nothing else on the sockets waits. All that the settings allow at first, 200 places of 200 people, was not measured,
 and is by these numbers more than one server does at that pace.
+
+#### Voices in a place
+
+People in one zone can talk to each other where the component gives that zone a `sound`. The zones of a place with the same `sound` are
+one space, and **anybody in a space can hear all who speak in it, however far away they stand**: how loud a voice is by the distance is
+the page's work, and a browser can be made to play it otherwise. Whoever designs a place gives two zones two sounds where one is not to
+hear the other, and none where nobody is to be heard. It is no call: it does not ring, has no list of participants, is not recorded, has no
+captions and no agent, and nothing of it is kept, neither who talked nor when. How the sound travels is in
+[WebRTC, Voices in a place](../interfaces/WebRTC.md#voices-in-a-place).
+
+A voice is wanted by the page, on the user's press, and allowed by the server, which asks at every turn: the user is shown and is the
+one their tab is seen as, does not see `all`, has no `status` `call` and no call on any page or device of theirs, and has been in the space for one second.
+Of those there a page is sent the voices, and hears the user, only of whom it is told as a person: not one with a block between them, not one
+in a zone seen veiled, none of the user's own other tabs, and nobody behind the nearest 50. Who begins to listen hears a speaker once the speaker's page
+has read that they do (it answers a ping that goes with the card), so never while that page's connection stands still. What ends any of that ends the sound in the same turn, a
+fifth of a second at most: a block, a door, a call that is answered on a phone, a sign-out and a session that is ended. What only the component's service
+knows ends it when that is asked again: a right or a zone that was taken away within 35 seconds. An account that is disabled and a service that gives no good
+answer any more end it within a minute. The sound ends then, not before.
+
+A person who goes to another space is silent there for a second, and with the **microphone off**: it is on only where its user turned it on.
+One microphone of a user is on at a time, that of the page where it was turned on last.
+
+| From the page | |
+|---|---|
+| `{"room":"voice","do":"want","listen":true,"no":1}` | It wants a voice, to listen too or (`false`) to speak alone. That holds over doors, until `off`, a closed socket or a minute in no place |
+| `{"room":"voice","do":"off","no":2}` | Out at once |
+| `{"room":"voice","do":"mic","on":true,"in":4}` | The microphone, on only for the `in` the page has now, in state `on` and with its line connected |
+| `begin` and `restart` `{line, sdp}`, `candidate` `{line, candidate}`, `again` `{line}` | On the page's own line alone. The first offer, once; a restart of ICE; a candidate, which is not needed; and that the connection is lost for good, for which a new line comes. An SDP may be 64 KiB, everything else `room-frame-bytes` |
+
+| To the page | |
+|---|---|
+| `{"room":"voice","no","state","why","in","listen","mic","micWhy","line","ice"}` | What holds now. `state` is `on`, `wait` or `off`; `in` another number with each space; `line` the name of the page's connection, secret to it, and `ice` its ICE servers. **One without `line` means that the connection is to be closed.** `micWhy`: `door`, `elsewhere` (turned on in another tab) or `lost` |
+| `{"room":"voice","line","answer"}`, `{"room":"voice","line","is"}` | The answer to an offer; that the connection is `connected`, or `lost` |
+| `{"room":"voice","line","slots":[id, 0, ...]}` | Whose voice is on each of the eight lines the page receives on, by the `id` of the cards, 0 for nobody |
+| `{"room":"voice","line","error"}` | `badSdp`, `notVoice`, `tooLarge`, `unknown` (no line of this socket) or `rate`; `line` is null for a word that names none |
+
+`why` of `wait` is `notShown`, `noSound`, `crossing` (less than a second in the space), `call` or `later` (no room, or the line was lost: it is tried
+again after 15 seconds, or one; or the server's voices are gone, for less than a minute); of `off` it is `asked` or `none`, one word for whatever makes that there are no voices here. A line stays for ten
+seconds at a door, with nobody to hear; for every other reason it ends at once. A page may say 30 of the first three words in a minute and 120 on its
+line, and a user is given 10 lines in a minute and has 4 at once. Past that it is told `rate`, but silence is never refused: `off` and
+`mic` off are then taken with the next turn.
+
+There are voices only while [call media](../interfaces/WebRTC.md#turning-it-on) runs on the server, and **not on a cluster with another live
+member**, whose people would be seen in the space and not heard. When they go, as with a media server that starts anew, all sound and every line end at once. If they
+are back within a minute, who listened hears again, with the microphone off; else each page that wanted a voice is told `off`, and all are sent `joined` with `voice` false, and
+again as they come back. The settings, of the same `endpoint`: `room-voices` (`true`), `room-voice-people` (50 with a
+line in one space) and `room-voice-lines` (100 on the server; they do not count among its calls).
 
 ### Invite-only rooms
 

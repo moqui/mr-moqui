@@ -122,3 +122,18 @@ fn a_new_user_is_not_refused_for_the_others_number_and_a_replay_is_listed_once()
     let listed: Vec<String> = first_chunks(&hits).iter().map(|hit| hit.id.clone()).collect();
     assert_eq!(listed, ["r1-owner", "r2-other"]);
 }
+
+#[test]
+fn with_rum_off_a_page_sends_its_client_events_alone_and_only_at_a_level_that_has_them() {
+    assert!(takes(true, true, Level::Off) && takes(true, false, Level::Off));
+    assert!(takes(false, false, Level::Error) && takes(false, false, Level::Interaction));
+    assert!(!takes(false, false, Level::Crash) && !takes(false, false, Level::Off));
+    assert!(!takes(false, true, Level::Interaction), "a replay is RUM's");
+    let named = |name: &str| Document::from_iter([("name".to_string(), Value::string(name))]);
+    let mut spans = vec![named("documentLoad"), named(ATTEMPT), named("GET")];
+    assert_eq!(attempts_only(moqui_core::search::telemetry::SPANS, &mut spans), 2);
+    assert_eq!(spans, vec![named(ATTEMPT)]);
+    let mut logs = vec![named("TypeError")];
+    assert_eq!(attempts_only(moqui_core::search::telemetry::LOGS, &mut logs), 0);
+    assert_eq!(logs.len(), 1);
+}

@@ -789,6 +789,10 @@ left:
   recorded, `telemetry::unrecorded`; `cluster/latest.rs` and the topic `room-presence`): that one
   who is not shown is sent to nobody, that a mark of a veiled zone tells no person, and what one member of a cluster believes
   of another ([Routes](../docs/security/Attack-Surface-Routes.md), [Cluster-Edge](../docs/security/Attack-Surface-Cluster-Edge.md)).
+- **And the voices of a place** (`moqui-rtc` `voices.rs`, `moqui-host` `rtc/place_voices.rs`, `notws/room/voice.rs`, the datagrams that `rtc/driver.rs` hands on, and
+  `names::forget` in `moqui-core` `watch/names.rs`): that nobody is heard, or hears, over a border, from the very turn of a crossing; that a page has a word on its
+  own line alone; that a line's address takes nothing of a call's; and that nothing of who talked is kept
+  ([Comms, Call media](../docs/security/Attack-Surface-Comms.md#call-media)).
 - **Built after the reading too:** a room's call walked into (mr-moqui `b70787f38`, `c0dfe8ade`, `cbd8b7068`, `4a893138e`, `bace90324`, `6f914261f`): who `get#RoomCalls` and the
   push `roomCall` tell of a call (`Calls.js` `roomCalls` and `sendRoomCall`, two forms of one rule), that a quiet start writes of nobody
   else, that a link of the room which leads into its call makes nobody its host and lets no guest in unasked (`linkCall`, `straightIn`),

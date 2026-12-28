@@ -1395,7 +1395,7 @@ A notification to users, by topic. Each setter returns the builder.
 | `directOnly(flag)` | Only the named users and group receive it: a user subscribed to every message of the topic (`NotificationTopicUser.allNotifications`, set in Tools) does not. For a notice whose content is its recipients' alone, such as a confidential record's; no argument is `true` |
 | `message(message)` | The message, a map or its JSON text |
 | `title(title)` | The title, a template expanded with the message map when sent: `${...}` in it runs as script, so put values in the message and name them (`"Order ${orderId} approved"`), never concatenate a value into the text |
-| `link(link)` | The link, a URL taken as written (not expanded, unlike the topic's `linkTemplate`): build it from encoded values. It is then the only one; without it each recipient gets one of the topic's, below |
+| `link(link)` | The link, a URL taken as written (not expanded, unlike the topic's `linkTemplate`): build it from encoded values. It is then the only one; without it each recipient gets one of the topic's, below. An array of links, for a record that several apps have a page for, gives each recipient the first they may open |
 | `type(type)` | `info`, `success`, `warning` or `danger` |
 | `showAlert(flag)`, `alertNoAutoHide(flag)` | Whether the client shows an alert, and one that stays |
 | `persistOnSend(flag)` | Whether the send saves the notification |
@@ -1407,7 +1407,7 @@ A notification to users, by topic. Each setter returns the builder.
 | `send(persist)` | Sends it; returns the builder. Inside a transaction the saved notification is written in that transaction (a find there sees it, a rollback takes it away, and a write that fails marks it rollback-only), and the socket message, email and push go out only when it commits, none if it rolls back |
 | `getTopic()` | The topic |
 | `getNotificationTopic()` | The `NotificationTopic` value of the topic, or null |
-| `getTitle()`, `getLink()` | As expanded by the last send (the first link, where the topic has more); null before |
+| `getTitle()`, `getLink()` | As expanded by the last send (the first link, where there are more); null before |
 | `getNotificationMessageId()` | The id of the saved notification, or null |
 | `getNotifyUserIds()` | The users it goes to |
 

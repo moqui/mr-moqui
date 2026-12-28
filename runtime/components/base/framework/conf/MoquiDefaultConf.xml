@@ -629,6 +629,8 @@
             once), and the proxy's claimed request slots of each second, for a provider's requestsPerSecond (each server's) -->
         <cache name="maps.provider.proxy" type="local" expire-time-live="30" max-elements="5000" value-type="String"/>
         <cache name="maps.provider.slots" type="local" expire-time-live="5" max-elements="20000" value-type="String"/>
+        <!-- idempotent single-shot model gateway answers (org.moqui.llm.ModelGatewayServices.call#Model) -->
+        <cache name="llm.gateway.idempotency" type="local" expire-time-live="86400" max-elements="5000" value-type="String"/>
     </cache-list>
     <!-- sample-ratio: the share of traces whose spans below the request or job root are kept, decided from the trace id.
         At 0 the trace of an error or a slow root is kept (the tail rule); 1 keeps every span.
@@ -681,9 +683,50 @@
         <operations record="default" max-names="500">
             <operation service="org\.moqui\..*" record="false"/>
         </operations>
+        <!-- The regression detector (docs/tools/Monitoring.md, Regressions and incidents): the server metrics' windows
+             and thresholds, and the client metrics', each compared per subject (a task, crashes, frustration, a search
+             scope) with its own min-samples. -->
+        <regressions enabled="true" window-minutes="60" watch-hours="24" lookback-hours="24" historical-offset-hours="24"
+                min-samples="200" min-coverage="0.8" alpha="0.01" rate-delta="0.01" latency-ratio="1.5"
+                critical-rate="0.10" critical-ratio="3" resolve-minutes="30" incident-severity="major"
+                client-window-hours="24" client-watch-hours="168" completion-min-samples="50" completion-drop="0.05"
+                crash-min-samples="20" crash-min-senders="3" crash-ratio="2" cost-min-samples="50" cost-ratio="1.2"
+                frustration-min-samples="20" frustration-min-senders="5" frustration-ratio="2"
+                zero-result-min-samples="20" zero-result-ratio="2"/>
         <!-- Browser telemetry (off unless enabled): replay-user-bytes-per-hour holds the replay bytes one user sends an
              hour, whatever replay ids the page picks. -->
         <browser replay-user-bytes-per-hour="52428800"/>
+        <!-- Client telemetry (docs/tools/Monitoring.md, Client events), off by default: the events clients may send
+             and the attributes each keeps. A component declares its own events here in its MoquiConf.xml. -->
+        <client level="off" user-may-lower="true" session-id="false" attempt-timeout-seconds="600" small-group="5"
+                max-string="64" semconv-version="1.40.0">
+            <event name="app.crash" level="crash" attributes="exception.type"/>
+            <event name="device.anr" level="crash" attributes="thread.name"/>
+            <event name="app.jank" level="error" attributes="app.jank.frame_count,app.jank.period,app.jank.threshold"/>
+            <event name="app.widget.click" level="interaction" attributes="app.widget.id,app.screen.name"/>
+            <event name="session.start" level="interaction" attributes="session.id,session.previous_id"/>
+            <event name="session.end" level="interaction" attributes="session.id,session.previous_id"/>
+            <event name="browser.user_action.click" level="interaction" attributes="moqui.ui.control,moqui.screen.path"/>
+            <event name="moqui.user_action.frustration" level="interaction"
+                    attributes="moqui.frustration.type,moqui.ui.control,moqui.screen.path"
+                    enums="moqui.frustration.type=rage|dead|error"/>
+            <event name="moqui.form.submit" level="interaction"
+                    attributes="moqui.form.name,moqui.input.count,moqui.input.fields_changed,moqui.form.outcome"/>
+            <event name="moqui.form.validation" level="interaction"
+                    attributes="moqui.form.name,moqui.form.field,moqui.validation.rule"/>
+            <event name="moqui.form.abandon" level="interaction"
+                    attributes="moqui.form.name,moqui.input.count,moqui.attempt.elapsed_ms"/>
+            <event name="moqui.search" level="interaction"
+                    attributes="moqui.search.scope,moqui.search.results,moqui.search.partial"
+                    enums="moqui.search.results=0|1|2-10|11-100|&gt;100"/>
+            <event name="moqui.demand.tap" level="interaction" attributes="moqui.demand.id"/>
+            <event name="moqui.undo" level="interaction" attributes="moqui.undo.of"/>
+            <event name="moqui.export" level="interaction" attributes="moqui.export.format,moqui.screen.path"/>
+            <event name="moqui.telemetry.deletion_request" level="crash" attributes="moqui.deletion.id"/>
+        </client>
+        <!-- The cases business dataset (docs/tools/Monitoring.md, Cases), off by default: the statusId changes of each
+             case entity, from its audit log. A component adds its own case entities in its MoquiConf.xml. -->
+        <cases enabled="false"/>
         <!-- The OTLP receiver, each request authorized by an ingest key: enabled serves /v1/traces, /v1/logs, /v1/metrics,
              /v1/annotations and /v1/recovery, grpc-enabled its gRPC services on the HTTPS listener and on the gRPC
              listener's own port. Both are read on each request, so they switch while the server runs (System > Conf >
@@ -869,9 +912,12 @@
                 turns it off. timeout: milliseconds with nothing from the client before the socket closes. rooms: whether people
                 see each other in the places a component has (its conf's socket-room, docs/tools/Comms.md "Rooms"), with the most
                 places open on this server, the most pages in one, the longest frame of a page and the positions of a page taken
-                in a second. -->
+                in a second. room-voices: whether those in a zone the component gives a sound may talk to each other; there are no
+                voices without call media (media-server), nor beside another live member of a cluster. With the most people with
+                a voice line in one such space, and the most lines of this server, which do not count among its calls. -->
             <endpoint path="/notws" class="org.moqui.impl.webapp.NotificationEndpoint" timeout="3600000" enabled="true"
-                    rooms="true" rooms-open="200" room-people="200" room-frame-bytes="512" room-moves-per-second="10"/>
+                    rooms="true" rooms-open="200" room-people="200" room-frame-bytes="512" room-moves-per-second="10"
+                    room-voices="true" room-voice-people="50" room-voice-lines="100"/>
             <!-- The browser terminal: the terminal client on the /termws WebSocket, opened from the account menu's Terminal
                 UI (/qapps/Terminal) by any signed in user; enabled="false" turns the socket and the menu item off. -->
             <endpoint path="/termws" enabled="true"/>
@@ -1243,6 +1289,11 @@
         <!-- the theme composition adapter's budgets (ec.resource.theme, docs/ui/Themes.md); an operator may lower
             any of them here, e.g. <theme-limits max-sections="50" page-time-ms="2000"/> -->
 
+        <!-- server-side object storage profiles (org.moqui.storage.ObjectStoreServices): declare named local
+            (file:///path) or S3 / S3-compatible (s3://bucket?region=...&endpoint=...) profiles in runtime conf or
+            through moqui_conf__resource_facade__object_store__<NAME>__* environment variables; access-key and
+            secret-key stay server-side only -->
+
         <script-runner extension=".xml" class="org.moqui.impl.context.runner.XmlActionsScriptRunner"/>
         <script-runner extension=".js" engine="javascript"/>
     </resource-facade>
@@ -1474,7 +1525,7 @@
             <alias name="fast" model="local-qwen"/>
             <alias name="default" feature="assist"/>
         </gateway> -->
-        <gateway enabled="false" require-client="true" timeout-seconds="300"/>
+        <gateway enabled="false" require-client="true" timeout-seconds="300" client-url=""/>
         <!-- The Assist drawer's composer extras and memory (docs/ai/Assist.md "The calls of 13.14"): the files a message may
             carry, the audio of a dictation (through a model bound to the transcribe feature), the browser's speech API
             when no model is bound (off: it sends the audio to the browser's vendor), the longest inline text action, and

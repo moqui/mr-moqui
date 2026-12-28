@@ -297,6 +297,9 @@ pub struct FileReport {
     /// is, so the page bar, which reads the list's own keys, is never drawn and the rows past the first page cannot be
     /// reached. A failure.
     pub page_keys: Vec<(u32, String)>,
+    /// Declared actions and panels that are not valid ([`moqui_core::screen::ext::problems`]): the load logs each and leaves
+    /// it out, so the item is never shown. A failure.
+    pub ext_items: Vec<(u32, String)>,
     /// Attributes the XSD does not define on their element (`<container condition>`), which the renderers ignore: the
     /// schema.unknown-attribute warning of `moqui check`. A warning, not a failure, as every schema finding is: the XSD
     /// may lag what the framework reads.
@@ -425,7 +428,12 @@ impl ScreenLintReport {
                     file.path.display()
                 ));
             }
-            for (line, detail) in file.transition_reads.iter().chain(&file.page_keys) {
+            for (line, detail) in file
+                .transition_reads
+                .iter()
+                .chain(&file.page_keys)
+                .chain(&file.ext_items)
+            {
                 out.push(format!("{}:{line} {detail}", file.path.display()));
             }
             for (line, error) in file.generated_errors.iter().chain(&file.template_errors) {
@@ -823,6 +831,10 @@ fn scan_screen_text(
     scan_plain_screen_links(&root, &mut file);
     scan_transition_reads(&root, &mut file);
     scan_page_keys(&root, &mut file);
+    file.ext_items = moqui_core::screen::ext::problems(&root)
+        .into_iter()
+        .map(|(line, problem)| (line, format!("{problem}; the screen leaves it out")))
+        .collect();
     scan_form_field_names(&root, &mut file);
     file.written_defaults = crate::form_defaults::written_defaults(&root);
     file.form_contradictions = crate::form_defaults::contradictions(&root);

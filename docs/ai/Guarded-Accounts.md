@@ -18,7 +18,7 @@ The code is one file, `crates/moqui-core/src/user/models.rs`. Everything that wo
   `AgentAudit`, `AgentWatchAll`, `LlmGatewayUse`, `A2aServerUse`, `McpServerUse`), so there is no Assist, no MCP or A2A
   server and no gateway for them;
 - no run starts for them on any surface, and one under way ends at its next step;
-- no text service or `ec.llm` call, embedding of a text of theirs, image, video, speech to text or reading aloud is made
+- no text service, `ec.llm` call or `call#Model` of the [gateway's service](Gateway.md#from-a-services-script), embedding of a text of theirs, image, video, speech to text or reading aloud is made
   for them;
 - they decide no agent's request in a chat room, and `!assist` in chat does nothing for them.
 
@@ -36,6 +36,9 @@ function `agents_allowed_around`, which now allows none.
   agent or presenter joins one that it, or a member of the call's room, is in. When it joins, the captions, the transcript and
   the agents of the call stop before its sound comes in, and the other users in it are told why (a guest or a phone is
   not). They do not start again by themselves when it leaves.
+- **Voices in a place** ([Comms](../tools/Comms.md#voices-in-a-place)), as in the streets of a 3D town. They reach no model and are not recorded or
+  written down, and everybody in the same space hears them, strangers too. Whether a guarded account may be there is for the component whose place
+  it is to say: the framework asks nothing of it. IronStone THREE keeps guarded accounts out of its town.
 - **What it said.** A voice note it recorded, a voicemail it left from its own phone here, and the recording of a call it was
   in are not turned into text, whoever asks and whichever job runs (`transcribe#Audio` `speakerUserIdList`), and no summary is
   made of such a call. This goes with the sound: a voice note that somebody forwards is still that of who recorded it

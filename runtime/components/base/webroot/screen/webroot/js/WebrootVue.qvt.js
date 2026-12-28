@@ -13334,11 +13334,11 @@
         data() { return { failedImage: "" }; },
         computed: {
             shownPresence() { return this.presence || (this.userId && moqui.chat ? moqui.chat.presenceOf(this.userId) : ""); },
-            // an image given on the component, else the theme's face-image URL for user-id (none: the initials)
+            // an image given on the component, else the theme's face-image URL for user-id (none: the initials), for what the page is of
             resolvedImage() {
-                if (this.image) return this.image;
+                if (this.image) return moqui.withPageParameters(this.image);
                 const config = (typeof qvt !== "undefined" && qvt && qvt.config) || moqui.config || {};
-                return moqui.avatar.imageUrl(this.userId, config.avatarUrl);
+                return moqui.withPageParameters(moqui.avatar.imageUrl(this.userId, config.avatarUrl));
             },
             showImage() { return !!this.resolvedImage && this.failedImage !== this.resolvedImage; },
             initials() { return moqui.avatar.initials(this.name); },

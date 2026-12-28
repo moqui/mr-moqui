@@ -223,7 +223,9 @@ along with this software (see the LICENSE.md file). If not, see
             (docs/tools/Comms.md, Rooms). Registered in a component's conf (screen-facade shell-providers) and asked by the
             notification socket when a page joins and again every 35 seconds: 60 seconds after the last good answer the page is
             out. Unlike the other providers of a conf it runs as the user with authorization on. Of the others there nothing is
-            asked: a zone the answer gives as full shows this user everyone shown in it. No trace is kept of a call, and all it
+            asked: a zone the answer gives as full shows this user everyone shown in it. Nor is anything asked of the account: the service
+            itself decides about people from outside (EXTERNAL_USER), guarded accounts (GUARDED_ACCOUNT, such as a child's) and who is
+            here only for a household, whom it lets see, and with a sound hear, everybody there. No trace is kept of a call, and all it
             logs is at debug, as it is of a person and a place.</description>
         <in-parameters>
             <parameter name="place" required="true"><description>The whole name, {provider}/{name}</description></parameter>
@@ -237,12 +239,14 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="sees"><description>all: they see the others also when not shown</description></parameter>
             <parameter name="figure" type="Map"><description>How they look, given to the others' pages as it is: 1024 bytes at
                 most</description></parameter>
-            <parameter name="status"><description>available (the default), away, busy or call</description></parameter>
+            <parameter name="status"><description>available (the default), away, busy or call; a user from outside is told nobody's</description></parameter>
             <parameter name="bounds" type="List"><description>[x0, z0, x1, z1] in metres; a position outside is not
                 taken</description></parameter>
-            <parameter name="zones" type="List"><description>Each {id, boxes: [[x0, z0, x1, z1]], sees, enters}: sees is how this user
+            <parameter name="zones" type="List"><description>Each {id, boxes: [[x0, z0, x1, z1]], sees, enters, sound}: sees is how this user
                 sees those in it (full, veiled: that somebody is there and nothing else, or none), enters whether they may
-                be in it. The first zone with a position in it counts; one in no zone is not taken.</description></parameter>
+                be in it. The first zone with a position in it counts; one in no zone is not taken. sound, 1 to 100 characters, lets those in it talk to each
+                other, as one space with every zone of the place that has the same: anybody who may enter it, sees it full and is
+                shown may hear all who speak there, however far away. Without it nobody is heard in the zone.</description></parameter>
             <parameter name="says" type="Map"><description>By word, {crosses, text, seconds}: crosses tells those who see the zone
                 veiled that it was said, by nobody; text lets it carry up to 80 characters; seconds is the least time between two
                 of one person. The words wave, nod, shrug, point, follow, unfollow, knock and bell need no entry.</description></parameter>

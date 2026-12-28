@@ -63,6 +63,9 @@ These have such a name and hold no person's content: `AgentSkill.body`, `EmailTe
 `DbFormFieldEntOpts.text`, `TransferItem.resultText`; `GeoPoint.latitude`, `GeoPoint.longitude`, `OverturePlace.latitude`, `OverturePlace.longitude`,
 `OvertureAddress.latitude`, `OvertureAddress.longitude` (places of a map; whose place a `GeoPoint` is, the application's record says).
 
+Where people stand in a place, who has a voice line there and what is said over it ([Comms, Voices in a place](../tools/Comms.md#voices-in-a-place)) is
+Restricted too and in no field: it is in the server's memory while it lasts, and in no log, span or statistic.
+
 ## Goals
 
 What each class should get, for the framework and the applications built on it. MR Moqui is a volunteer-driven open source
@@ -100,6 +103,7 @@ deployer who has a period to keep to turns it on in System › Operations › Jo
 | | Mail, voicemail | `purge_OldContent_daily` `mailDays` and `voicemailDays`, off; until then whoever has the mailbox deletes |
 | **Confidential** | Conversations with agents, self audits | `llm-facade/retention`, `llm-facade/self-audit@days` |
 | | Telemetry, with addresses and user ids | The `retention-days` settings of `telemetry` |
+| | What users do in pages and apps (`telemetry/client@level`, `off` by default): tasks tried, forms, controls and screens by their names in the app, counts of keys and presses, searches by their scope, with the user and visit; never what was typed or searched | `telemetry@span-retention-days` and `telemetry@log-retention-days` (7) |
 | | Visits | `purge_Visit_daily` `daysToKeep`, off |
 | | Sign-ins, refused uses and files, authorization changes, vault events | `purge_AccessRecords_daily`, off |
 | | Incidents, runs of syncs and loads, looks at conversations, deployments | `purge_EventRecords_daily`, off |

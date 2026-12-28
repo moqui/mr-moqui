@@ -267,7 +267,11 @@ along with this software (see the LICENSE.md file). If not, see
                 the release is under watch-hours old, else the same version historical-offset-hours earlier. Error rate
                 (5xx), p95 request latency and the operation rollback rate are compared; too few samples give no
                 verdict, and gaps or lost telemetry mark a verdict degraded, never healthy. A regression at
-                incident-severity opens or joins the service's incident.</xs:documentation></xs:annotation>
+                incident-severity opens or joins the service's incident. Each client version with attempts or client
+                events in the last client-window-hours is compared too, per subject (a task, crashes, frustration, a
+                search scope): completion, crash_rate, cost_p50, frustration_rate and zero_result_rate, each with its
+                min-samples; its regressions open or join the service's client incident (source client).
+                </xs:documentation></xs:annotation>
             <xs:attribute name="enabled" type="boolean"><xs:annotation><xs:documentation>false stops the detector. Default true.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="window-minutes" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>The candidate window. Default 60.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="watch-hours" type="xs:decimal"><xs:annotation><xs:documentation>How long after a release its version is compared with the previous version. Default 24.</xs:documentation></xs:annotation></xs:attribute>
@@ -284,6 +288,20 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="incident-severity"><xs:annotation><xs:documentation>The least severity of a regression
                 that opens an incident: major (the default) or critical.</xs:documentation></xs:annotation>
                 <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="major"/><xs:enumeration value="critical"/></xs:restriction></xs:simpleType></xs:attribute>
+            <xs:attribute name="client-window-hours" type="xs:decimal"><xs:annotation><xs:documentation>A client version's candidate window, and the window before its release the version before is read over. Default 24.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="client-watch-hours" type="xs:decimal"><xs:annotation><xs:documentation>How long after its release (its marker, else when its records were first seen) a client version is compared with the version before. Default 168.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="completion-min-samples" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>Attempts at a task each side needs for a completion verdict. Default 50.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="completion-drop" type="xs:decimal"><xs:annotation><xs:documentation>The least fall of a task's completion (ok attempts over attempts) that is a regression; 0.05 is five points. Default 0.05.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="crash-min-samples" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>Active sender-days each side needs for a crash_rate verdict. Default 20.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="crash-min-senders" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>The senders of app.crash or device.anr the candidate needs for a crash regression. Default 3.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="crash-ratio" type="xs:decimal"><xs:annotation><xs:documentation>The least ratio of crashes per active sender-day that is a regression. Default 2.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="cost-min-samples" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>Ok attempts at a task each side needs for a cost_p50 verdict. Default 50.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="cost-ratio" type="xs:decimal"><xs:annotation><xs:documentation>The least ratio of the median time of ok attempts that is a regression. Default 1.2.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="frustration-min-samples" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>Active sender-days each side needs for a frustration_rate verdict. Default 20.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="frustration-min-senders" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>The senders of frustration events the candidate needs for a frustration regression. Default 5.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="frustration-ratio" type="xs:decimal"><xs:annotation><xs:documentation>The least ratio of frustration events per active sender-day that is a regression. Default 2.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="zero-result-min-samples" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>Searches of a scope each side needs for a zero_result_rate verdict. Default 20.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="zero-result-ratio" type="xs:decimal"><xs:annotation><xs:documentation>The least ratio of the share of searches with no result that is a regression. Default 2.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType></xs:element>
         <xs:element name="recovery" minOccurs="0"><xs:complexType>
             <xs:annotation><xs:documentation>Recovery (plans/archive/Monitoring.md, Later: Recovery): for an open incident, the
@@ -396,6 +414,91 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="replay-unmask-selector" type="xs:string"><xs:annotation><xs:documentation>A CSS
                 selector whose text is recorded as is (menus and labels, say); all other text and every input is
                 masked.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType></xs:element>
+        <xs:element name="client" minOccurs="0"><xs:complexType>
+            <xs:annotation><xs:documentation>Client telemetry (docs/tools/Monitoring.md, Client events): the events
+                browsers, apps and other clients may send as OTel log records with an EventName, over /rum/logs or an
+                ingest key's /v1/logs, and their attempt spans (moqui.attempt). A record whose event is not declared
+                here, or whose level is above the sender's, is refused; an attribute not declared for its event, an
+                enum value not in its list, and a text value that looks like an e-mail address, phone number, card
+                number, IBAN, IP address, a run of 9 or more digits or is longer than max-string are dropped. Each
+                refusal is counted on /metrics (client_events_refused by reason, client_attributes_dropped). A
+                moqui.telemetry.deletion_request event deletes the records sent with its moqui.deletion.id and
+                refuses later records with that token for 7 days. Read on each batch.</xs:documentation></xs:annotation>
+            <xs:sequence>
+                <xs:element name="event" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
+                    <xs:annotation><xs:documentation>One event a client may send. A component declares its own in its
+                        MoquiConf.xml, named in its own namespace. An ingest key's event in the namespace (the first
+                        name segment) of a declared event must be declared; a browser's must always be.
+                    </xs:documentation></xs:annotation>
+                    <xs:attribute name="name" type="xs:string" use="required"/>
+                    <xs:attribute name="level" use="required"><xs:annotation><xs:documentation>The lowest level that
+                        sends it: crash, error or interaction.</xs:documentation></xs:annotation>
+                        <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="crash"/>
+                            <xs:enumeration value="error"/><xs:enumeration value="interaction"/></xs:restriction>
+                        </xs:simpleType></xs:attribute>
+                    <xs:attribute name="attributes" type="xs:string"><xs:annotation><xs:documentation>Comma-separated
+                        attribute names the event keeps; every other is dropped. Empty keeps none.
+                    </xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="enums" type="xs:string"><xs:annotation><xs:documentation>The values an
+                        attribute may take, as name=value|value, separated by semicolons
+                        (moqui.frustration.type=rage|dead|error). A value not in the list is dropped.
+                    </xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="max-per-minute" type="xs:positiveInteger"><xs:annotation><xs:documentation>
+                        The records of this event one sender (an ingest key, or a user and visit) may send a minute;
+                        more are refused. No limit when empty.</xs:documentation></xs:annotation></xs:attribute>
+                </xs:complexType></xs:element>
+            </xs:sequence>
+            <xs:attribute name="level" default="off"><xs:annotation><xs:documentation>The ceiling of what clients
+                collect on this instance: off (nothing), crash (crashes and hangs), error (and errors and failed
+                attempts) or interaction (and attempts, form, search and frustration events). Default off. A user's
+                preference telemetry.client.level may lower it, never raise it; get#BrowserSettings answers the
+                result.</xs:documentation></xs:annotation>
+                <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="off"/>
+                    <xs:enumeration value="crash"/><xs:enumeration value="error"/>
+                    <xs:enumeration value="interaction"/></xs:restriction></xs:simpleType></xs:attribute>
+            <xs:attribute name="user-may-lower" type="boolean" default="true"><xs:annotation><xs:documentation>Whether
+                a user's preference telemetry.client.level lowers their level. Default true.</xs:documentation>
+            </xs:annotation></xs:attribute>
+            <xs:attribute name="session-id" type="boolean" default="false"><xs:annotation><xs:documentation>Whether a
+                client sends a random session.id, rotated after 30 minutes idle or 4 hours and never kept across
+                restarts, on its attempts. Default false: a client sends none. The server writes the user and the visit on
+                what a signed-in browser sends, whatever this says.</xs:documentation>
+            </xs:annotation></xs:attribute>
+            <xs:attribute name="attempt-timeout-seconds" type="xs:positiveInteger" default="600"><xs:annotation>
+                <xs:documentation>Seconds after which a client ends an open attempt with outcome timeout. Default
+                600.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="small-group" type="xs:positiveInteger" default="5"><xs:annotation><xs:documentation>
+                The fewest records a group of the shipped client datasets (experience-*) shows; a smaller one is
+                suppressed. It counts records, not people: several may be one person's. Default 5.
+            </xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-string" type="xs:positiveInteger" default="64"><xs:annotation><xs:documentation>
+                The longest text attribute value, in characters, a client record keeps. Default 64.
+            </xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="semconv-version" type="xs:string" default="1.40.0"><xs:annotation><xs:documentation>
+                The OTel semantic conventions version the declared events follow, which clients send as
+                telemetry.schema_url. Default 1.40.0.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType></xs:element>
+        <xs:element name="cases" minOccurs="0"><xs:complexType>
+            <xs:annotation><xs:documentation>The cases business dataset (docs/tools/Monitoring.md, Cases): each statusId
+                change of a case entity, from its EntityAuditLog rows, with the wait since its previous change, whether
+                the case was in the new status before (loop), whether StatusFlowTransition allows it, and the primary
+                user group of who made it (never the user). Indexed by index#BusinessDataset of the cases dataset, and
+                read only once that dataset is admitted. A component adds its own case entities in its
+                MoquiConf.xml.</xs:documentation></xs:annotation>
+            <xs:sequence>
+                <xs:element name="case" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
+                    <xs:annotation><xs:documentation>One entity whose statusId changes are a case's steps. Its
+                        statusId must be audited (enable-audit-log on the field).</xs:documentation></xs:annotation>
+                    <xs:attribute name="entity" type="xs:string" use="required"/>
+                    <xs:attribute name="key" type="xs:string" use="required"><xs:annotation><xs:documentation>The
+                        entity's primary key field, whose value is the case id (EntityAuditLog.pkPrimaryValue).
+                    </xs:documentation></xs:annotation></xs:attribute>
+                </xs:complexType></xs:element>
+            </xs:sequence>
+            <xs:attribute name="enabled" type="boolean" default="false"><xs:annotation><xs:documentation>Whether the
+                cases dataset is indexed. Default false: the history stays in the instance and no case event is
+                indexed until an administrator turns it on.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType></xs:element></xs:sequence>
         <xs:attribute name="enabled" type="boolean"/>
         <xs:attribute name="sample-ratio" type="xs:string"><xs:annotation><xs:documentation>The share of traces, 0 to
@@ -807,6 +910,15 @@ along with this software (see the LICENSE.md file). If not, see
                             /notws: the longest room frame of a page; a longer one is not taken.</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="room-moves-per-second" type="xs:positiveInteger" default="10"><xs:annotation><xs:documentation>
                             /notws: the positions of one page taken in a second.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="room-voices" type="boolean" default="true"><xs:annotation><xs:documentation>
+                            /notws: whether the people of a place talk to each other in the zones its component gives a sound;
+                            false silences everyone at once. There are none without call media (media-server) on this
+                            server, nor beside another live member of a cluster.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="room-voice-people" type="xs:positiveInteger" default="50"><xs:annotation><xs:documentation>
+                            /notws: the most pages with a voice line in one space.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="room-voice-lines" type="xs:positiveInteger" default="100"><xs:annotation><xs:documentation>
+                            /notws: the most voice lines of this server. They do not count among its
+                            calls.</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="enabled" type="switch" default="true"><xs:annotation><xs:documentation>
                             true, false, or dev: on only on a dev instance (the default of /agentws, plans/agent-code/14-Security.md
                             section 1); empty is the endpoint's own default. Any other value is logged as an error and
@@ -1583,6 +1695,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <xs:attribute name="apart" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>true reads an Office file, a workbook, mail, an archive, a SQLite file or a picture in a process of its own, started for that file and ended with it, held to a time and 1.5 GB of memory and on Linux to no file of the server and no connection. false reads it in the server's process. A mobile app can start no process and always does the latter.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="object-store"/>
             </xs:sequence>
             <xs:attribute name="xml-actions-template-location" type="xs:string"/>
             <xs:attribute name="xsl-fo-handler-factory" type="xs:string"><xs:annotation><xs:documentation>
@@ -1660,6 +1773,24 @@ along with this software (see the LICENSE.md file). If not, see
                     be cached in the "resource.script${extension}.location" cache.
                 </xs:documentation></xs:annotation>
             </xs:attribute>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="object-store">
+        <xs:annotation><xs:documentation>A named server-side object storage profile used by
+            org.moqui.storage.ObjectStoreServices: a local directory (file:///path) or an S3 / S3-compatible bucket
+            (s3://bucket?region=...&amp;endpoint=...). Credentials stay server-side only and are never returned to callers
+            or scripts. No Java counterpart.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="name" type="xs:string" use="required"><xs:annotation><xs:documentation>Unique profile name passed as storeName to ObjectStoreServices.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="url" type="xs:string"><xs:annotation><xs:documentation>Store location: file:///abs/dir for local filesystem storage, or s3://bucket[?region=...&amp;endpoint=...] for S3 / S3-compatible storage.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="region" type="xs:string"><xs:annotation><xs:documentation>Optional S3 region overriding the URL query parameter (default us-east-1).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="endpoint" type="xs:string"><xs:annotation><xs:documentation>Optional S3-compatible http(s) endpoint overriding the URL query parameter.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="prefix" type="xs:string"><xs:annotation><xs:documentation>Optional key prefix applied server-side to isolate this profile within a shared bucket.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="access-key" type="xs:string"><xs:annotation><xs:documentation>S3 access key ID (secret; never exposed to scripts or service callers).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="secret-key" type="xs:string"><xs:annotation><xs:documentation>S3 secret access key (secret; never exposed to scripts or service callers).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="allow-private-network" type="boolean" default="false"><xs:annotation><xs:documentation>Allow an S3-compatible endpoint on loopback or private LAN addresses (link-local and cloud metadata addresses remain refused).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-read-bytes" type="non-neg-int-expandable" default="16777216"><xs:annotation><xs:documentation>Maximum bytes returned by a single get#ObjectRange call (default 16 MiB).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-part-bytes" type="non-neg-int-expandable" default="67108864"><xs:annotation><xs:documentation>Maximum bytes accepted by a single put#Object or put#MultipartPart call (default 64 MiB).</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 
@@ -2430,6 +2561,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="require-client" type="boolean-expandable" default="true"/>
                 <xs:attribute name="timeout-seconds" type="non-neg-int-expandable" default="300"><xs:annotation><xs:documentation>
                     Seconds a call may take in all (was timeout).</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="client-url" type="xs:string"><xs:annotation><xs:documentation>
+                    The gateway that a service's script asks with org.moqui.llm.ModelGatewayServices, to its /llm/v1, this
+                    server's own or another (https://models.example.com/llm/v1). It may be an internal address. Empty, the
+                    default: a call names its gatewayBaseUrl.</xs:documentation></xs:annotation></xs:attribute>
             </xs:complexType></xs:element>
             <xs:element name="assist" minOccurs="0"><xs:complexType>
                 <xs:annotation><xs:documentation>The Assist drawer's composer extras and memory (docs/ai/Assist.md): the

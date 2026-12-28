@@ -955,6 +955,10 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="permission" type="xs:string"><xs:annotation><xs:documentation>A user permission
             (UserPermission) the item needs: it is left out for a user without it. A display gate only, for an action every
             user of the screen would see and most would be refused: the target still checks access when called.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="app-root" type="xs:string"><xs:annotation><xs:documentation>The app roots the item is for, by
+            their names under the apps root, separated by commas (Comms,BasicComms): under another app's mount of the same screen it
+            is left out. Not given, it is shown under every mount. A display gate only: the target still checks access when
+            called.</xs:documentation></xs:annotation></xs:attribute>
     </xs:attributeGroup>
     <xs:element name="ext-action"><xs:annotation><xs:documentation>
         An action another app adds to this screen's items (plans/archive/Comms-Framework.md §3.3): a .qvue screen renders the actions of

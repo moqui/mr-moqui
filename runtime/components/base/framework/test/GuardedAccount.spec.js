@@ -2,7 +2,7 @@
 // into a room it is in and one that was there is silent (find#AgentHiddenRooms); a call it joins loses its captions,
 // transcript and voice agent and gets none while it is in it; and what it said, in a voice note (also one somebody forwards), a
 // voicemail or a recorded call (also one merged into another), is not turned into text, whoever asks and by the waiting job
-// either. The same people without the permission have all of it. Its own use of a model,
+// either. The same people without the permission have all of it. Its own use of a model but by the gateway's service,
 // embeddings and the agents' answer in the room are in crates/moqui-llm members_tests.rs, and the grant's reading in
 // crates/moqui-core user/models_tests.rs. The media node is a row, so no audio goes anywhere.
 // Run: ./moq test framework --spec GuardedAccount
@@ -277,6 +277,23 @@ feature("no agent comes into a room with a guarded account, and one that was the
         withSam == "guardedMember"
         after == null
     }
+})
+
+feature("the model gateway's service makes no call for a guarded account, and does for the others", {
+    when() {
+        guard(true)
+        const ask = userId => as(userId, "org.moqui.llm.ModelGatewayServices.call#Model", {
+            alias: "guarded-spec", messages: [{role: "user", content: "Hello"}],
+            // nothing listens there: a call that is made says so
+            gatewayBaseUrl: "http://127.0.0.1:1/llm/v1", timeoutMs: 1000
+        }).errors
+        return {sam: ask(SAM), bob: ask(BOB)}
+    },
+    then({sam, bob}) {
+        sam.includes("MODEL_REFUSED")
+        bob.includes("MODEL_UNAVAILABLE")
+    },
+    cleanup() { guard(false) }
 })
 
 feature("a call a guarded account joins loses its captions, transcript and voice agent, and has none while they are in it", {

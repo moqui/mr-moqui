@@ -1590,7 +1590,7 @@ fn a_column_chooser_leaves_out_a_field_its_hide_hides() {
                 <field name="extra"><default-field title="Offered field"><display/></default-field></field>
                 <field name="rate" hide="1 == 1"><default-field title="Hidden rate"><display/></default-field></field>
                 <field name="unitCost"><default-field title=""><display/></default-field></field>
-                <form-list-column><field-ref name="name"/></form-list-column>
+                <form-list-column><field-ref name="name"/><field-ref name="rate"/></form-list-column>
             </form-list>
         </widgets></screen>"#
     );
@@ -1600,6 +1600,8 @@ fn a_column_chooser_leaves_out_a_field_its_hide_hides() {
         assert!(!body.contains("Hidden rate"), "{mode}: {body}");
     }
     let doc = document(&render_in("column-chooser", "tui", &xml));
+    // nor does the header of a column it shares with others say its title
+    assert_eq!(list_named(&doc, "Cols")["columns"][0]["title"], "Name", "{doc}");
     let columns = &list_named(&doc, "Cols")["selectColumns"];
     assert_eq!(
         columns["hidden"],

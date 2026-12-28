@@ -2,9 +2,9 @@
 
 What the MR Moqui desktop and mobile apps keep, and what they send where. The apps are clients of an MR Moqui server
 that you, or your organization, choose and sign in to: what that server keeps and does is its operator's, under their
-own policy. The apps send nothing about you to the project that makes them, and they have no analytics or crash
-reporting of their own; the one request they make of the project's side is the release check below, which carries
-nothing of you.
+own policy. The apps send nothing about you to the project that makes them; the one request they make of the project's
+side is the release check below, which carries nothing of you. The Android app has no crash or use reporting unless who
+built it gave it a key for that ([Reports of crashes and use](#reports-of-crashes-and-use)).
 
 ## Both apps
 
@@ -77,6 +77,10 @@ nothing of you.
   you are shown there, your browser or app sends where in it you stand, while that page is open, and the others there see it with
   your name and what the app shows of you. It is a spot in the app's place, not where you are in the world. While you are not shown
   you see nobody else there either, unless the app says otherwise. Your server passes it on and keeps none of it.
+  Where such a place lets people talk, your voice goes to your server and from there to the others in the same part of it, only while
+  you have the microphone on. **Anybody there can hear you, however far away they stand**: distance only turns a voice down
+  on the listener's side. Your server records nothing and keeps nothing of who talked or when, but it cannot keep a listener from
+  recording. A relay (TURN) server elsewhere, where your server's operator chose one, may note your network address and the times.
 - **Photos and videos.** Only those you take or pick to send, sent to your server; a photo or video taken in the app
   is kept in the app's cache, not in your gallery, and cleared at its next start.
 - **The release check.** Once a day while the app runs, and at a start after a day away, the app asks the project's
@@ -129,6 +133,19 @@ nothing of you.
 - **No backup.** The app's data is not in Android's cloud backup. A phone with no screen lock lets whoever holds it
   open your accounts in the app, which tells you so, and a shared-device sign-in needs one. The passphrases of your
   chats' offline store open only while the phone is unlocked.
+
+### Reports of crashes and use
+
+An Android app built with a key for it can report its crashes, the times it stopped answering and its slow frames, and at the
+highest level the repeated or unanswered taps on its own (native) buttons, each named by the button's identifier in the app. A
+build with no such key reports nothing. Your server's operator sets the level (off, crashes, errors, or use too), and you can
+lower yours or turn it off where they let you; the app takes a change up when it next comes to the front. A report has the
+app's version, Android's major version, the time and the technical trace of the fault. It has no name or account, nothing you
+typed, no text of a screen and not the phone's model. It goes to your server, or to a receiver whoever built the app chose,
+which keep it for a time their operator sets. The app keeps no copy of what was not sent once reporting is off.
+
+The pages your server shows in the app are your server's own: whether they report their errors and how they are used to it is your
+server's setting, as in any browser.
 
 ## The desktop app
 

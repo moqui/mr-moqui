@@ -113,6 +113,8 @@ class MainActivity : TauriActivity() {
     ScreenSecurity.attach(this)
     networkWatch.register(applicationContext)
     SiteSignIn.appStarted()
+    // the shell's own telemetry at the server's level: read after the first frame, started off the main thread
+    Measure.start(this)
     // the native code's library and context, then push (FCM, when the build has Firebase)
     Native.work {
       Native.ensure(applicationContext)
@@ -215,6 +217,8 @@ class MainActivity : TauriActivity() {
     ContactsSync.askHeld(this)
     askForCallsOnce()
     tellForceStopOnce()
+    // the telemetry level again: it may have changed while the app was away
+    Native.work { Measure.refresh(application) }
   }
 
   override fun onPause() {
@@ -312,6 +316,7 @@ class MainActivity : TauriActivity() {
   /** A tap in the page, told before the page has it: the one file it may save then needs no question ([DownloadQuestion]). */
   override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
     if (tapWatch.taps(event.actionMasked, event.x, event.y, LocationRules.obscured(event.flags))) Native.pageTappedSafe()
+    Measure.touched(this, event)
     return super.dispatchTouchEvent(event)
   }
 

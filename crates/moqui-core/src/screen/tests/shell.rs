@@ -1296,9 +1296,10 @@ fn the_board_and_status_bar_transitions_answer_only_a_user() {
 }
 
 /// An ext item with a `permission` is listed only for a user who holds it, beside one with none, which every user of the
-/// screen gets (DC-UI-044: a Chat action the user would be refused is not offered).
+/// screen gets (DC-UI-044: a Chat action the user would be refused is not offered), and one with an `app-root` list only under
+/// the app roots it names.
 #[test]
-fn an_ext_item_with_a_permission_is_listed_only_for_a_user_who_holds_it() {
+fn an_ext_item_is_listed_for_a_user_who_holds_its_permission_and_under_its_app_roots() {
     let dir = tree("ext-permission");
     let webroot = std::fs::read_to_string(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/webroot/screen/webroot.xml"),
@@ -1320,6 +1321,8 @@ fn an_ext_item_with_a_permission_is_listed_only_for_a_user_who_holds_it() {
             <transition name="make"><default-response url="."/></transition>
             <ext-action name="test.everyone" slot="row-actions" sequence="1" label="Everyone" transition="make"/>
             <ext-action name="test.gated" slot="row-actions" sequence="2" label="Gated" transition="make" permission="TEST_EXT_GATED"/>
+            <ext-action name="test.here" slot="row-actions" sequence="3" label="Here" transition="make" app-root="other,open"/>
+            <ext-action name="test.elsewhere" slot="row-actions" sequence="4" label="Elsewhere" transition="make" app-root="other"/>
             <widgets/></screen>"#,
     )
     .unwrap();
@@ -1346,10 +1349,13 @@ fn an_ext_item_with_a_permission_is_listed_only_for_a_user_who_holds_it() {
     let root = root_of(&dir);
     let (status, plain) = get(&world, &root, Some("plain"), "/extItems/apps/open/Detail", &[]);
     assert_eq!(status, 200, "{plain}");
-    assert_eq!(names(&plain["actions"], "name"), ["test.everyone"]);
+    assert_eq!(names(&plain["actions"], "name"), ["test.everyone", "test.here"]);
     let (status, grouped) = get(&world, &root, Some("grouped"), "/extItems/apps/open/Detail", &[]);
     assert_eq!(status, 200, "{grouped}");
-    assert_eq!(names(&grouped["actions"], "name"), ["test.everyone", "test.gated"]);
+    assert_eq!(
+        names(&grouped["actions"], "name"),
+        ["test.everyone", "test.gated", "test.here"]
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -1208,8 +1208,8 @@ along with this software (see the LICENSE.md file). If not, see
             linkTemplate, in the order of sequenceNum, each recipient of a message gets the first link they may open, in the
             toast, the email, the push, the digest and the lists, and the first of all when they may open none. A component
             adds its own page of the record by a row of its own, with a topicLinkId of its name, and leaves the topic's
-            linkTemplate to the component that has the topic. A link given with the message is the only one it
-            has.</description>
+            linkTemplate to the component that has the topic. A message sent with links of its own has only
+            those.</description>
         <field name="topic" type="text-medium" is-pk="true"/>
         <field name="topicLinkId" type="id" is-pk="true"/>
         <field name="sequenceNum" type="number-integer"/>
@@ -1284,8 +1284,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sentDate" type="date-time"/>
         <field name="viewedDate" type="date-time"/>
         <field name="emailMessageId" type="id"/>
-        <field name="linkText" type="text-long"><description>The user's link, when it is not the message's: a later link of
-            the topic (NotificationTopicLink), the first they could open when the message was sent</description></field>
+        <field name="linkText" type="text-long"><description>The user's link, when it is not the message's: a later one of
+            its own links or of the topic's (NotificationTopicLink), the first they could open when the message was sent</description></field>
         <field name="digestDate" type="date-time"><description>When the notification went out in the user's daily digest
             email (send#NotificationDigests); a notification goes in one digest at most</description></field>
         <relationship type="one" related="moqui.security.user.NotificationMessage" short-alias="notification"/>

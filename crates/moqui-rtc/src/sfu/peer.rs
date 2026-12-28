@@ -32,10 +32,11 @@ use str0m::media::{
 };
 use str0m::{Event, IceConnectionState, Input, Output, Rtc, RtcError};
 
-use super::relay::{Relay, RelayMessage, RelayTrack};
+use super::relay::{tagged, Relay, RelayMessage, RelayTrack};
 use super::{Layer, LegKey, PeerId, Proto, SfuConfig, SfuError, SfuEvent, SfuOutput, Source, Transmit};
 use crate::allowance::Allowance;
 use crate::tap::Kind;
+use crate::voices::ice_name;
 
 /// A keyframe is asked of a publisher's layer at most this often.
 const KEYFRAME_INTERVAL: Duration = Duration::from_millis(500);
@@ -258,10 +259,13 @@ pub(super) struct Peer {
     pub relay: Option<Relay>,
     /// What is left of the datagrams it may send ([`SfuConfig::leg_packets_per_second`]).
     pub allowance: Allowance,
+    /// The name of its ICE session at this end, which its checks carry.
+    pub ice_name: String,
 }
 
 impl Peer {
-    pub fn new(id: PeerId, key: LegKey, generation: u64, rtc: Rtc, now: Instant) -> Self {
+    pub fn new(id: PeerId, key: LegKey, generation: u64, mut rtc: Rtc, now: Instant) -> Self {
+        let ice_name = ice_name(&mut rtc);
         Peer {
             id,
             key,
@@ -286,6 +290,7 @@ impl Peer {
             loudness: HashMap::new(),
             relay: None,
             allowance: Allowance::default(),
+            ice_name,
         }
     }
 
@@ -441,6 +446,12 @@ impl Peer {
         }
     }
 
+    /// Ends the leg: it is removed as the SFU next polls it.
+    pub fn end(&mut self, why: &str) {
+        tracing::warn!("call {} leg {}: disconnected: {why}", self.key.room, self.key.leg);
+        self.rtc.disconnect();
+    }
+
     /// An error of the peer's media ends its leg, but for a payload that is not what its codec says: str0m has taken it
     /// off its queue, so that packet alone is lost and the leg goes on.
     fn failed(&mut self, e: &RtcError) {
@@ -477,7 +488,10 @@ impl Peer {
                     proto: Proto::from_protocol(t.proto),
                     source: t.source,
                     destination: t.destination,
-                    contents: t.contents.into(),
+                    contents: match &self.relay {
+                        Some(relay) => tagged(relay.link, &t.contents),
+                        None => t.contents.into(),
+                    },
                 })),
                 Ok(Output::Event(e)) => self.handle_event(e, config, now, out, propagated),
                 // an ended leg is seen as the loop starts again
@@ -1137,6 +1151,7 @@ impl Peer {
                     .sdp_api()
                     .accept_answer(pending, answer)
                     .map_err(|e| SfuError::BadSdp(e.to_string()))?;
+                self.ice_name = ice_name(&mut self.rtc);
                 for o in &mut self.tracks_out {
                     if let OutState::Negotiating(m) = o.state {
                         o.state = OutState::Open(m);
@@ -1163,6 +1178,7 @@ impl Peer {
             .sdp_api()
             .accept_offer(offer)
             .map_err(|e| SfuError::BadSdp(e.to_string()))?;
+        self.ice_name = ice_name(&mut self.rtc);
         for o in &mut self.tracks_out {
             match o.state {
                 OutState::Negotiating(_) => o.state = OutState::ToOpen,

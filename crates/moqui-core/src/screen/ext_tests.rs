@@ -49,6 +49,7 @@ fn items_parse_with_one_target_and_sort_by_sequence() {
             <ext-action name="bad.none" slot="x"/>
             <ext-action name="bad.abs" slot="x" screen="component://x/screen/A.xml"/>
             <ext-action name="bad.cond" slot="x" screen="A" condition="a || b"/>
+            <ext-action name="bad.roots" slot="x" screen="A" app-root="Comms,"/>
             <ext-panel name="p.card" slot="room-panel" screen="RecordCard" target="page"/>
             <ext-panel name="bad.panel" slot="room-panel" transition="x"/>
         </screen>"#,
@@ -95,6 +96,34 @@ fn an_extension_replaces_an_item_by_name_and_adds_new_ones() {
             ("c".into(), String::new(), String::new())
         ]
     );
+}
+
+#[test]
+fn an_item_with_app_roots_is_for_their_mounts_only() {
+    let screen = node(
+        r#"<screen><ext-action name="every" slot="s" screen="One"/>
+            <ext-action name="some" slot="s" screen="One" app-root="Comms, BasicComms"/>
+            <ext-panel name="empty" slot="s" screen="One" app-root=""/><ext-panel name="path" slot="s" screen="One" app-root="apps/Comms"/></screen>"#,
+    );
+    let items = of(&screen, "test");
+    let shown = |app_root: Option<&str>| -> Vec<String> {
+        items
+            .actions
+            .iter()
+            .filter(|item| shown_under(item, app_root))
+            .map(|item| item.name.clone())
+            .collect()
+    };
+    for mount in ["Comms", "BasicComms"] {
+        assert_eq!(shown(Some(mount)), ["every", "some"]);
+    }
+    assert_eq!(shown(Some("HomeComms")), ["every"]);
+    // a path under no app root
+    assert_eq!(shown(None), ["every"]);
+    assert!(items.panels.is_empty());
+    let problems = problems(&screen);
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(problems[0].1.contains("ext-panel empty: app-root"), "{problems:?}");
 }
 
 #[test]

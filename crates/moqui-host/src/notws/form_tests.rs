@@ -56,6 +56,7 @@ impl Server {
             tx,
             overflow: tokio::sync::Notify::new(),
             latest: super::super::room::Latest::default(),
+            voice: super::super::room::OfSlot::default(),
         });
         super::super::register(&slot);
         let page = Page {

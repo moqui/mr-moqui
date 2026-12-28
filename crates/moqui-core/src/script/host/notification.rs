@@ -15,7 +15,7 @@
 //! `ec.makeNotificationMessage()`: Java's `NotificationMessage` builder, backed by [`crate::notify::NotificationMessage`].
 //! Each setter changes the builder and returns it. `reason`, `record`, `actorUserId` and `appName` are not in Java: the
 //! IronStone notification fields (`NotificationMessage.reasonEnumId`, `recordEntityName`, `recordId`, `actorUserId`,
-//! `appName`). Nor is `directOnly` (`NotificationMessage::direct_only`): the named users and group alone.
+//! `appName`), and an array for `link`. Nor is `directOnly` (`NotificationMessage::direct_only`): the named users and group alone.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -215,10 +215,11 @@ fn title(call: &mut Call<'_>) -> Result<Ret, HostError> {
     })
 }
 
+/// `link(url)`, or `link(urls)` with an array: each recipient gets the first they may open.
 fn link(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    let link = text_of(call, 0);
+    let links = super::host_texts(call.value_or_null(0));
     changed(call, |message| {
-        message.link(link);
+        message.links(links);
     })
 }
 
