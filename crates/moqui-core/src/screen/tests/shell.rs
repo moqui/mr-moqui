@@ -160,6 +160,12 @@ const SERVICES: &str = r#"<services>
             offer = kind == 'offered' && ec.user.username == 'plain' && ec.artifactExecution.getStackNameString().includes('Apps/Open.xml')
         ]]></script></actions>
     </service>
+    <service verb="offer" noun="Opener" authenticate="false">
+        <description>a file-opener's condition, asked with its name as kind</description>
+        <in-parameters><parameter name="kind"/></in-parameters>
+        <out-parameters><parameter name="offer" type="Boolean"/></out-parameters>
+        <actions><script>offer = kind == 'note' &amp;&amp; ec.user.username == 'plain'</script></actions>
+    </service>
     <service verb="offer" noun="Down" authenticate="false">
         <in-parameters><parameter name="kind"/></in-parameters>
         <out-parameters><parameter name="offer" type="Boolean"/></out-parameters>
@@ -228,7 +234,7 @@ const SERVICES: &str = r#"<services>
 </services>"#;
 
 /// [`ROOT`] and an apps root with: `open`, which everyone may view, with a menu three deep and every kind of provider;
-/// `secret`, for the ADMIN group, with a palette source; `broken`, which does not parse; `needs`, which takes a parameter;
+/// `secret`, for the ADMIN group, with a palette source; `broken`, which does not parse; `needs`, which needs a parameter;
 /// and `hidden`, out of the menu. `open` mounts a `Chatter` panel (a `.qvue` one, as BOSS's apps mount `Shared/Chatter`)
 /// and no `RecordFiles`. The services are under `service/test`.
 fn tree(name: &str) -> PathBuf {
@@ -290,6 +296,12 @@ fn tree(name: &str) -> PathBuf {
                     <key keys="g s" label="Secret" screen="secret"/>
                 </keymap>
                 <account-menu-item label="Preferences" icon="sym_o_tune" screen="open/List"/>
+                <file-opener name="note" label="Make a note" icon="sym_o_note" screen="open/QuickNote" extensions="MD, .txt,"
+                        dialog="true" condition-service="test.Shell.offer#Opener" sequence="20"/>
+                <file-opener name="list" label="Open in the list" screen="open/List?view=all" extensions="csv" sequence="10"/>
+                <file-opener name="secret" label="Secret" screen="secret" extensions="csv"/>
+                <file-opener name="failing" label="Failing" screen="open/List" extensions="csv" condition-service="test.Shell.offer#Down"/>
+                <file-opener name="nothing" label="For no file" screen="open/List" extensions=" "/>
                 <inbox-source name="open.one" service="test.Shell.get#InboxOne" sequence="20"/>
                 <inbox-source name="open.down" service="test.Shell.get#InboxDown" sequence="10"/>
                 <inbox-source name="open.nameless" service=""/>
@@ -354,7 +366,7 @@ fn tree(name: &str) -> PathBuf {
     );
     write(
         "Apps/Needs.xml",
-        r#"<screen require-authentication="false"><parameter name="needId"/><widgets/></screen>"#,
+        r#"<screen require-authentication="false"><parameter name="needId" required="true"/><widgets/></screen>"#,
     );
     write("Apps/Hidden.xml", &plain("Hidden"));
     write("service/test/Shell.xml", SERVICES);
@@ -567,7 +579,7 @@ fn shell_data_lists_the_apps_the_user_may_open_with_their_menus_providers_theme_
         get(&world, &root, Some("plain"), "/shellData", &[])
     });
     assert_eq!(status, 200, "{data}");
-    // the app list's set and order: secret needs ADMIN, broken does not parse, needs takes a parameter, hidden is not in the menu
+    // the app list's set and order: secret needs ADMIN, broken does not parse, needs needs a parameter, hidden is not in the menu
     assert_eq!(names(&data["apps"], "name"), ["open"], "{data}");
     let open = &data["apps"][0];
     assert_eq!(open["title"], "Open App");
@@ -651,6 +663,17 @@ fn shell_data_lists_the_apps_the_user_may_open_with_their_menus_providers_theme_
         providers["accountMenuItems"],
         json!([{"label": "Preferences", "icon": "sym_o_tune", "url": "/qapps/open/List", "sequence": null}])
     );
+    // the file openers: one whose screen the user may not open, one whose condition fails and one for no file are left out
+    assert_eq!(
+        providers["fileOpeners"],
+        json!([
+            {"name": "list", "label": "Open in the list", "icon": null, "url": "/qapps/open/List?view=all", "extensions": ["csv"],
+                "dialog": false, "sequence": 10},
+            {"name": "note", "label": "Make a note", "icon": "sym_o_note", "url": "/qapps/open/QuickNote", "extensions": ["md", "txt"],
+                "dialog": true, "sequence": 20}
+        ]),
+        "{data}"
+    );
     // the theme values of DEFAULT_QUASAR: a screen the user may not open is null, a subscreen name is as written
     assert_eq!(
         data["shell"],
@@ -682,6 +705,11 @@ fn shell_data_lists_the_apps_the_user_may_open_with_their_menus_providers_theme_
         "{text}"
     );
     assert!(text.contains("shell-providers has no element frobnicate"), "{text}");
+    assert!(
+        text.contains("a file-opener needs a name, a label, a screen and extensions; skipped")
+            && text.contains("the condition service test.Shell.offer#Down of file-opener failing failed"),
+        "{text}"
+    );
 
     // ADMIN may open the secret app, and the providers and theme values that open it
     let (_, admin) = get(&world, &root, Some("admin"), "/shellData", &[]);
@@ -689,6 +717,11 @@ fn shell_data_lists_the_apps_the_user_may_open_with_their_menus_providers_theme_
     assert_eq!(
         names(&admin["apps"][0]["providers"]["quickCreate"], "kind"),
         ["secret", "task", "note", "activity"]
+    );
+    // a condition that answers false leaves its opener out
+    assert_eq!(
+        names(&admin["apps"][0]["providers"]["fileOpeners"], "name"),
+        ["secret", "list"]
     );
     assert_eq!(
         admin["apps"][0]["providers"]["keymaps"][0]["keys"][2]["url"],
@@ -1088,7 +1121,7 @@ fn shell_counts_come_from_the_service_of_the_users_qapps_theme_and_a_failing_one
     let world = world(&dir);
     let ctx = world.factory.new_context();
     let _entered = ctx.enter();
-    let counts = |user: &str| crate::service::shell::shell_counts(user).map(Value::Map);
+    let counts = |user: &str| crate::service::shell::shell_counts(user).theme.map(Value::Map);
     // DEFAULT_QUASAR without a theme of the user's; a user's own; none without the theme value
     assert_eq!(
         counts("plain").map(|value| moqui_lib::json::to_json(&value)),
@@ -1188,9 +1221,12 @@ fn the_shell_counts_transition_answers_the_counts_of_the_current_user() {
     assert_eq!(status, 401);
     let (status, answer) = get(&world, &root, Some("plain"), "/shellCounts", &[]);
     assert_eq!(status, 200, "{answer}");
-    assert_eq!(answer, json!({"counts": {"today": 3, "chat": 1, "user": "plain"}}));
+    assert_eq!(
+        answer,
+        json!({"counts": {"today": 3, "chat": 1, "user": "plain"}, "suites": {}})
+    );
     let (_, answer) = get(&world, &root, Some("other"), "/shellCounts", &[]);
-    assert_eq!(answer, json!({"counts": {"other": true}}));
+    assert_eq!(answer, json!({"counts": {"other": true}, "suites": {}}));
     {
         let ctx = world.factory.new_context();
         let _entered = ctx.enter();
@@ -1207,7 +1243,11 @@ fn the_shell_counts_transition_answers_the_counts_of_the_current_user() {
     }
     let (status, answer) = get(&world, &root, Some("admin"), "/shellCounts", &[]);
     assert_eq!(status, 200, "{answer}");
-    assert_eq!(answer, json!({"counts": null}), "no counts service in the theme");
+    assert_eq!(
+        answer,
+        json!({"counts": null, "suites": {}}),
+        "no counts service in the theme"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1360,7 +1400,7 @@ fn the_counts_service_runs_for_the_current_user_without_service_authorization_in
     let expected = json!({"zone": "America/Chicago", "locale": "de", "user": "zoned"});
     let (status, answer) = get(&world, &root, Some("zoned"), "/shellCounts", &[]);
     assert_eq!(status, 200, "{answer}");
-    assert_eq!(answer, json!({"counts": expected}));
+    assert_eq!(answer, json!({"counts": expected, "suites": {}}));
     let (status, data) = get(&world, &root, Some("zoned"), "/shellData", &[]);
     assert_eq!(status, 200, "{data}");
     assert_eq!(data["counts"], expected, "{data}");
@@ -2536,6 +2576,18 @@ fn a_quick_create_with_a_condition_is_offered_only_where_its_service_says_so_and
         text.contains("the condition service test.Shell.offer#NoSuchCondition of quick-create missing failed"),
         "{text}"
     );
+    let (_, openers) = get(
+        &world,
+        &root,
+        Some("plain"),
+        "/shellProviders",
+        &[("kind", "fileOpeners")],
+    );
+    assert_eq!(
+        names(&openers["first"]["apps"][0]["providers"]["fileOpeners"], "name"),
+        ["list", "note"],
+        "{openers}"
+    );
     // the shell providers read for the tray answer the same
     let (_, providers) = get(
         &world,
@@ -2735,8 +2787,13 @@ fn a_providers_authorization_toggles_end_with_its_call() {
 
     // a provider that panics: its app's frame is popped and the caller's authorization is back
     let stack = ctx.artifact_stack_names();
+    let open = crate::screen::shell::ProviderApp {
+        location,
+        requires_authentication: true,
+        ..Default::default()
+    };
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        crate::screen::shell::run_in_app(&location, true, || -> Result<(), crate::context::Error> {
+        crate::screen::shell::run_in_app(&open, &Default::default(), || -> Result<(), crate::context::Error> {
             ctx.script_disable_authz();
             panic!("a provider that panics");
         })

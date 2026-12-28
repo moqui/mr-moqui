@@ -49,6 +49,12 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 - Dev AIDE: [workspace and collaboration](ui-review-dev-aide-workspace.md) and
   [artifact authoring](ui-review-dev-aide-authoring.md), including the guided terminal editors.
 
+**Files and documents**
+- [File-Opening](archive/File-Opening.md), built and archived 2026-12-28: every file type Assist can read opens in an editor or importer
+  that can hold it, from Files, mail and Knowledge attachments: documents become wiki pages, workbooks and CSV open in CalcGrid, and
+  archives, messages and SQLite files get viewers. Its [lane designs](archive/File-Opening-Lanes.md) have the detail. What is left is in
+  Future-Plans and Testing-Needed.
+
 **Phase 13: LLM, A2A and Assist**
 - [Document Reading](archive/Document-Reading.md) and the [legacy format review](archive/Document-Legacy-Review.md)
   are archived. See [Assist](../docs/ai/Assist.md#reading-documents) for selecting files and checking citations,

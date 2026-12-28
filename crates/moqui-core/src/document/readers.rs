@@ -36,7 +36,12 @@ pub(super) fn kind_of(name: &str, mime: &str, bytes: &[u8]) -> Result<(String, S
     } else if bytes.starts_with(b"SQLite format 3\0") {
         "sqlite"
     } else if bytes.starts_with(b"\xd0\xcf\x11\xe0") {
-        return Err("unsupportedFormat");
+        let package = matches!(ext.as_str(), "docx" | "xlsx" | "xlsm" | "xlsb" | "pptx");
+        return Err(if package && holds_encrypted_package(bytes) {
+            "encrypted"
+        } else {
+            "unsupportedFormat"
+        });
     } else if bytes.starts_with(b"PK\x03\x04") && ext.is_empty() {
         "zip"
     } else if ext.is_empty() {
@@ -54,6 +59,14 @@ pub(super) fn kind_of(name: &str, mime: &str, bytes: &[u8]) -> Result<(String, S
         ext.as_str()
     };
     Ok((kind.to_owned(), mime))
+}
+
+/// Whether an OLE file is a protected Office file: its directory, of entries of 128 bytes that each begin with a name in
+/// UTF-16, has the stream with the package. An older format has none.
+fn holds_encrypted_package(bytes: &[u8]) -> bool {
+    let name: Vec<u8> = "EncryptedPackage\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let (entries, _) = bytes.as_chunks::<128>();
+    entries.iter().any(|entry| entry.starts_with(&name))
 }
 
 pub(super) fn parse(name: &str, mime: &str, bytes: &[u8], doc: &mut Document) -> Result<()> {
@@ -137,40 +150,8 @@ pub(super) fn parse(name: &str, mime: &str, bytes: &[u8], doc: &mut Document) ->
         "png" | "jpg" | "jpeg" | "gif" | "tiff" | "tif" | "bmp" | "webp" | "heif" | "heic" => image(doc, bytes),
         _ if mime.starts_with("image/") => image(doc, bytes),
         _ if mime.starts_with("audio/") || mime.starts_with("video/") => Err("needsTranscript"),
-        _ if matches!(
-            kind,
-            "txt"
-                | "md"
-                | "markdown"
-                | "log"
-                | "csv"
-                | "tsv"
-                | "xml"
-                | "json"
-                | "html"
-                | "htm"
-                | "yaml"
-                | "yml"
-                | "edi"
-                | "x12"
-                | "edifact"
-                | "itrade"
-                | "rs"
-                | "py"
-                | "js"
-                | "java"
-                | "ts"
-                | "css"
-                | "sql"
-                | "toml"
-                | "jsonl"
-                | "sh"
-                | "qvue"
-                | "vue"
-                | "properties"
-                | "adoc"
-                | "ini"
-        ) || moqui_lib::resource::is_text_content_type(&mime)
+        _ if moqui_lib::resource::TEXT_EXTENSIONS.contains(&kind)
+            || moqui_lib::resource::is_text_content_type(&mime)
             || mime == "application/csv"
             || mime == "application/x-yaml" =>
         {

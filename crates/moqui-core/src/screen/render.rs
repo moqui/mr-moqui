@@ -249,6 +249,12 @@ impl ScreenRender {
         let owned = (!ExecutionContext::is_entered()).then(|| self.factory.new_context());
         let _entered = owned.as_ref().map(ExecutionContext::enter);
         let _tarpit = (!self.tarpit).then(TarpitOff::new);
+        // what the path's always-actions set for the user (the organizations its entity filters hold them to) ends with a
+        // render within other work, which goes on as it was; a screen test's own render is a request, whose test reads it
+        let is_within = owned.is_none() && !(self.as_request && active_depth() == 0);
+        let _user = is_within
+            .then(|| ExecutionContext::with_current(ExecutionContext::keep_user_context))
+            .flatten();
         let mut request = WebRequest::new(self.method.clone(), self.path.clone());
         for (name, value) in &self.headers {
             request.set_header(name.clone(), value.clone());
@@ -993,6 +999,13 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
         return Ok(());
     }
 
+    let _suite = super::suites::enter_page(&info, Some(job.request));
+    // what the page the request is of was opened for, where the request does not say it itself (root_parameters.rs)
+    web::set_page_parameters(super::root_parameters::named_in(job.request));
+    let filled = super::root_parameters::filled(job, &info);
+    let with_page = filled.as_ref().map(|parameters| Job { parameters, ..*job });
+    let job = with_page.as_ref().unwrap_or(job);
+
     // Parameters live in a context frame for the request, so nothing leaks into the next one.
     // `context` names the context itself, so a parameter of that name (GitHub's commit status field, which outside CI
     // posts) is not put there: it stays among the request's parameters, which a REST service and a transition's
@@ -1366,6 +1379,12 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
             }
         }
     }
+
+    // the terminal client keeps what the page was opened for, and names it in what it asks from there
+    if state.render_mode == "tui" {
+        super::root_parameters::tell(info);
+    }
+    super::root_parameters::note(info);
 
     // A screen that sets saveFilename makes the response a download.
     if let Some(filename) = script::context_value("saveFilename").map(|value| text_of(Some(&value))) {
@@ -2438,6 +2457,12 @@ fn run_transition_steps(
     // and its own frame below is only recorded and counted (BOSS ADM-UI-001). A screen granted without inheritance
     // answers its actions to whoever may view it.
     let screen_decides = transition.implicit == super::Implicit::Actions;
+    // a write that names two values of a page parameter runs nothing, not the always-actions, which would take one of them
+    let writes = !transition.read_only && runs_actions(transition);
+    if writes && super::root_parameters::write_differs(job, info) {
+        web::send_json_error(400, &super::root_parameters::open_again());
+        return Ok(Step::Sent);
+    }
     let mut frames = Frames::default();
     let mark = enter_path(info, state, &mut frames, screen_decides)?;
     let screen = Arc::clone(&info.target_screen);
@@ -2467,6 +2492,18 @@ fn run_transition_steps(
         Tarpit::Count,
     )?;
     frames.hit_detail(Some(&state.content_type), true);
+
+    // nor does one that names none of a page parameter its root wants named, or one the root did not take, now that the
+    // always-actions say so
+    if writes && !path_error_since(mark) && super::root_parameters::write_refused(job, info)? {
+        let refused = super::root_parameters::open_again();
+        ExecutionContext::with_current(|ec| ec.message().add_error(refused));
+        let response = transition
+            .error_response
+            .as_ref()
+            .unwrap_or(&transition.default_response);
+        return Ok(Step::Respond(response.clone()));
+    }
 
     set_all_parameters(info, transition)?;
     // After the path parameters and `from` values are in, it is too late to supply a required parameter.
@@ -2511,7 +2548,7 @@ fn run_transition_steps(
         }
         super::Implicit::FormSaveFind => {
             // The screen with only the saved find, which the render applies; else the screen as it was.
-            let shown = super::saved_finds::process_saved_find(&transition.screen_location)?;
+            let shown = super::saved_finds::process_saved_find(&transition.screen_location, info)?;
             let mut response = implicit_response(".");
             if let Some(id) = shown {
                 response.parameters.push(ParameterDef {
@@ -2519,6 +2556,7 @@ fn run_transition_steps(
                     required: false,
                     from: None,
                     value: Some(super::saved_finds::template_literal(&id)),
+                    required_on_write: None,
                 });
             }
             return Ok(Step::Respond(response));
@@ -3214,7 +3252,7 @@ fn validation_map(error: &crate::context::ValidationError) -> BTreeMap<String, S
 
 /// The request parameters of a failed submit ride the session so the form shows what was typed, but for secrets.
 fn save_error_parameters() {
-    user::session::set_error_parameters(web::parameters());
+    user::session::set_error_parameters(kept_parameters());
 }
 
 /// The request's parameters kept for the session's next request (`save-parameters`), but those of a request another
@@ -3223,7 +3261,15 @@ fn save_parameters() {
     if web::current_request().is_some_and(|request| web::get_write_refused(&request)) {
         return;
     }
-    user::session::save_parameters(web::parameters());
+    user::session::save_parameters(kept_parameters());
+}
+
+/// The request's parameters the session may keep: a page parameter is of the page that sent it, and the session's next
+/// request may be another tab's (root_parameters.rs).
+fn kept_parameters() -> impl Iterator<Item = (String, Value)> {
+    web::parameters()
+        .into_iter()
+        .filter(|(name, _)| !web::is_page_parameter(name))
 }
 
 pub(super) fn with_query(mut location: String, parameters: &BTreeMap<String, String>) -> String {

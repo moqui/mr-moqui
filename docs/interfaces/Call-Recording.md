@@ -235,7 +235,9 @@ logged.
 A call's transcript goes to Knowledge or Files, private to the one who saves it
 ([Machine-Learning](../../plans/archive/Machine-Learning.md) §2.9, D7, D8, D20, D36). The policy is
 `org.moqui.call.CallCaptionServices` (the live transcript, `CallCaptions.js`) and `org.moqui.call.CallTranscriptServices`
-(the document, the recording's and the file's jobs and the saves, `CallTranscripts.js`).
+(the document, the recording's and the file's jobs and the saves, `CallTranscripts.js`). A call that a
+[guarded account](../ai/Guarded-Accounts.md) was in has no transcript of its recording and no summary (`guardedInCall`); the
+recording itself is made and played as any.
 
 - **Kept live, for the hosts.** A host turns on Keep a transcript in the call (`start#CallTranscript`, the Transcript
   button's menu), or the call's room keeps one from its start (`ChatRoom.keepCallTranscript`, `set#RoomCallTranscript`

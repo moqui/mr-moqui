@@ -67,10 +67,23 @@ fn row_boundaries_and_visible_text() {
         Err("invalidRange")
     );
     assert_eq!(ask("old.xls", b"OLE", json!({})), Err("unsupportedFormat"));
-    assert_eq!(
-        read("x", "", "".as_bytes(), &json!({}), Arc::new(|| true)).unwrap_err(),
-        "canceled"
-    );
+    // below the places for readers, which the tests beside this one take
+    let stopped = decode("x", "", b"", &json!({}), Arc::new(|| true));
+    assert_eq!(stopped.err(), Some("canceled"));
+}
+
+/// Every name a person may edit as text is read as text, but for those with a reader of their own.
+#[test]
+fn every_editable_text_name_is_read() {
+    for ext in moqui_lib::resource::TEXT_EXTENSIONS {
+        let own = matches!(*ext, "ics" | "vcf" | "edi" | "x12" | "edifact" | "itrade");
+        if !own {
+            let result = ask(&format!("a.{ext}"), b"<p>visible</p>", json!({}));
+            assert!(result.unwrap().to_string().contains("visible"), "{ext}");
+        }
+        assert!(ask(&format!("a.{ext}"), b"\0binary", json!({})).is_err(), "{ext}");
+    }
+    assert_eq!(ask("a.unknown", b"visible", json!({})), Err("unsupportedFormat"));
 }
 
 #[test]

@@ -4,7 +4,7 @@
 // takeBack#CalcEdit (crates/moqui-calc/src/room_takeback.rs). Every access is the services'.
 const CALC = "org.moqui.calc.CalcServices."
 const {denied, refused} = ec.resource.script("component://framework/service/org/moqui/Refusals.js")
-const {offers} = ec.resource.script("component://tools/template/CalcGrid.js")
+const {offers, noDocuments} = ec.resource.script("component://tools/template/CalcGrid.js")
 const {readersOf} = ec.resource.script("component://framework/service/org/moqui/report/DefinitionReaders.js")
 
 const list = value => Array.from(value || [])
@@ -330,6 +330,8 @@ function takeBack(roomId, inverse) {
 
 // ===== saving =====
 function owned(room) {
+    const none = noDocuments()
+    if (none) throw refused(none.errors)
     if (!room.definitionId) return null
     const definition = ec.service.sync().name("org.moqui.report.ReportServices.get#Definition").parameters({definitionId: room.definitionId}).call()?.definition
     if (ec.message.hasError() || !definition) { ec.message.clearErrors(); throw refused("The document could not be read") }

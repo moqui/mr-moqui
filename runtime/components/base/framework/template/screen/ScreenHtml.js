@@ -1137,6 +1137,12 @@
 
         // ---- forms ----
 
+        // What the app's page was opened for, as the end of a url that has a parameter before it (a saved find's).
+        const pageQuery = () => {
+            const params = sri.getScreenUrlInstance().getPageParameterMap();
+            return Object.keys(params).map((key) => "&" + encodeURIComponent(key) + "=" + encodeURIComponent(params[key])).join("");
+        };
+
         const hiddenInput = (name, value, form) => "<input" + A({ type: "hidden", name, value, form: form || null }) + ">";
 
         // fieldNames: the form's fields, as the node arrives bare, without its children.
@@ -1162,13 +1168,12 @@
                 const stamp = sri.getNamedValuePlain("lastUpdatedStamp", n);
                 if (stamp) out += hiddenInput("lastUpdatedStamp", stamp);
             }
-            if (at(n, "pass-through-parameters") === "true") {
-                const params = sri.getScreenUrlInstance().getPassThroughParameterMap();
-                Object.keys(params).forEach((key) => {
-                    // a parameter the form has a field for is posted by the field, not twice
-                    if (!(fieldNames || []).includes(key)) out += hiddenInput(key, params[key] === null || params[key] === undefined ? "" : params[key]);
-                });
-            }
+            // what the app's page was opened for goes with every form (docs/ui/Qvt-Client.md, Page parameters)
+            const params = Object.assign(url.getPageParameterMap(), at(n, "pass-through-parameters") === "true" ? sri.getScreenUrlInstance().getPassThroughParameterMap() : null);
+            Object.keys(params).forEach((key) => {
+                // a parameter the form has a field for is posted by the field, not twice
+                if (!(fieldNames || []).includes(key)) out += hiddenInput(key, params[key] === null || params[key] === undefined ? "" : params[key]);
+            });
             out += "<fieldset" + A({ disabled: url.getDisableLink() ? true : null }) + ">";
             // A form the user may not submit says why its fields are disabled.
             if (url.getDisableLink()) out += '<p class="text-muted" role="note">' + e(L("You do not have permission to submit this form, so its fields are read-only.")) + "</p>";
@@ -1279,10 +1284,10 @@
                     const base = sri.getScreenUrlInstance().url.split("?")[0];
                     out += "<select" + A({ class: "saved-find", id: formId + "_QuickSavedFind", "data-saved-finds": true, "aria-label": L("Saved Finds") }) +
                         "><option" + A({ value: "", disabled: true, selected: !finds.some((find) => find.formListFind.formListFindId === active) ? true : null }) + ">" + e(L("Saved Finds")) + "</option>" +
-                        "<option" + A({ value: "_clear", "data-url": base + "?formListFindId=_clear" }) + ">" + e(L("Clear Current Find")) + "</option>";
+                        "<option" + A({ value: "_clear", "data-url": base + "?formListFindId=_clear" + pageQuery() }) + ">" + e(L("Clear Current Find")) + "</option>";
                     finds.forEach((find) => {
                         const id = find.formListFind.formListFindId;
-                        out += "<option" + A({ value: id, "data-url": base + "?formListFindId=" + encodeURIComponent(id), selected: id === active ? true : null }) + ">" + e(find.description || id) + "</option>";
+                        out += "<option" + A({ value: id, "data-url": base + "?formListFindId=" + encodeURIComponent(id) + pageQuery(), selected: id === active ? true : null }) + ">" + e(find.description || id) + "</option>";
                     });
                     out += "</select>";
                 }
@@ -1338,12 +1343,20 @@
             w(out + "</nav></th></tr>\n");
         };
 
-        const hiddenParams = (n) => sri.getFormHiddenParameters(n);
+        // What every form of a list posts: what the app's page was opened for, but for the names in own (the fields that post
+        // it themselves), and the list's hidden parameters.
+        const hiddenParams = (n, own) => {
+            const out = sri.getScreenUrlInstance().getPageParameterMap();
+            (own || []).forEach((name) => { delete out[name]; });
+            return Object.assign(out, sri.getFormHiddenParameters(n));
+        };
+        const inputsOf = (map) => Object.keys(map).map((key) => hiddenInput(key, map[key])).join("");
+        const namesOf = (fields, part) => (fields || []).filter((f) => f[part]).map((f) => f.name);
 
         const findDialog = (n, cols, cfg) => {
             const formId = cfg.formId;
             const savedFinds = cfg.savedFinds;
-            const hiddenMap = hiddenParams(n);
+            const hiddenMap = hiddenParams(n, namesOf(cfg.summaryFields || cols.flat(), "find"));
             let out = '<dialog id="' + e(formId) + '_hdialog" style="--w:800px"><header><h4>' + e(L("Find Options")) + '</h4><button type="button" class="close" data-close aria-label="Close">&times;</button></header><div class="body">';
             w(out);
             if (savedFinds) {
@@ -1362,7 +1375,7 @@
                     finds.forEach((find) => {
                         const id = find.formListFind.formListFindId;
                         const label = (find.description || id) + (id === defaultId ? " (" + L("Default") + ")" : "");
-                        w("<li" + A({ "data-active": id === activeId ? "" : null }) + "><a" + A({ href: base + "?formListFindId=" + encodeURIComponent(id) }) + ">" + e(label) + "</a>" +
+                        w("<li" + A({ "data-active": id === activeId ? "" : null }) + "><a" + A({ href: base + "?formListFindId=" + encodeURIComponent(id) + pageQuery() }) + ">" + e(label) + "</a>" +
                             "<form" + A({ method: "post", action: saveUrl }) + ">" + hiddenInput("moquiSessionToken", token()) + hiddenInput("formLocation", sri.getSavedFindFullLocation(at(n, "name"))) +
                             hiddenInput("formListFindId", id) + Object.keys(params).map((key) => hiddenInput(key, params[key])).join("") +
                             (find.isByUserId === "true" && Object.keys(params).length ? '<button type="submit" data-btn="default">' + e(L("Update to Current")) + "</button>" : "") +
@@ -1423,7 +1436,7 @@
                 '<li id="hidden"><div>' + e(L("Do Not Display")) + "</div>" + (notIn.length ? "<ul>" + notIn.map(item).join("") + "</ul>" : "<ul></ul>") + "</li>";
             cols.forEach((col, index) => { out += '<li id="column_' + index + '"><div>' + e(L("Column")) + " " + (index + 1) + "</div><ul>" + col.map(item).join("") + "</ul></li>"; });
             for (let i = cols.length; i < cols.length + 3; i++) out += '<li id="column_' + i + '"><div>' + e(L("Column")) + " " + (i + 1) + "</div><ul></ul></li>";
-            out += "</ul><form" + A({ id: formId + "_SelColsForm", method: "post", action: sri.buildUrl("formSelectColumns").url }) + ">" + hiddenInput("moquiSessionToken", token()) + hiddenInput("formLocation", at(n, "name")) +
+            out += "</ul><form" + A({ id: formId + "_SelColsForm", method: "post", action: sri.buildUrl("formSelectColumns").url }) + ">" + hiddenInput("moquiSessionToken", token()) + inputsOf(sri.getScreenUrlInstance().getPageParameterMap()) + hiddenInput("formLocation", at(n, "name")) +
                 '<input type="hidden" id="' + e(formId) + '_SelColsForm_columnsTree" name="columnsTree" value="">' +
                 '<button type="submit" name="SaveColumns" data-btn="primary">' + e(L("Save Columns")) + '</button> <button type="submit" name="ResetColumns" data-btn="primary">' + e(L("Reset to Default")) + "</button></form></div></dialog>\n";
             w(out);
@@ -1542,8 +1555,9 @@
             const visible = shown.map((col) => col.filter((f) => !f.sub)).filter((col) => col.length > 0);
             const subCols = shown.map((col) => col.filter((f) => f.sub)).filter((col) => col.length > 0);
             const listUrl = sri.makeUrlByType(at(n, "transition"), "transition", null, "false");
-            const hidden = hiddenParams(n);
-            const hiddenInputs = () => Object.keys(hidden).map((key) => hiddenInput(key, hidden[key])).join("");
+            // the rows' own forms: a field of the list may be what the page was opened for
+            const hidden = hiddenParams(n, (cfg.allFields || []).map((f) => f.name));
+            const hiddenInputs = () => inputsOf(hidden);
             const orderField = ec.context.get("orderByField");
             const orderInput = () => (orderField ? hiddenInput("orderByField", orderField) : "");
             st.multi = multi;
@@ -1572,7 +1586,7 @@
             }
             if (!skipStart) {
                 if (needHeaderForm && !cfg.headerDialog) {
-                    w("<form" + A({ name: cfg.headerFormId, id: cfg.headerFormId, method: "post", action: sri.getCurrentScreenUrl().url }) + ">" + hiddenInput("moquiSessionToken", token()) + orderInput() + hiddenInputs());
+                    w("<form" + A({ name: cfg.headerFormId, id: cfg.headerFormId, method: "post", action: sri.getCurrentScreenUrl().url }) + ">" + hiddenInput("moquiSessionToken", token()) + orderInput() + inputsOf(hiddenParams(n, namesOf(cfg.allFields, "find"))));
                     st.owner = cfg.headerFormId;
                     cfg.hiddenHeaderCells.forEach((cell) => cell());
                     st.owner = "";
@@ -1628,7 +1642,7 @@
                             if (text) summary += '<span class="filter"><strong>' + e(f.title()) + ":</strong> " + e(text) + "</span> ";
                         });
                         if (summary) {
-                            w(summary + "<form" + A({ method: "post", action: sri.getCurrentScreenUrl().url }) + ">" + hiddenInputs() +
+                            w(summary + "<form" + A({ method: "post", action: sri.getCurrentScreenUrl().url }) + ">" + inputsOf(hiddenParams(n)) +
                                 '<button type="submit" name="clearParameters" title="' + e(L("Clear")) + '"><i class="fa fa-remove"></i></button></form>');
                         }
                         w("</th></tr>");

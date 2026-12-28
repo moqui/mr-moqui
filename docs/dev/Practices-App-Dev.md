@@ -558,6 +558,12 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   that is in the context, so a copied block of parameters carries stale values to other screens (Accounting's
   delete of a draft went back to a list filtered by the deleted id). A response then needs no `parameter` list beyond
   what the target lacks.
+- **What an app's page is opened for is a parameter of its root**, not a preference or a session attribute: one organization or
+  household of several, which two tabs may have open at once. Declare it on the app root, settle and check it in the root's
+  always-actions, and say `required-on-write` when a write must name it; forms, links, requests and Clear carry it
+  ([Qvt-Client, Page parameters](../ui/Qvt-Client.md#page-parameters)). A `.qvue` screen sends requests with `moqui.request`, or its own
+  `fetch` with `moqui.tabHeaders()`, and takes `moqui.withPageParameters(url)` for a download or an image. The check that the user may have
+  the value is the root's and the services', as for any parameter: the header is only a request's word.
 - **A form's `map` falls back to the context.** A field missing or empty in the map takes the context's value, so an
   empty map does not keep a form blank, and an Edit form that `extends` an Add form in a list row reads the row's
   values. Do not keep a page variable named like a field of a form on the page unless the form should show it.

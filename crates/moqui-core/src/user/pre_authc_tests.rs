@@ -18,8 +18,24 @@ fn ada(facade: &EntityFacade) -> EntityValue {
     row
 }
 
+/// A sign-in code of `ada`, open for `left` milliseconds, in place of the one before.
+fn code(facade: &EntityFacade, id: &str, left: i64) {
+    let _authz = login::without_authz();
+    let entity = "moqui.security.UserResetPassword";
+    let before = facade.find(entity).unwrap().eq("userId", Value::string("ada"));
+    before.delete_all().unwrap();
+    let now = login::now_millis();
+    let mut row = facade.make_value(entity).unwrap();
+    row.set("userResetPasswordId", Value::string(id));
+    row.set("userId", Value::string("ada"));
+    row.set("fromDate", login::stamp_value(now));
+    row.set("expireDate", login::stamp_value(now + left));
+    row.set("issuedByUserId", Value::string("bob"));
+    row.create(facade).unwrap();
+}
+
 /// Each step takes the proofs meant for it: a sign-in's password finishes a sign-in or a password change, an old or
-/// mailed reset password a password change alone, and a key or provider neither.
+/// mailed reset password a password change alone, as a sign-in code does, and a key or provider neither.
 #[test]
 fn each_step_takes_the_proofs_meant_for_it() {
     session::reset_session();
@@ -28,16 +44,21 @@ fn each_step_takes_the_proofs_meant_for_it() {
     ctx.factory().set_entity(facade.clone());
     let _entered = ctx.enter();
     let account = ada(&facade);
+    code(&facade, "CODE", 60_000);
     let takes = |step| pre_authenticated(step).unwrap().map(|waiting| waiting.proof);
     assert_eq!(takes(Step::SignIn), None);
     for (proof, sign_in, change) in [
         (Proof::SignIn, true, true),
         (Proof::Password, false, true),
         (Proof::ResetPassword, false, true),
+        (Proof::SignInCode, false, true),
         (Proof::Credential, false, false),
         (Proof::FactorRecovery, false, false),
     ] {
-        note(&account, proof).unwrap();
+        match proof {
+            Proof::SignInCode => keep_password_proof("ada", proof).unwrap(),
+            _ => note(&account, proof).unwrap(),
+        }
         assert_eq!(takes(Step::SignIn), sign_in.then_some(proof), "{proof:?}");
         assert_eq!(takes(Step::PasswordChange), change.then_some(proof), "{proof:?}");
         assert_eq!(
@@ -78,6 +99,28 @@ fn a_proof_ends_with_its_time_and_with_the_password() {
     account.update(&facade).unwrap();
     assert!(pre_authenticated(Step::SignIn).unwrap().is_none());
     assert_eq!(session::session_attribute(PRE_AUTHC_USERNAME), None);
+    session::reset_session();
+}
+
+/// What waits on a sign-in code ends with that code, though another was made since.
+#[test]
+fn a_proof_by_a_sign_in_code_ends_with_the_code() {
+    session::reset_session();
+    let ctx = ExecutionContextFactory::test_context();
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    ada(&facade);
+    let waits = || pre_authenticated(Step::PasswordChange).unwrap().is_some();
+    code(&facade, "FIRST", 60_000);
+    keep_password_proof("ada", Proof::SignInCode).unwrap();
+    assert!(waits());
+    code(&facade, "SECOND", 60_000);
+    assert!(!waits());
+    keep_password_proof("ada", Proof::SignInCode).unwrap();
+    assert!(waits());
+    code(&facade, "SECOND", -1);
+    assert!(!waits());
     session::reset_session();
 }
 

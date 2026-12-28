@@ -1027,8 +1027,10 @@
             screen.rs). refuse-words: more words it may not contain, comma separated. refuse-words-service: a service that
             answers the organization's names as the list words. None of these stops a sign-in with a password set before.
             admin-reset-only: true for administrators who choose no password for anybody else: they have a reset password
-            mailed, for a new account too (docs/security/Attack-Surface-Web.md). -->
-        <password encrypt-hash-type="SHA-256" min-length="8" min-digits="0" min-others="0" admin-reset-only="false"
+            mailed, for a new account too (docs/security/Attack-Surface-Web.md). sign-in-codes: true where an application
+            has somebody who helps make a sign-in code for a user with no mailbox (org.moqui.impl.UserServices
+            issue#SignInCode), which it sets in its MoquiConf.xml; false makes none, and the password form names none. -->
+        <password encrypt-hash-type="SHA-256" min-length="8" min-digits="0" min-others="0" admin-reset-only="false" sign-in-codes="false"
                   screen="true" refuse-words="" refuse-words-service=""
                   history-limit="5" change-weeks="104" email-require-change="false" email-expire-hours="48"
                   argon2-memory-kib="65536" argon2-passes="3"/>

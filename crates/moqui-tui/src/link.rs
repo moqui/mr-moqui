@@ -169,8 +169,12 @@ pub struct ShellInfo {
     pub colors: BTreeMap<String, String>,
     /// Action name to chords, merged over the default keymap.
     pub keys: BTreeMap<String, String>,
-    /// The apps the user may open, for the palette.
+    /// The apps the user may open, for the palette: those of the suite of the screen shown and of none.
     pub apps: Vec<MenuItem>,
+    /// The names of the user's apps of another suite, whose records the palette leaves out here too.
+    pub other_apps: Vec<String>,
+    /// The suite whose own tray and counts these are (docs/ui/Qvt-Client.md, "Suites"); empty for the theme's.
+    pub suite: String,
     /// The quick create items of the apps (F6).
     pub quick_create: Vec<ShellAction>,
     /// The palette's actions.
@@ -313,7 +317,16 @@ impl ShellKey {
     }
 }
 
-/// The counts of a `shellCounts` answer, or of the shell data's `counts`: each number by its name.
+/// The counts of a `shellCounts` answer for the shell of `suite` (empty for the theme's): each number by its name.
+pub fn counts_for(value: &serde_json::Value, suite: &str) -> BTreeMap<String, i64> {
+    if suite.is_empty() {
+        return counts_of(value);
+    }
+    let own = value.get("suites").and_then(|suites| suites.get(suite));
+    own.map(counts_of).unwrap_or_default()
+}
+
+/// The counts of a map of them, or of one's `counts`: each number by its name.
 pub fn counts_of(value: &serde_json::Value) -> BTreeMap<String, i64> {
     let counts = value.get("counts").unwrap_or(value);
     counts

@@ -51,6 +51,7 @@ pub use public_site::is_site_host as is_public_site_host;
 pub use public_site::screen_path_names;
 pub use public_site::site_ids as public_site_ids;
 mod render;
+mod root_parameters;
 pub(crate) mod saved_finds;
 pub(crate) mod scan;
 mod schema;
@@ -61,6 +62,7 @@ pub mod stamp;
 pub mod static_ast;
 pub mod static_files;
 pub mod statics;
+pub(crate) mod suites;
 pub mod token_route;
 pub(crate) mod tree;
 mod url;
@@ -114,8 +116,10 @@ pub use render::{
     make_render, save_screen_last_info, send_redirect_and_stop_render, with_current_render, RenderOutput, RenderState,
     ScreenRender,
 };
+pub use root_parameters::PAGE_PARAMETERS_HEADER;
 pub use screen_test::{ScreenTest, ScreenTestRender, ScreenTestStats, TestRender};
 pub use sri::encode_html;
+pub use suites::SUITE_HEADER;
 pub use url::{encode_path_name, parse_last_standalone, resolve_screen_path, ScreenUrlInfo};
 pub use urls::{PathDecision, PathRefusal};
 
@@ -438,6 +442,8 @@ fn handle(
     let error_parameters = user::session::take_error_parameters();
     let once = !saved.is_empty() || !error_parameters.is_empty();
     let own = parameters;
+    let mut saved_names: std::collections::BTreeSet<String> =
+        saved.keys().filter(|name| !own.contains_key(*name)).cloned().collect();
     let merged;
     // the parameter a device's registration fixed (a wall display's playlist) is the request's, whatever was sent
     let fixed = device.as_ref().and_then(|device| device.scope().parameter.clone());
@@ -450,6 +456,7 @@ fn handle(
             .collect();
         all.extend(parameters.iter().map(|(name, value)| (name.clone(), value.clone())));
         if let Some((name, value)) = fixed {
+            saved_names.remove(&name);
             all.insert(name, Value::String(value));
         }
         merged = all;
@@ -461,6 +468,7 @@ fn handle(
     }
     web::set_multipart(multipart.clone());
     web::set_once(once);
+    web::set_saved_names(saved_names);
     web::set_error_parameters(error_parameters);
     web::set_host(request.header("host").unwrap_or(""));
     web::set_request_info(request);

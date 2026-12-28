@@ -45,7 +45,9 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
 - **Attach from Files and Save to Files.** Compose's Attach from Files opens the drive picker: the user's drives (My
   files first), the recent files, a folder or a search by name. A picked file is copied onto the message; a file over
   25 MB, or a folder, goes in as a view link instead. An attachment in the Inbox has Save to Files, which copies it into
-  the folder shown, as "name (2)" when the name is taken; the message keeps its own copy. The picker shows only what
+  the folder shown, as "name (2)" when the name is taken; the message keeps its own copy. An attachment that an
+  app of the user can open or import has Open with, a menu of those screens
+  ([Qvt-Client](../ui/Qvt-Client.md#openers-of-a-file)). The picker shows only what
   the drives let the user open (`org.moqui.comms.FilePickerServices` over `FileServices`), and a user with no drive
   sees neither button.
 - **Chat.** Rooms (private, public, direct), threads, mentions, reactions, polls, pinned messages and files; presence
@@ -109,7 +111,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   remuxed in process during the upload, never re-encoded, and Ogg Opus (Firefox's default) is kept; Safari's MP4 (AAC) is
   converted by the media helper's `voice-ogg` after the upload (the message plays it as it came until then), and stays
   as it came without a helper. A recording over 15 minutes is kept as an ordinary sound. `transcribe#VoiceNote` reads
-  the Ogg Opus as before. **Sounds and videos** in a room
+  the Ogg Opus as before; a forwarded note is still that of who recorded it. **Sounds and videos** in a room
   that is not encrypted get their media after the upload: a sound its length and waveform (a WAV's or Ogg Opus file's
   read in process, any other's from the helper), a video its length, size and a poster (a JPEG beside it, shown with a
   play button and the length; it plays in the viewer), and AMR or 3GP (MMS) a copy a browser plays (until it is made,
@@ -755,6 +757,13 @@ to export the drawing as Excalidraw JSON, SVG or PNG.
 to revise its source. Replacing the diagram replaces hand edits to shapes inside that frame. The wireframe
 and flowchart shapes in **Library** and the editor’s fonts load from the server.
 
+**Add to a board**, in the menu of a file in Files, a mail or a page, opens Boards with the file: choose a board or create one,
+and press **Add**. Nothing is on the board until then. A picture (also HEIC, TIFF and BMP) goes to the right of what is
+there. An Excalidraw drawing (`.excalidraw`) is added as shapes to edit, without the pages, links and scripts a board does not take: you
+are told how much was left out. A Mermaid file (`.mmd`) opens in **Insert Mermaid** for you to look at first. Of a PDF, give
+the pages, such as `1-3, 5`, at most 20 at a time: they are added as pictures in one frame, and **Stop** while they are read leaves the board as
+it was. A board you may only look at offers **Choose another board**. In the terminal the page says to do this in the browser.
+
 Ask Assist to draw on the open board, such as a process from a text, or to change what is there ("make this green", with a shape
 selected). It asks once for the board. Everyone who has the board open sees its work at once, and **Take back** in its answer
 undoes a step
@@ -812,6 +821,20 @@ The design record is [Comms-Whiteboard](../../plans/archive/Comms-Whiteboard.md)
   attachment), co-edited through `moqui-collab`'s board codec
   ([Revision-Management, Whiteboard revisions](../data/Revision-Management.md#whiteboard-revisions)). Only the background
   and grid settings are shared between editors.
+- **A file added to a board** (the `file-opener` `board`). The page asks the transition `boardFile` for the file, resolved as the
+  user at each request (`fileFor`), and changes the board as the editor does, through the board's own upload and co-editing;
+  there is no server-side writer. `boardFile` (`org/moqui/comms/BoardFile.js`) answers a picture as PNG or JPEG of at most 2048 pixels
+  and 4 MB when it is larger or of a type browsers do not show, one page of a PDF at a time as PNG, or a drawing's text up to 8 MB and
+  a diagram's up to 50,000 characters. Pictures are uploaded before their elements are on the board, and
+  the page asks first whether the board has room for all of them (`imageRoom`). After a refusal or Stop it has those already uploaded removed
+  (`removeImages`, which leaves what the board shows); what a closed browser leaves goes with the unused images when a version is saved.
+- **A drawing from a file** is made anew from the fields a board has, each held to its type and bounds, with new ids
+  (`moqui.whiteboard.sceneParts`). It is refused when the board would have over 4,000 shapes or 2,000,000 characters with it, which is what
+  saving a version reads in the script heap (`resource-facade@script-heap-cap-mib`), or when drawing its shapes would take
+  a browser too long, counted from the points of a line and not the sides it states, with the margin a wide pen or a large font gets and
+  the corners of a stroke that turns back. Hatching and dashes past what is drawn in about two seconds become plain, and labels of long
+  arrows past the limit stay in their place but no longer move with the arrow.
+  A `.excalidraw` downloaded from a board names its pictures and does not hold them, so they are left out and counted.
 - **A room's space.** `ChatRoom.wikiSpaceId`, made on first use (`org.moqui.chat.RoomBoardServices.ensure#ChatRoomSpace`):
   `get#WikiPageAccess` answers for it by the room (members edit, readers view, an archived room is read only), with no
   `WikiSpaceUser` rows, so membership has one source. Leaving the room or archiving it asks its open editors again at
@@ -879,6 +902,8 @@ records drive's folders by their records.
 | `world-act` | Not a Comms hook: an act on the app's data from such a place, guarded by its `screen` as a `world-source` is. It runs only with `mutation` and the `sourceId` of one act, in the caller's transaction, so nothing runs all acts of an app. Who may only view the screen is refused: an act whose service is authorized as a view (its verb or `authz-action`), or asks for no sign-in, does not run |
 
 A provider runs with the app's authorization and entity filters; a read that fails is left out and named, and a mutation that fails is an error.
+On a page of a [suite](../ui/Qvt-Client.md#suites) of apps the providers of that suite are asked. With no page, `call-target` and `chat-target` refuse a user whom
+every suite with a provider refuses.
 
 A hook the framework asks for whoever acts, the system with no user included, may also be answered by a component
 with no app root, in its `MoquiConf.xml` (`sms-consent`, `shell-indicator`, `same-organization` and `socket-room`; another element there is logged and left out):

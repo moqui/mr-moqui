@@ -51,9 +51,10 @@ pub const AWT_TOOL: &str = "AWT_TOOL";
 
 /// A permission that is never withheld, since it restricts rather than grants: turning it off would widen what the
 /// user may do. [`held_permissions`] leaves it out and [`super::has_permission`] answers it as held. They are the
-/// framework's [`super::EXTERNAL_USER`] and Mantle's `PROJECT_CLIENT` (a client contact, who sees only its client
-/// projects' part of the project, communication and time services and of the apps over them, such as IronStone BOSS).
-pub const NEVER_WITHHELD: &[&str] = &[super::EXTERNAL_USER, "PROJECT_CLIENT"];
+/// framework's [`super::EXTERNAL_USER`] and [`super::GUARDED_ACCOUNT`], and Mantle's `PROJECT_CLIENT` (a client contact,
+/// who sees only its client projects' part of the project, communication and time services and of the apps over them, such
+/// as IronStone BOSS).
+pub const NEVER_WITHHELD: &[&str] = &[super::EXTERNAL_USER, super::GUARDED_ACCOUNT, "PROJECT_CLIENT"];
 
 const AUTHZT_DENY: &str = "AUTHZT_DENY";
 const AUTHZT_ALLOW: &str = "AUTHZT_ALLOW";
@@ -412,7 +413,7 @@ pub struct HeldPermission {
 /// The permissions `user_id` holds at the effective time (`ec.user.nowTimestamp`): open `UserGroupMember` → open
 /// `UserGroupPermission` → `UserPermission`, in id order, read as [`super::user_has_permission`] reads them (exclusive
 /// end, a grant to `ALL_USERS` only with a membership row), so everything it counts is listed.
-/// [`NEVER_WITHHELD`] is left out, and for an external user the permissions an external user never holds. Read with
+/// [`NEVER_WITHHELD`] is left out, and [`super::AGENT_PERMISSIONS`] for a user the models are refused to. Read with
 /// authorization disabled; a group whose grants cannot be read is logged and left out.
 ///
 /// # Errors
@@ -422,7 +423,7 @@ pub fn held_permissions(user_id: &str) -> Result<Vec<HeldPermission>, Error> {
     if user_id.is_empty() {
         return Ok(Vec::new());
     }
-    let external = super::is_external_user(user_id);
+    let no_agents = super::models_refused(user_id, super::ModelUse::Agent);
     without_authz(|facade| {
         let now = now_effective_value();
         let mut granted: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -445,7 +446,7 @@ pub fn held_permissions(user_id: &str) -> Result<Vec<HeldPermission>, Error> {
                 if id.is_empty() || NEVER_WITHHELD.contains(&id.as_str()) {
                     continue;
                 }
-                if external && super::EXTERNAL_WITHHELD.contains(&id.as_str()) {
+                if no_agents && super::AGENT_PERMISSIONS.contains(&id.as_str()) {
                     continue;
                 }
                 granted.entry(id).or_default().insert(group.clone());

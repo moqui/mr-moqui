@@ -130,12 +130,21 @@ test("the view's own user's other tab is named as theirs, in its chip and in wha
     assert.equal(calc.changedText({ type: "changed", kind: "refresh", userId: "otto", name: "Otto" }, "ann"), "Otto read the data again");
     // what an agent does for the view's user is not theirs
     assert.equal(calc.changedText({ type: "changed", kind: "edit", userId: "assist:ann", name: "Assist for Ann" }, "ann"), "Assist for Ann edited");
+    // each text is looked up whole and its values put in after, so a language may order them as it does; a value is not read again
+    const kept = moqui.l10n, rows = { "{name} is at {place}": "{place}: {name}", "Value between {value} and {value2}": "Valor entre {value} y {value2}" };
+    moqui.l10n = { localize: (text) => rows[text] || text };
+    try {
+        assert.equal(calc.peerTitle({ userId: "otto", name: "{place}" }, "ann", "B3"), "B3: {place}");
+        assert.equal(calc.ruleLabel({ type: "CellIs", operator: "Between", formula: "5", formula2: "10" }), "Valor entre 5 y 10");
+    } finally { moqui.l10n = kept; }
     // the sheet shown, as Assist's tools name it
     const cells = { row: 2, column: 2, lastRow: 7, lastColumn: 4 };
     assert.deepEqual(calc.shownState({ roomId: "d1", definitionId: "goods", title: "Goods", unsaved: 2 }, cells, { name: "Summary" }),
         { roomId: "d1", documentId: "goods", sheetTitle: "Goods", selectedRange: "Summary!B2:D7", unsavedEdits: 2 });
     assert.equal(calc.shownState({ roomId: "r1" }, cells, null).unsavedEdits, "never saved");
     assert.deepEqual(calc.shownState(null, cells, null), {});
+    // the sheet of a file that Assist may not open: neither its title nor its sheets' names
+    assert.deepEqual(calc.shownState({ roomId: "r1", title: "Dismissals", keptFromAgents: true }, cells, { name: "Names" }), {});
     // their outline is drawn as another's is
     assert.equal(calc.peerCells([Object.assign({ sheet: 0, area: { row: 2, column: 2 } }, own)], 0).get("2:2"), calc.peerColor(0));
 });

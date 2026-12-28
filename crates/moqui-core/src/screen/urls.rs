@@ -339,6 +339,20 @@ impl UrlInstance {
         }
     }
 
+    /// The page parameters of the app root the path is under, with their values ([`super::root_parameters`]): what a form
+    /// or a link without the URL's other parameters still has to name.
+    pub fn page_parameters(&self) -> IndexMap<String, String> {
+        let Some(info) = self.info.as_deref() else {
+            return IndexMap::default();
+        };
+        info.page_parameters()
+            .filter_map(|parameter| {
+                let value = self.parameters.get(&parameter.name).filter(|value| !value.is_empty())?;
+                Some((parameter.name.clone(), value.clone()))
+            })
+            .collect()
+    }
+
     /// The parameters without the ones that belong to one request.
     pub fn pass_through_parameters(&self) -> IndexMap<String, String> {
         let mut map = self.parameters.clone();
@@ -549,7 +563,8 @@ pub fn current_url(state: &RenderState) -> Result<UrlInstance, Error> {
             continue;
         }
         let text = to_plain_string(&value);
-        if !text.is_empty() {
+        // a page parameter has the value the root's always-actions settled on, whatever was asked for
+        if !text.is_empty() && !(state.url_info.has_page_parameter(&name) && url.parameters.contains_key(&name)) {
             url.parameters.insert(name, text);
         }
     }
@@ -863,6 +878,7 @@ fn link_parameters<'a>(
                     required: false,
                     from: None,
                     value: None,
+                    required_on_write: None,
                 });
             }
         }

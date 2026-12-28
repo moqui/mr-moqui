@@ -755,11 +755,11 @@ fn deliver_chat_turn(parameters: &Parameters, facade: &EntityFacade) -> Out {
         ));
         return Ok(BTreeMap::new());
     }
-    // nor is an outside agent handed a room an external user is in, as the chat agent acts in none
-    match quietly(|| chat::external_members(facade, &room_id)) {
-        Ok(false) => {}
-        Ok(true) => {
-            say("This room has members from outside the organization, so I do not act here.");
+    // nor is an outside agent handed a room the chat agent keeps out of
+    match quietly(|| chat::kept_from(facade, &room_id)) {
+        Ok(None) => {}
+        Ok(Some(why)) => {
+            say(chat::why_silent(why));
             return Ok(BTreeMap::new());
         }
         Err(error) => {

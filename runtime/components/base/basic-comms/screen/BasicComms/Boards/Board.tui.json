@@ -1,1 +1,1 @@
-[{"t":"dynamicContainer","id":"BoardDetails","url":${JSON.stringify(sri.buildUrl('../BoardTui').addParameter('wikiPageId',wikiPageId || null).getUrlWithParams())}}]
+[${fileSource ? JSON.stringify({t: 'text', id: 'BoardAddInBrowser', text: ec.l10n.localize('A file is added to a board in the browser: choose Add to a board in its menu there.')}) + ',' : ''}{"t":"dynamicContainer","id":"BoardDetails","url":${JSON.stringify(sri.buildUrl('../BoardTui').addParameter('wikiPageId',wikiPageId || null).getUrlWithParams())}}]

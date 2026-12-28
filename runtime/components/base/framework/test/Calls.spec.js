@@ -835,6 +835,8 @@ const withCapture = run => {
 // the pushes that went to a user on their own topic; type is roomCall's, action a call's
 const pushedTo = userId => Array.from(capture.getMessages("chatUser:" + userId))
     .map(row => typeof row.message === "string" ? JSON.parse(row.message) : row.message)
+/** The ring of a call that was sent to the pages of a user. */
+const ringTo = (userId, callSessionId) => pushedTo(userId).find(m => m.kind === "call" && m.action === "ring" && m.callSessionId === callSessionId)
 const roomCallsTo = (userId, chatRoomId) => pushedTo(userId).filter(m => m.type === "roomCall" && m.chatRoomId === chatRoomId)
 // they are sent on a thread, after the commit
 const untilTold = (userId, chatRoomId, test) => {
@@ -1097,11 +1099,16 @@ feature("a room's call is told to those who may join it, asked for and pushed, a
             seen.after = at(signs(C))
             const strangerTold = pushedTo(D).filter(m => m.type === "roomCall").length
             as(A, "end#Call", {callSessionId: inRecord})
-            return {none, going, seen, started, outsideTold, counted, removedTold, formerTold, filteredTold, archived, over, strangerTold, callSessionId, inRecord,
+            // who is called there is told the room's name, but for the external user, whose member row opens them nothing of a record's room
+            const called = as(A, "start#Call", {chatRoomId: record}).callSessionId
+            const nameTold = {b: ringTo(B, called)?.call.roomName, outside: ringTo(outside, called)?.call.roomName,
+                asked: as(outside, "get#Call", {callSessionId: called}).call.roomName}
+            as(A, "end#Call", {callSessionId: called})
+            return {nameTold, none, going, seen, started, outsideTold, counted, removedTold, formerTold, filteredTold, archived, over, strangerTold, callSessionId, inRecord,
                 named: roomCallsTo(A, open)[0], tooMany: as(A, "get#RoomCalls", {chatRoomIdList: Array.from({length: 101}, (x, i) => "R" + i)}).reasonCode}
         })
     },
-    then({none, going, seen, started, outsideTold, counted, removedTold, formerTold, filteredTold, archived, over, strangerTold, callSessionId, inRecord, named, tooMany}) {
+    then({nameTold, none, going, seen, started, outsideTold, counted, removedTold, formerTold, filteredTold, archived, over, strangerTold, callSessionId, inRecord, named, tooMany}) {
         none.map(r => [r.at, r.in, r.call]) == [["record", 0, null], ["open", 0, null]]
         going.map(r => [r.at, r.in, r.call]) == [["record", 1, inRecord], ["open", 2, callSessionId]]
         going.every(r => r.started > 0 && r.isE2ee === false)
@@ -1110,6 +1117,8 @@ feature("a room's call is told to those who may join it, asked for and pushed, a
         seen.outside == ["open"]
         started.b && started.record
         outsideTold.open && outsideTold.record == 0
+        nameTold.b == "Calls spec record signs"
+        nameTold.outside === null && nameTold.asked === null
         counted
         seen.removed == []
         removedTold.slice().sort() == [A, B, "CALLS_SPEC_OUTSIDE"]

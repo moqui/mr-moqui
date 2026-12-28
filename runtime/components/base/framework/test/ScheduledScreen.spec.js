@@ -1,11 +1,13 @@
 // render#ScheduledScreen (service/org/moqui/impl/ScreenServices.xml) renders a schedule that has a user as that user, with
 // only what the user may view, although the job runs it with nobody signed in and authorization off: a user who may view
 // the screen gets the file, one who may not or cannot sign in gets none, and the run is recorded either way. The subject of
-// a user's schedule is the user's text: only its date expression is replaced. Deleting a saved find deletes its schedules
+// a user's schedule is the user's text: only its date expression is replaced. One made in a page that was opened for one of
+// several (test/screen/PageParameterApp.xml) renders for that one, or sends nothing. Deleting a saved find deletes its schedules
 // (moqui-core screen/saved_finds.rs), here with the database's foreign keys and row locks. Run: ./moq test framework --spec ScheduledScreen
 const capture = ec.factory.getTool("MailCapture")
 const SCREEN = "apps/system/Security/UserAccount/UserAccountList"
 const LIST = "component://tools/screen/System/Security/UserAccount/UserAccountList.xml"
+const PLACES = "component://framework/test/screen/PageParameterApp.xml"
 const DATE = "${ec.l10n.format(ec.user.nowTimestamp, null)}"
 // [userId, whether a group of theirs may view the screen, disabled]
 const USERS = [["SSC_VIEWER", true, "N"], ["SSC_OTHER", false, "N"], ["SSC_CLOSED", true, "Y"]]
@@ -38,6 +40,8 @@ spec({
             make("moqui.security.ArtifactGroup", {artifactGroupId: "SSC_SCREEN", description: "Scheduled screen spec"})
             make("moqui.security.ArtifactGroupMember", {artifactGroupId: "SSC_SCREEN", artifactName: LIST,
                 artifactTypeEnumId: "AT_XML_SCREEN", nameIsPattern: "N", inheritAuthz: "Y"})
+            make("moqui.security.ArtifactGroupMember", {artifactGroupId: "SSC_SCREEN", artifactName: PLACES,
+                artifactTypeEnumId: "AT_XML_SCREEN", nameIsPattern: "N", inheritAuthz: "Y"})
             make("moqui.security.ArtifactAuthz", {artifactAuthzId: "SSC_AUTHZ", userGroupId: "SSC_VIEWERS",
                 artifactGroupId: "SSC_SCREEN", authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_VIEW"})
             for (const [userId, viewer, disabled] of USERS) {
@@ -58,13 +62,13 @@ spec({
 })
 
 // one run of a schedule of the user, as the job makes it
-function run(userId, emailSubject) {
-    const screenScheduledId = "SSC_" + userId
+function run(userId, emailSubject, fields = {}) {
+    const screenScheduledId = "SSC_" + userId + (fields.pageParameters || "").slice(-1)
     ec.user.logoutUser()
     capture.clear()
     sys(() => {
         make("moqui.screen.ScreenScheduled", {screenScheduledId, screenPath: SCREEN, renderMode: "csv", noResultsAbort: "N",
-            cronExpression: "0 * * * * ?", emailTemplateId: "SCREEN_RENDER", emailSubject, userId})
+            cronExpression: "0 * * * * ?", emailTemplateId: "SCREEN_RENDER", emailSubject, userId, ...fields})
         ec.service.sync().name("org.moqui.impl.ScreenServices.render#ScheduledScreen").parameters({screenScheduledId})
             .disableAuthz().call()
     })
@@ -106,6 +110,32 @@ feature("a schedule sends nothing to a user who may not view the screen or canno
         closed.errors == ""
         closed.messages.length == 0
         closed.recorded == 1
+    }
+})
+
+feature("a schedule made in a page of one place sends that place's rows, and nothing once the user has it no more", {
+    when() {
+        // the file it sends is also saved, to be read here
+        const file = place => ec.resource.getLocationReference(`dbresource://report/ssc-${place}.csv`)
+        const send = place => {
+            const sent = run("SSC_VIEWER", "Places", {screenPath: "apps/pageParameterTest/Find", pageParameters: "testPlaceId=" + place,
+                saveToLocation: file(place).getLocation()})
+            return sys(() => {
+                const text = file(place).getExists() ? file(place).getText() : null
+                if (text != null) file(place).delete()
+                return {...sent, text}
+            })
+        }
+        return {theirs: send("PLACE_B"), gone: send("PLACE_GONE")}
+    },
+    then({theirs, gone}) {
+        theirs.errors == ""
+        theirs.messages.length == 1
+        String(theirs.text).includes("One of PLACE_B")
+        gone.errors == ""
+        gone.messages.length == 0
+        gone.text == null
+        gone.recorded == 1
     }
 })
 

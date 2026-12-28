@@ -11,6 +11,7 @@ const mountLib = ec.resource.script("component://tools/template/ReportMount.js")
 const {offered} = ec.resource.script("component://tools/template/ReportDelivery.js")
 const CALC = "org.moqui.calc.CalcServices"
 const REPORT = "org.moqui.report.ReportServices"
+const FILES = "org.moqui.resource.FileServices."
 const TYPE = "calcgrid"
 
 const text = value => (value === null || value === undefined ? "" : String(value).trim())
@@ -53,18 +54,23 @@ function schedulesPath(mount) {
 }
 
 // How the viewer may use CalcGrid here: the profiles to choose from (none when the mount names one), the Tools app's own
-// access where there is no mount, whether they author, whether and where they schedule a document, and the profile in
-// use.
+// access where there is no mount, whether they author under each, whether they may save a document (the report engine's
+// save#Definition as save#CalcDocument calls it, under this screen's grant: an app that denies it to its readers refuses the
+// save of one who authors over their own files alone), whether and where they schedule one, and the profile in use.
 function access() {
     const mount = mountLib.state()
     const schedules = schedulesPath(mount)
     return Object.assign(offers(mount), {
         canShare: mount.policy.features.share === true,
+        documents: mount.policy.calcDocuments,
+        canSave: mount.policy.calcDocuments && ec.artifactExecution.isPermitted(REPORT + ".save#Definition", "AT_SERVICE", "all") === true,
         canSchedule: !!schedules,
         schedulesPath: schedules
     })
 }
-// The part of it that no screen is needed for: the accesses, the current one, and whether they author.
+// The part of it that no screen is needed for: the accesses, each profile with whether they author under it (canAuthor),
+// the current one, whether they author under that, and the one a file opens under (fileAccess: the current one where they
+// author under it, else the first they author under; null for none).
 function offers(mount = mountLib.state()) {
     const found = ask(CALC + ".get#CalcProfiles", {})
     const fixed = mount.policy.calcProfile
@@ -84,6 +90,7 @@ function offers(mount = mountLib.state()) {
               : profiles.length
                 ? profiles[0].profileId
                 : null
+    const canAuthor = current === "" ? tools : (profiles.find(profile => profile.profileId === current) || {}).canAuthor === true
     return {
         errors: found.errors,
         userId: ec.user.userId,
@@ -91,7 +98,8 @@ function offers(mount = mountLib.state()) {
         tools,
         current,
         profiles,
-        canAuthor: found.canAuthor === true
+        canAuthor,
+        fileAccess: canAuthor ? current : tools ? "" : (profiles.find(profile => profile.canAuthor === true)?.profileId ?? null)
     }
 }
 // Keep the access the viewer chose (a profile, or the Tools app's own) as their current one: what a dashboard panel and
@@ -99,8 +107,13 @@ function offers(mount = mountLib.state()) {
 const choose = () => ask(CALC + ".set#CalcProfile", {profileId: text(ec.context.get("profileId")) || "tools"})
 // The entities and views a new document may be over, by a term, and the search datasets (datasets: id and title).
 const entities = () => ask(CALC + ".find#CalcEntities", {profileId: profileId(), term: text(ec.context.get("term"))})
+// Where the mount keeps no documents (calcDocuments) none is listed, opened, saved, shared, deleted or put on a dashboard:
+// the answer that says so, else null.
+const noDocuments = () =>
+    mountLib.state().policy.calcDocuments ? null : {errors: ec.l10n.localize("Spreadsheets are kept in Files here: use Save to Files")}
 // The documents the viewer reads: id, title, owner, group and version, never a body.
 function documents() {
+    if (noDocuments()) return {errors: null, documents: []}
     const found = ask(REPORT + ".list#Definitions", {definitionType: TYPE})
     return {
         errors: found.errors,
@@ -125,6 +138,8 @@ function newSource() {
 }
 // Open a saved document (definitionId) or a new one over a source the viewer chose (newSource).
 function open() {
+    const none = text(ec.context.get("definitionId")) ? noDocuments() : null
+    if (none) return none
     return ask(CALC + ".open#CalcDocument", {
         profileId: profileId(),
         definitionId: text(ec.context.get("definitionId")) || null,
@@ -140,8 +155,8 @@ function opened() {
     if (!found.errors && found.readable === true) ec.entity.watchRecord("moqui.report.ReportDefinition", definitionId, {focus: true})
     return {errors: found.errors}
 }
-// A new document from an uploaded workbook (the request's file) over an entity the viewer chose: the workbook its
-// sheets and formulas, the entity its data sheet (plans/archive/IronCalc-DB2.md CG4.4). The file is held to 32 MB
+// A new document from an uploaded workbook (the request's file), alone or over an entity the viewer chose: the workbook
+// its sheets and formulas, the entity its data sheet (plans/archive/IronCalc-DB2.md CG4.4). The file is held to 32 MB
 // before it is read; the engine checks the rest (an author only under a profile, the inflated size, the data sheet's
 // names, the stored size).
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024
@@ -156,6 +171,117 @@ function upload() {
         source: newSource(),
         title: text(ec.context.get("title")) || null
     })
+}
+// ----- files -----
+const fileFor = (source, options) => ec.resource.script("component://framework/service/org/moqui/resource/DocumentSources.js").fileFor(source, options)
+// What the viewer may do at a path of a drive, or null.
+function driveAccess(driveId, path) {
+    const access = ask(FILES + "get#DriveAccess", {driveId, path})
+    return access.errors || !access.drive ? null : access
+}
+// The typed keys of the file a request names (fileSource), after fileFor resolved it.
+const sourceOf = (given, file) => (file.driveId ? Object.assign(JSON.parse(given), {path: file.path}) : JSON.parse(given))
+// Whether a file may get a new version from here: an xlsx as it is now, on a drive that keeps versions, where the viewer may
+// write the file itself (which may be shared without its folder).
+function replaceable(source) {
+    if (source?.kind !== "drive" || source.versionName || !/\.xlsx$/i.test(source.path)) return false
+    const access = driveAccess(source.driveId, source.path)
+    return access?.canWrite === true && access.drive.isVersioned === true
+}
+// Where a copy is saved: beside the file, where the viewer may write there, else their own files (driveId null: the drive is
+// made when something is saved to it).
+function placeOf(source) {
+    if (source?.kind === "drive") {
+        const folder = source.path.split("/").slice(0, -1).join("/")
+        const access = driveAccess(source.driveId, folder)
+        if (access?.canWrite)
+            return {driveId: source.driveId, path: folder, label: [access.drive.driveName, ...folder.split("/")].filter(Boolean).join(" / ")}
+    }
+    return {driveId: null, path: "", label: ec.l10n.localize("My files")}
+}
+// A new document from a file the viewer has in a drive, a mail message or a page (fileSource, as DocumentSources.js names
+// one), resolved as them; nothing is written. With the room, file: its name, its digest as it was read, what the sheet does
+// not have of it, whether it may get a new version, and where a copy goes.
+function openFile() {
+    const given = text(ec.context.get("fileSource"))
+    const file = fileFor(given, {maxBytes: MAX_UPLOAD_BYTES})
+    if (file.reasonCode) return {errors: file.message}
+    const source = sourceOf(given, file)
+    const bytes = ec.resource.getLocationReference(file.location).openStream().readAllBytes()
+    // no agent is given the sheet of a file that Assist may not open itself (one of a records drive, a mirror, a hidden room)
+    const keptFromAgents = fileFor(given, {infoOnly: true, assistRules: true}).reasonCode === "unavailable"
+    const room = ask(CALC + ".open#CalcDocument", {profileId: profileId(), workbookBytes: bytes, workbookName: file.fileName, keptFromAgents})
+    if (room.errors || !room.roomId) return room
+    const leftOut = Array.from(room.leftOut || [])
+    return Object.assign(room, {
+        file: {
+            fileSource: JSON.stringify(source),
+            name: file.fileName,
+            digest: ec.resource.digestBytes(bytes),
+            asValues: room.asValues === true,
+            leftOut,
+            lost: Array.from(room.lost || []),
+            canReplace: room.asValues !== true && !leftOut.length && replaceable(source),
+            folder: placeOf(source).label
+        }
+    })
+}
+// A name for a file written here: no path in it, nothing a location or a file system reads as more, and .xlsx.
+function fileName(given) {
+    const plain = text(given).replace(/[\x00-\x1f\x7f\\/#:*?"<>|]/g, "_").replace(/\.(xlsx|xlsm|xlsb|ods|csv|tsv)$/i, "")
+    // a storage's names have 255 bytes, and a character up to four
+    return (Array.from(plain).slice(0, 60).join("").replace(/^[.\s]+|[.\s]+$/g, "") || "Spreadsheet") + ".xlsx"
+}
+// Save the room as an xlsx in Files: a copy (beside the file it was opened from, or in the viewer's own files), or a new
+// version of that file (mode replace), when it is still as expectedDigest says. Answers what the file is now, as openFile's
+// file, or conflict with gone and currentDigest, and then nothing is written.
+function saveFile() {
+    const given = text(ec.context.get("fileSource"))
+    const file = given ? fileFor(given, {maxBytes: Number.MAX_SAFE_INTEGER, infoOnly: true}) : null
+    const source = file && !file.reasonCode ? sourceOf(given, file) : null
+    const replace = text(ec.context.get("mode")) === "replace"
+    const expectedDigest = text(ec.context.get("expectedDigest"))
+    let place = null
+    if (replace) {
+        if (!expectedDigest) return {errors: ec.l10n.localize("Open the file again before you save a new version of it")}
+        if (!source) return {errors: null, conflict: true, gone: true, currentDigest: null}
+        if (!replaceable(source)) return {errors: ec.l10n.localize("This file takes no new version from here: save a copy")}
+        place = {driveId: source.driveId, path: source.path.split("/").slice(0, -1).join("/")}
+    } else place = placeOf(source)
+    // refused before a script holds it when it is larger than one can (and than opens here again)
+    const made = ask(CALC + ".export#CalcDocument", {profileId: profileId(), roomId: ec.context.get("roomId"), maxBytes: MAX_UPLOAD_BYTES})
+    if (made.errors || !made.contentBytes) return {errors: made.errors || ec.l10n.localize("Export not found")}
+    if (!place.driveId) {
+        const own = ask(FILES + "ensure#PersonalDrive", {})
+        if (own.errors) return {errors: own.errors}
+        place.driveId = own.driveId
+    }
+    // A save sent again, whose answer was lost, is told as a conflict: the workbook says when it was written, so its bytes are
+    // others each second. Nothing is written then, and the user may save over it.
+    const saved = ask(FILES + "upload#Resource", {
+        driveId: place.driveId,
+        path: place.path,
+        fileList: [made.contentBytes],
+        relativePathList: [replace ? source.path.split("/").pop() : fileName(ec.context.get("name") || made.filename)],
+        conflictPolicy: replace ? "replace" : "keepBoth",
+        expectedDigest: replace ? expectedDigest : null
+    })
+    if (saved.errors) return {errors: saved.errors}
+    if (saved.conflict) return {errors: null, conflict: true, gone: saved.gone === true, currentDigest: saved.currentDigest || null}
+    const row = Array.from(saved.uploadedList || [])[0]
+    if (!row || row.outcome === "failed") return {errors: ec.l10n.localize(row?.error || "The file was not saved")}
+    const now = {kind: "drive", driveId: place.driveId, path: row.path}
+    return {
+        errors: null,
+        name: row.name,
+        path: row.path,
+        driveId: place.driveId,
+        fileSource: JSON.stringify(now),
+        // of what was sent: another write since is a conflict of the next save
+        digest: ec.resource.digestBytes(made.contentBytes),
+        canReplace: replaceable(now),
+        folder: placeOf(now).label
+    }
 }
 const cells = () =>
     ask(CALC + ".get#CalcCells", {
@@ -196,6 +322,8 @@ const revert = () => ask(CALC + ".revert#CalcDocument", {profileId: profileId(),
 // Save the room's document; a group is named only where the mount's policy lets the viewer share. With no userGroupId sent
 // it is shared as it is; with an empty one, with no one.
 function save() {
+    const none = noDocuments()
+    if (none) return none
     const sent = ec.context.get("userGroupId"), group = text(sent)
     if (group && mountLib.state().policy.features.share !== true) return {errors: ec.l10n.localize("Sharing is not offered to you here")}
     return ask(CALC + ".save#CalcDocument", {
@@ -210,6 +338,8 @@ const exported = () => ask(CALC + ".export#CalcDocument", {profileId: profileId(
 const close = () => ask(CALC + ".close#CalcDocument", {roomId: ec.context.get("roomId")})
 // Delete a document: only a CalcGrid one, and the engine holds it to its owner.
 function remove() {
+    const none = noDocuments()
+    if (none) return none
     const definitionId = text(ec.context.get("definitionId"))
     const found = ask(REPORT + ".get#Definition", {definitionId})
     if (found.errors) return {errors: found.errors}
@@ -236,6 +366,8 @@ const VISUALIZATIONS = ["table", "bar", "pie", "stat"]
 const CHART_PANELS = {column: {visualization: "bar"}, bar: {visualization: "bar", horizontal: true}, line: {visualization: "line"},
     area: {visualization: "area"}, pie: {visualization: "pie"}}
 function addPanel() {
+    const none = noDocuments()
+    if (none) return none
     const definitionId = text(ec.context.get("definitionId"))
     const dashboardId = text(ec.context.get("dashboardId"))
     const range = text(ec.context.get("range"))
@@ -280,4 +412,4 @@ function shareGroups() {
     }
 }
 
-;({access, offers, choose, entities, documents, dashboards, addPanel, open, opened, upload, cells, edit, content, refresh, revert, state, save, exported, close, remove, shareGroups, profileId})
+;({access, offers, choose, entities, documents, noDocuments, dashboards, addPanel, open, opened, upload, openFile, saveFile, cells, edit, content, refresh, revert, state, save, exported, close, remove, shareGroups, profileId})

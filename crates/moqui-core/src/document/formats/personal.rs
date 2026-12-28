@@ -32,8 +32,16 @@ pub(super) fn mail(ext: &str, bytes: &[u8], selected: Option<&str>, doc: &mut Do
         return Err("malformed");
     }
     let mut valid = false;
+    // a list alone ends where a read is refused, and the messages after it are counted
+    let is_list = doc.info && selected.is_none();
+    let (mut count, mut is_full) = (0, false);
     for (i, msg) in mail_parser::mailbox::mbox::MessageIterator::new(BufReader::new(bytes)).enumerate() {
-        if i >= super::MEMBERS {
+        doc.check()?;
+        count += 1;
+        if is_full {
+            continue;
+        }
+        if i >= super::MEMBERS && !is_list {
             return Err("limit");
         }
         let r = msg
@@ -41,6 +49,7 @@ pub(super) fn mail(ext: &str, bytes: &[u8], selected: Option<&str>, doc: &mut Do
             .and_then(|m| one(&m.unwrap_contents(), i + 1, selected, &mut index, doc));
         match r {
             Err("malformed") => doc.warn(&format!("Message {} could not be read", i + 1)),
+            Err("limit") if is_list => is_full = true,
             Err(e) => return Err(e),
             Ok(()) => valid = true,
         }
@@ -50,6 +59,12 @@ pub(super) fn mail(ext: &str, bytes: &[u8], selected: Option<&str>, doc: &mut Do
     }
     if !valid {
         return Err("malformed");
+    }
+    if is_full {
+        doc.warn("Only the first messages are listed");
+    }
+    if is_list {
+        doc.outline.push(json!({"messages": count}));
     }
     Ok(())
 }

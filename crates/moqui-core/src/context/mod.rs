@@ -49,9 +49,10 @@ pub use conf::{
     merge_component_confs_with, merge_conf, merge_files, merge_files_with, runtime_conf_file, ConfFile, ConfRole,
     GateConf,
 };
+pub(crate) use factory::PageSuiteScope;
 pub use factory::{
     default_framework_dir, AgentOrigin, BeforeInit, BootOptions, ConfSnapshot, ContextGuard, ExecutionContext,
-    ExecutionContextFactory, Executor,
+    ExecutionContextFactory, Executor, UserContextScope,
 };
 pub use identity::secret_parameter;
 pub use locate::{framework_dir, locate};

@@ -18,6 +18,8 @@ fn registry_keys_are_the_function_paths() {
     let mut keys: Vec<&str> = map.keys().copied().collect();
     keys.sort_unstable();
     let mut expected = vec![
+        "moqui_core::document::convert::convert_document",
+        "moqui_core::document::preview::preview_document",
         "moqui_core::document::service::info",
         "moqui_core::document::service::read_document",
         "moqui_core::document::service::search",
@@ -49,6 +51,7 @@ fn registry_keys_are_the_function_paths() {
         "moqui_core::service::recent_auth::send_reauth_email_code",
         "moqui_core::service::chat::check_record_visible",
         "moqui_core::service::chat::get_external_users",
+        "moqui_core::service::chat::get_guarded_users",
         "moqui_core::service::chat::find_outside_rooms",
         "moqui_core::service::chat::forget_user_names",
         "moqui_core::service::chat::get_refused_users_as",
@@ -166,6 +169,8 @@ fn registry_keys_are_the_function_paths() {
         "moqui_core::service::shell::get_appearance",
         "moqui_core::service::shell::get_appearance_policy",
         "moqui_core::service::shell::get_color_scheme_css",
+        "moqui_core::service::shell::get_other_suite_apps",
+        "moqui_core::service::shell::get_other_suite_topics",
         "moqui_core::service::shell::get_providers",
         "moqui_core::service::shell::get_scheme_contrast",
         "moqui_core::service::shell::get_shell_counts",

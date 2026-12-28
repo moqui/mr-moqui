@@ -3,7 +3,7 @@
     "use strict";
     const {h, markRaw} = root.Vue, moqui = root.moqui;
     const ink = moqui.ink = {};
-    const t = key => moqui.translate ? moqui.translate(key) : key;
+    const t = key => moqui.t(key);
     const clamp = n => Math.max(0, Math.min(1, n));
     const svgNS = "http://www.w3.org/2000/svg";
     const absolute = {position:"absolute", inset:0, width:"100%", height:"100%"};
@@ -202,7 +202,7 @@
         }
     };
     ink.markup = {
-        name:"mImageMarkup",props:{src:String,name:String,busy:Boolean},emits:["save","close"],data(){return {strokes:[],tool:"draw",color:"#e53935",error:"",saving:false};},
+        name:"mImageMarkup",props:{src:String,name:String,busy:Boolean},emits:["save","close"],data(){return {strokes:[],tool:"draw",color:"#e53935",error:"",unread:false,saving:false};},
         methods:{async save(){if(this.saving || this.busy)return;this.saving=true;
             try{this.$emit("save",await pixels(this.$refs.image,this.strokes));}catch(e){this.error=String(e.message || e);}finally{this.saving=false;}}},
         render(){
@@ -211,8 +211,8 @@
                 h("div",{class:"row items-center q-pa-sm q-gutter-xs"},[h("strong",this.name),
                     h("select",{"aria-label":t("Drawing tool"),value:this.tool,onChange:e=>this.tool=e.target.value},tools.map(n=>h("option",{value:n},t(n)))),
                     h("input",{type:"color","aria-label":t("Ink color"),value:this.color,onInput:e=>this.color=e.target.value}),
-                    btn("Undo",()=>this.strokes.pop(),!this.strokes.length),btn("Save a copy",this.save,!this.strokes.length || this.busy || this.saving),btn("Close",()=>this.$emit("close"))]),
-                h("div",{class:"col relative-position",style:{minHeight:0}},[h("img",{ref:"image",src:this.src,alt:this.name,style:{...absolute,objectFit:"contain"}}),
+                    btn("Undo",()=>this.strokes.pop(),!this.strokes.length),btn("Save a copy",this.save,!this.strokes.length || this.unread || this.busy || this.saving),btn("Close",()=>this.$emit("close"))]),
+                h("div",{class:"col relative-position",style:{minHeight:0}},[h("img",{ref:"image",src:this.src,alt:this.name,onError:()=>{this.unread=true;this.error=t("This picture could not be read");},style:{...absolute,objectFit:"contain"}}),
                     h(ink.layer,{active:true,strokes:this.strokes,tool:this.tool,color:this.color,pin:true,onStroke:s=>this.strokes.push(s)})]),
                 this.error?h("span",{role:"alert"},this.error):null]);
         }

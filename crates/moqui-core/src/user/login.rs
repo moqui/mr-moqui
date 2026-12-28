@@ -409,7 +409,8 @@ fn gate_once(facade: &EntityFacade, account: &EntityValue, now: i64) -> Result<O
 
 /// The old password of a password change (`update#Password`, `ec.user.checkOldPassword`), behind the gate of a password
 /// login ([`gate_password`]): [`Proof::Password`] for the account's current password, [`Proof::ResetPassword`] for a reset
-/// password while that is in date (`password/@email-expire-hours`). Every refusal is the same `None`, whether the account
+/// password while that is in date (`password/@email-expire-hours`), [`Proof::SignInCode`] for a sign-in code until its own
+/// end. Every refusal is the same `None`, whether the account
 /// is unknown (`user_id` empty or not found), locked, terminated, not allowed from this address (`ipAllowed`) or the
 /// password wrong, and takes as long; a wrong password counts as a failed login, and each refusal is noted for the web
 /// protection (SEC-WEB-02, SEC-ADM-02). `given` is what the caller named the user by, for a refusal whose `user_id` is
@@ -455,8 +456,8 @@ fn old_password_proof(user_id: &str, old_password: &str, given: &str) -> Result<
     if password_ok(&account, old_password)? {
         return Ok(Some(Proof::Password));
     }
-    if reset_password_ok(&facade, &account, old_password, now)? {
-        return Ok(Some(Proof::ResetPassword));
+    if let Some(proof) = reset_proof(&facade, &account, old_password, now)? {
+        return Ok(Some(proof));
     }
     increment_failed(&facade, &text_field(&account, "userId"))?;
     Ok(None)
@@ -703,23 +704,63 @@ fn update_factor(
     Ok(updated > 0)
 }
 
-/// Whether `plain` is a reset password of the account (`reset#Password`, always argon2) still in date: the last one
-/// mailed, or one mailed before it (`UserResetPassword`), each for its own time. One with no set date is ended.
-fn reset_password_ok(facade: &EntityFacade, account: &EntityValue, plain: &str, now: i64) -> Result<bool, Error> {
+/// What `plain` is of the account beside its password, both always argon2 and each for its own time: a reset password
+/// (`reset#Password`), the last one mailed or one mailed before it (`UserResetPassword`), or the sign-in code somebody made
+/// for it (`issue#SignInCode`), however its digits are spaced. One with no set date is ended.
+fn reset_proof(facade: &EntityFacade, account: &EntityValue, plain: &str, now: i64) -> Result<Option<Proof>, Error> {
     let life = policy::email_expire_hours().saturating_mul(3_600_000);
-    let earlier = facade
+    let matches = |row: &EntityValue, given: &str| {
+        let hash = text_field(row, "resetPassword");
+        Ok::<_, Error>(!hash.is_empty() && password::passwords_match(given, &hash, "argon2", "", false)?)
+    };
+    let rows = facade
         .find(RESET_PASSWORD)?
         .eq("userId", Value::string(text_field(account, "userId")))
         .list()?;
     let last = [(account, "resetPasswordSetDate")];
-    for (row, date) in last.into_iter().chain(earlier.iter().map(|row| (row, "fromDate"))) {
-        let hash = text_field(row, "resetPassword");
+    let earlier = rows.iter().filter(|row| !is_sign_in_code(row));
+    for (row, date) in last.into_iter().chain(earlier.map(|row| (row, "fromDate"))) {
         let in_date = field_millis(row, date).is_some_and(|set_at| now <= set_at.saturating_add(life));
-        if in_date && !hash.is_empty() && password::passwords_match(plain, &hash, "argon2", "", false)? {
-            return Ok(true);
+        if in_date && matches(row, plain)? {
+            return Ok(Some(Proof::ResetPassword));
         }
     }
-    Ok(false)
+    if let Some(digits) = code_digits(plain) {
+        for row in rows.iter().filter(|row| sign_in_code_open(row, now)) {
+            if matches(row, &digits)? {
+                return Ok(Some(Proof::SignInCode));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Whether a `UserResetPassword` row is a sign-in code: a mailed reset password has no maker and no end of its own.
+fn is_sign_in_code(row: &EntityValue) -> bool {
+    !text_field(row, "issuedByUserId").is_empty() || field_millis(row, "expireDate").is_some()
+}
+
+fn sign_in_code_open(row: &EntityValue, now: i64) -> bool {
+    is_sign_in_code(row) && field_millis(row, "expireDate").is_some_and(|end| now < end)
+}
+
+/// The digits of a sign-in code as it was typed, with spaces or hyphens or without, `None` for what has not its form.
+fn code_digits(plain: &str) -> Option<String> {
+    let digits: String = plain.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+    (digits.len() == 16 && digits.bytes().all(|b| b.is_ascii_digit())).then_some(digits)
+}
+
+/// The id of the account's sign-in code while it is open: `issue#SignInCode` ends the one before it.
+pub(super) fn open_sign_in_code(facade: &EntityFacade, user_id: &str) -> Result<Option<String>, Error> {
+    let now = now_millis();
+    crate::entity::cache::forget_frame_reads(facade, RESET_PASSWORD);
+    let rows = facade
+        .find(RESET_PASSWORD)?
+        .eq("userId", Value::string(user_id))
+        .use_cache(false)
+        .list()?;
+    let open = rows.iter().find(|row| sign_in_code_open(row, now));
+    Ok(open.map(|row| text_field(row, "userResetPasswordId")))
 }
 
 /// What [`authenticate`] ended with.

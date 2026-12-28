@@ -239,9 +239,11 @@ along with this software (see the LICENSE.md file). If not, see
                 Merged into the screen's shell-providers child by child, by element and key: quick-create by kind,
                 palette-source by group, today-source by service, palette-type by doc-type, notification-topic by topic,
                 keymap by scope (and its keys by keys), palette-action and account-menu-item by screen, response-action by
-                screen and text-parameter, page-action by screen and agent, assist-prompt by screen, entity and text, and
+                screen and text-parameter, page-action by screen and agent, assist-prompt by screen, entity and text,
+                file-opener by name, and
                 the provider hooks (inbox-source and the others) by name. An equal key is replaced where it was; a new one
-                is added at the end. Labels never identify an entry.
+                is added at the end. Labels never identify an entry. A suite or context-service it says, and a shell-suite, replace the
+                screen's.
             </xs:documentation></xs:annotation></xs:element>
             <xs:choice minOccurs="0" maxOccurs="unbounded">
                 <xs:element ref="client-library"/>
@@ -755,7 +757,7 @@ along with this software (see the LICENSE.md file). If not, see
     <xs:element name="shell-providers"><xs:annotation><xs:documentation>
         What an app root screen (a subscreen of the apps root) offers the suite shell of /qapps beyond its menu: quick-create
         kinds for the + menu, Today panel sources, palette actions, document types and search groups, notification topics,
-        key bindings and account menu items. It renders nothing in any render mode. The shellData transition of the root
+        key bindings, account menu items and the screens that open or import a user's file. It renders nothing in any render mode. The shellData transition of the root
         screen (webroot.xml) gathers the providers of the app roots the user may open, once per page load; shellSearch runs
         their palette sources. An app root whose providers fail is logged and left out.
 
@@ -763,8 +765,12 @@ along with this software (see the LICENSE.md file). If not, see
         query string; the client gets it as a /qapps link, and an item whose screen the user may not view is left out. Labels
         are localized when the shell data is made. Each kind of child is in sequence order (none counts as 0, ties keep the
         order written).
+
+        A server may have several suites of apps (docs/ui/Qvt-Client.md, "Suites"): the shell of a page is that of the suite its
+        app is of.
     </xs:documentation></xs:annotation><xs:complexType>
         <xs:choice minOccurs="0" maxOccurs="unbounded">
+            <xs:element ref="shell-suite"/>
             <xs:element ref="quick-create"/>
             <xs:element ref="today-source"/>
             <xs:element ref="palette-action"/>
@@ -776,6 +782,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:element ref="assist-prompt"/>
             <xs:element ref="response-action"/>
             <xs:element ref="page-action"/>
+            <xs:element ref="file-opener"/>
             <xs:element ref="inbox-source"/>
             <xs:element ref="recipient-source"/>
             <xs:element ref="record-lookup"/>
@@ -798,6 +805,36 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:element ref="world-source"/>
             <xs:element ref="world-act"/>
         </xs:choice>
+        <xs:attribute name="suite" type="name-plain"><xs:annotation><xs:documentation>
+            The suite the app is of, one name for all of a suite's app roots. On its pages what the apps of another suite offer is left
+            out: quick-create kinds, Today sources, palette, notification topics, keys, menu items and provider hooks. An app
+            root with no suite is of every one, and its pages keep the suite the person came from.
+        </xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="context-service" type="xs:string"><xs:annotation><xs:documentation>
+            A service that sets what the providers of this root are of (org.moqui.ui.ShellServices.enter#ProviderContext), as its
+            always-actions do for its screens, which a provider does not run. It is called before a provider, a palette source or a
+            condition-service of this root, as the app; what it leaves in ec.user.context is gone after the provider. With available
+            false the root's providers are left out. An error of it is the provider's.
+        </xs:documentation></xs:annotation></xs:attribute>
+    </xs:complexType></xs:element>
+    <xs:element name="shell-suite"><xs:annotation><xs:documentation>
+        The shell of the suite named in suite of the shell-providers, on one app root of the suite: the screens of its tray and buttons
+        and its counts, in place of the values of the user's theme. A screen it does not name is one the suite's shell does not have.
+        A user who may not open the app root has the theme's shell. A suite no app root declares one for has the theme's too. In a
+        screen-extend it replaces the screen's whole.
+    </xs:documentation></xs:annotation><xs:complexType>
+        <xs:attribute name="tray-today" type="xs:string"><xs:annotation><xs:documentation>The tray's Today tab: a path under the apps
+            root, as for the others here.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="tray-chat" type="xs:string"/>
+        <xs:attribute name="tray-notifications" type="xs:string"/>
+        <xs:attribute name="tray-dialer" type="xs:string"/>
+        <xs:attribute name="quick-create" type="xs:string"><xs:annotation><xs:documentation>The screen of the suite's quick-create kinds
+            that name none; it gets kind.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="mail-screen" type="xs:string"/>
+        <xs:attribute name="messages-screen" type="xs:string"/>
+        <xs:attribute name="calls-screen" type="xs:string"/>
+        <xs:attribute name="counts-service" type="xs:string"><xs:annotation><xs:documentation>The service of its badge counts, called with
+            userId as the theme's STRT_SHELL_COUNTS_SERVICE is.</xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
     <xs:attributeGroup name="provider-attributes">
         <xs:attribute name="name" type="xs:string" use="required"><xs:annotation><xs:documentation>Provider-qualified
@@ -843,12 +880,13 @@ along with this software (see the LICENSE.md file). If not, see
     <xs:element name="call-target" type="provider-type"><xs:annotation><xs:documentation>Which of the users the current
         user would call, transfer a call to or add to a call are refused (refusedUserIdList), for an app that keeps them to
         the user's own organizations; with no provider any enabled user may be reached, and a provider that fails refuses
-        them all.</xs:documentation></xs:annotation></xs:element>
+        them all. With no page, or on one of no suite, a user is refused only when every suite that has a provider refuses
+        them (the refusedUserIdList of org.moqui.ui.ShellServices.call#Providers).</xs:documentation></xs:annotation></xs:element>
     <xs:element name="chat-target" type="provider-type"><xs:annotation><xs:documentation>Which of the users the current
         user would find in the people search, message, put in a chat room or mention in a public room are refused
         (refusedUserIdList), for an app that keeps them to the user's own organizations; a refused user is answered as one
         that does not exist. With no provider any enabled user may be reached, and a provider that fails refuses them
-        all.</xs:documentation></xs:annotation></xs:element>
+        all. Two suites are combined as for call-target.</xs:documentation></xs:annotation></xs:element>
 
     <xs:element name="chat-calendar" type="provider-type"><xs:annotation><xs:documentation>Puts a chat event on the current
         user's calendar, changes or removes it (org.moqui.comms.ProviderInterfaces.chat#CalendarEntry, called by
@@ -1083,6 +1121,27 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="agent" type="xs:string"/>
         <xs:attribute name="screen" type="xs:string"/>
         <xs:attribute name="sequence" type="xs:integer"/>
+    </xs:complexType></xs:element>
+
+    <xs:element name="file-opener"><xs:annotation><xs:documentation>
+        A screen that opens or imports a file the user has: an entry in the menu of a file in Files, a mail or a page
+        (m-file-openers, FileOpeners.js), as "Open in CalcGrid" or "Make a page". The screen gets the file as the parameter
+        fileSource, which DocumentSources.js fileFor resolves as the user (docs/dev/JS-Framework-Services.md); opening it
+        writes nothing, and what it saves is a post. The same name in two apps is offered once, the current app's first.
+    </xs:documentation></xs:annotation><xs:complexType>
+        <xs:sequence><xs:element ref="parameter" minOccurs="0" maxOccurs="unbounded"><xs:annotation><xs:documentation>
+            A query parameter added to the screen link: name and value, the value as written.</xs:documentation></xs:annotation></xs:element></xs:sequence>
+        <xs:attribute name="name" type="xs:string" use="required"/>
+        <xs:attributeGroup ref="shell-link-attributes"/>
+        <xs:attribute name="screen" type="xs:string" use="required"/>
+        <xs:attribute name="extensions" type="xs:string" use="required"><xs:annotation><xs:documentation>The extensions of the
+            file names it is offered for, with commas between: xlsx,csv.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="dialog" type="boolean" default="false"><xs:annotation><xs:documentation>The screen opens in the
+            shell's dialog over the page and not as the page.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="condition-service" type="xs:string"><xs:annotation><xs:documentation>
+            A service that says whether to offer it to the current user, beyond the grant of its screen, as a quick-create's:
+            it gets the name as kind and answers offer. The screen checks the user again, as a link reaches it too.
+        </xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
 
     <!-- ================ Subscreens ================ -->

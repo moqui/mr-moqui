@@ -34,8 +34,8 @@
 //!                                             {reasonCode: badType | tooLarge, format, width, height}: a PNG, GIF or WebP
 //!                                             (its type read from its bytes), no side over maxSide (read from its header,
 //!                                             before it is decoded), decoded within a small memory limit
-//! ec.resource.makePdfPreview(source, target, maxSize) -> {width, height, pages, contentType} or null (no PDF engine,
-//!                                             or the PDF does not open: logged)
+//! ec.resource.makePdfPreview(source, target, maxSize, page) -> {width, height, pages, contentType} or null (no PDF
+//!                                             engine, or the PDF does not open: logged)
 //! ec.resource.readSheetPreview(location, sheetName, maxRows, maxCols)
 //!                                          -> {sheetNames, sheetName, rows, truncated} or null (not a spreadsheet)
 //! ec.resource.readSheet(source, options)   -> {sheetNames, sheetName, rows: [[text]], rowNumbers} or null (not a
@@ -120,8 +120,9 @@ macro_rules! files_js {
         host.filesThumbnail(String(source), String(target), maxSize == null ? 256 : Number(maxSize));
     ec.resource.makeStickerThumbnail = (source, target, maxSide, thumbSize) =>
         host.filesStickerThumbnail(String(source), String(target), maxSide == null ? 512 : Number(maxSide), thumbSize == null ? 128 : Number(thumbSize));
-    ec.resource.makePdfPreview = (source, target, maxSize) =>
-        host.filesPdfPreview(String(source), String(target), maxSize == null ? 1024 : Number(maxSize));
+    ec.resource.makePdfPreview = (source, target, maxSize, page) =>
+        host.filesPdfPreview(String(source), String(target), maxSize == null ? 1024 : Number(maxSize),
+            page == null ? 1 : Number(page));
     ec.resource.readSheetPreview = (location, sheetName, maxRows, maxCols) =>
         host.filesSheetPreview(String(location), sheetName == null ? "" : String(sheetName),
             maxRows == null ? 100 : Number(maxRows), maxCols == null ? 26 : Number(maxCols));
@@ -185,7 +186,12 @@ pub(super) static METHODS: &[Method] = &[
         [Text, Text, Number, Number],
         files_sticker_thumbnail
     ),
-    method!("tools", "filesPdfPreview", [Text, Text, Number], files_pdf_preview),
+    method!(
+        "tools",
+        "filesPdfPreview",
+        [Text, Text, Number, Number],
+        files_pdf_preview
+    ),
     method!(
         "tools",
         "filesSheetPreview",
@@ -877,12 +883,14 @@ fn log_no_pdf_engine() {
     }
 }
 
-/// `makePdfPreview(source, target, maxSize)`: page 1 of the PDF at `source` as a PNG at `target`, no side longer than
-/// `maxSize`. Null, with no error, when there is no PDF engine or the PDF does not open (logged by location).
+/// `makePdfPreview(source, target, maxSize, page)`: a page of the PDF at `source`, from 1 (the first by default), as a
+/// PNG at `target`, no side longer than `maxSize`. Null, with no error, when there is no PDF engine or the PDF does not
+/// open (logged by location). A page the PDF does not have writes nothing and is 0 by 0, with the pages there are.
 fn files_pdf_preview(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let source = call.text_or_empty(0);
     let target = call.text_or_empty(1);
     let max_size = call.number(2).unwrap_or_default();
+    let page = u32::try_from(bounded(call.number(3).unwrap_or_default(), 1, 1_000_000, 1)).unwrap_or(1);
     if !crate::screen::PdfRenderer::available() {
         log_no_pdf_engine();
         return Ok(Ret::Value(Value::Null));
@@ -895,8 +903,8 @@ fn files_pdf_preview(call: &mut Call<'_>) -> Result<Ret, HostError> {
         }
     };
     let max = u32::try_from(bounded(max_size, 16, 4096, 1024)).unwrap_or(1024);
-    let preview = match crate::screen::PdfRenderer::preview(&bytes, true, max, 0, 0) {
-        Ok(preview) if !preview.png.is_empty() => preview,
+    let preview = match pdf_page(&bytes, page, max) {
+        Ok(preview) if !preview.png.is_empty() || page > preview.pages && preview.pages > 0 => preview,
         Ok(_) => {
             tracing::error!(location = %source, "PDF preview not made: the PDF has no pages");
             return Ok(Ret::Value(Value::Null));
@@ -906,13 +914,44 @@ fn files_pdf_preview(call: &mut Call<'_>) -> Result<Ret, HostError> {
             return Ok(Ret::Value(Value::Null));
         }
     };
-    with_resources(|resources| resources.write_bytes(&target, &preview.png))?;
+    if !preview.png.is_empty() {
+        with_resources(|resources| resources.write_bytes(&target, &preview.png))?;
+    }
     let mut map = indexmap::IndexMap::default();
     map.insert("width".to_string(), Value::I64(i64::from(preview.width)));
     map.insert("height".to_string(), Value::I64(i64::from(preview.height)));
     map.insert("pages".to_string(), Value::I64(i64::from(preview.pages)));
     map.insert("contentType".to_string(), Value::string("image/png"));
     Ok(Ret::Value(Value::Map(map)))
+}
+
+/// One page of a PDF as a PNG that fits `max` pixels, with its size and the page count; no PNG for a page it does not
+/// have.
+fn pdf_page(bytes: &[u8], page: u32, max: u32) -> Result<crate::screen::PdfPreview, crate::context::Error> {
+    use crate::screen::{PdfPageRange, PdfRenderer, PdfStop};
+    if page <= 1 {
+        return PdfRenderer::preview(bytes, true, max, 0, 0);
+    }
+    let range = PdfPageRange {
+        from: page,
+        to: page,
+        images: 1,
+        draw_all: true,
+    };
+    let stop: PdfStop = std::sync::Arc::new(|| false);
+    // one character of its text: with none the engine reads no page
+    let mut read = PdfRenderer::pages(bytes, range, max, 1, &stop)?;
+    if let Some(drawn) = read.list.pop() {
+        (read.width, read.height) = png_size(&drawn.png).unwrap_or_default();
+        read.png = drawn.png;
+    }
+    Ok(read)
+}
+
+/// The sides of a PNG by its header.
+fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+    let side = |at: usize| Some(u32::from_be_bytes(png.get(at..at + 4)?.try_into().ok()?));
+    Some((side(16)?, side(20)?))
 }
 
 /// `readSheetPreview(location, sheetName, maxRows, maxCols)`: the first rows of a sheet of the spreadsheet at
@@ -1080,6 +1119,20 @@ const SHEET_EXTENSIONS: [&str; 4] = ["xlsx", "xlsm", "xlsb", "ods"];
 /// The pages of a PDF whose text is extracted.
 const TEXT_PAGES: u32 = 50;
 
+/// The key a file's text is kept by. A tighter input policy must apply even to a cache-only lookup, and a text that an
+/// older reader gave is not used. A period is never part of a caller-supplied key, so an unscoped lookup cannot name
+/// this entry.
+fn text_key(cache_key: &str, extension: &str, max_chars: usize) -> String {
+    let most = crate::document::max_bytes();
+    if crate::document::office_text(extension) {
+        format!("{cache_key}.{most}.{max_chars}.r{}", crate::document::TEXT_VERSION)
+    } else if extension == "pdf" {
+        format!("{cache_key}.{most}.{max_chars}")
+    } else {
+        cache_key.to_string()
+    }
+}
+
 /// `extractText(location, cacheKey, maxChars, cacheOnly)`: the text of the PDF, spreadsheet or text file at
 /// `location`, at most `maxChars`. It is kept in `runtime://tmp/file-text/<cacheKey>.txt`, or a `.none` marker when
 /// the file has none or could not be read (logged by location), so it is extracted once; a spreadsheet not read for want
@@ -1106,14 +1159,8 @@ fn files_extract_text(call: &mut Call<'_>) -> Result<Ret, HostError> {
         .rsplit_once('.')
         .map(|(_, ext)| ext.to_ascii_lowercase())
         .unwrap_or_default();
-    // A tighter input policy must apply even to a cache-only lookup. A period is never
-    // part of a caller-supplied key, so an unscoped lookup cannot name this entry.
     let limited = extension == "pdf" || crate::document::office_text(&extension);
-    let cache_key = if limited {
-        format!("{cache_key}.{}.{max_chars}", crate::document::max_bytes())
-    } else {
-        cache_key
-    };
+    let cache_key = text_key(&cache_key, &extension, max_chars);
     let kept = format!("runtime://tmp/file-text/{cache_key}.txt");
     let none = format!("runtime://tmp/file-text/{cache_key}.none");
     let exists = |location: &str| with_ec(|ec| ec.factory().resource().get(location).is_ok_and(|found| found.exists()));
@@ -1162,7 +1209,7 @@ fn files_extract_text(call: &mut Call<'_>) -> Result<Ret, HostError> {
             }
             result => result.map_err(str::to_owned),
         }
-    } else if moqui_lib::resource::content_type_for_name(name).is_some_and(moqui_lib::resource::is_text_content_type) {
+    } else if moqui_lib::resource::is_editable_text_name(name) {
         Ok(text_prefix(&location, max_chars)?)
     } else {
         return Ok(Ret::Value(Value::string("")));
@@ -1469,6 +1516,22 @@ mod tests {
         assert_eq!(read_prefix(&location, 4).unwrap(), "📝".as_bytes());
         assert!(read_at_most(&location, 4).is_err());
         assert_eq!(read_at_most(&location, text.len() as u64).unwrap(), text.as_bytes());
+    }
+
+    /// A text kept by an older reader of Office files is read anew, and that of a PDF or a workbook is not.
+    #[test]
+    fn a_kept_office_text_is_of_this_reader() {
+        let ctx = crate::context::ExecutionContextFactory::test_context();
+        let _entered = ctx.enter();
+        let most = crate::document::max_bytes();
+        let version = crate::document::TEXT_VERSION;
+        for name in ["docx", "odt", "pptx", "odp", "epub", "rtf"] {
+            assert_eq!(text_key("k", name, 4000), format!("k.{most}.4000.r{version}"), "{name}");
+        }
+        assert_eq!(text_key("k", "pdf", 4000), format!("k.{most}.4000"));
+        for name in ["xlsx", "txt", ""] {
+            assert_eq!(text_key("k", name, 4000), "k", "{name}");
+        }
     }
 
     /// A source whose bytes fail part way, as a file whose storage goes away while it is read.

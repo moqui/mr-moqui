@@ -58,8 +58,8 @@ pub use layout::{
     LaidOut, Piece, Plain, Shown, TreeMark, TreeRow, WidthClass, DRAWER_DOCK_AT, DRAWER_WIDTH, PAGE_ROWS,
 };
 pub use link::{
-    counts_of, gallery_link, indicators_of, row_link, row_link_target, AdminAccount, AdminSetup, CodeAsk, FakeLink,
-    Indicator, LinkCall, LinkError, MenuItem, Push, PushSink, Pushes, RawBody, Reply, ScreenLink, Sendable,
+    counts_for, counts_of, gallery_link, indicators_of, row_link, row_link_target, AdminAccount, AdminSetup, CodeAsk,
+    FakeLink, Indicator, LinkCall, LinkError, MenuItem, Push, PushSink, Pushes, RawBody, Reply, ScreenLink, Sendable,
     ShellAction, ShellInfo, ShellKey, Subscription, TransitionOutcome, GALLERY_DETAIL_JSON, GALLERY_DETAIL_PATH,
     GALLERY_LIST_JSON, GALLERY_LIST_PATH, WATCH_TOPIC,
 };

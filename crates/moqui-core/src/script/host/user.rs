@@ -736,7 +736,7 @@ fn hash_password(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// `getCredentialsMatcher(hashType, base64).doCredentialsMatch`: `plain` against a stored hash, argon2 or a legacy
 /// digest. An empty stored hash never matches.
 /// `ec.user.checkOldPassword(userId, oldPassword, givenName)`: the old password of a password change, behind the login
-/// gate ([`crate::user::check_old_password`]): what it is, `password` or `resetPassword`, or null when refused. A null or
+/// gate ([`crate::user::check_old_password`]): what it is, `password`, `resetPassword` or `signInCode`, or null when refused. A null or
 /// unknown `userId` is refused after the same work as a wrong password, `givenName` being what the caller named it by.
 fn check_old_password(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let user_id = call.text_or_empty(0);

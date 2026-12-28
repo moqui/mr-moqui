@@ -613,7 +613,7 @@ pub struct Started {
 
 /// Start a run of `request.agent_id` for `request.user_id`, or hand the message to the conversation's active run.
 /// The caller has checked that the user may use the agent (`AgentUse`); here the agent must exist, not be disabled and
-/// serve the surface, the user must not be external (`EXTERNAL_USER`), and the conversation must be the user's. A user
+/// serve the surface, the models must not be refused to the user, and the conversation must be the user's. A user
 /// over their daily quota gets a Rejected run.
 ///
 /// # Errors
@@ -675,8 +675,8 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
                 "a run needs a user",
             ));
         }
-        // an external user (EXTERNAL_USER) runs no agent, whatever the caller checked
-        if moqui_core::user::is_external_user(&request.user_id) {
+        // an external user or a guarded account runs no agent, whatever the caller checked
+        if moqui_core::user::models_refused(&request.user_id, moqui_core::user::ModelUse::Agent) {
             return Err(crate::refused(
                 moqui_core::context::ErrorKind::Unauthorized,
                 "the agents are not available to this user",

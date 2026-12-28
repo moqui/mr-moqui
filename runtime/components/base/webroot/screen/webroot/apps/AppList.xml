@@ -39,7 +39,7 @@ component) whose actions-extend appends an entry to appSuites:
 
     <actions>
         <script><![CDATA[
-            appItems = (sri.getMenuItems('/apps') || []).filter((item) => !item.hasParameters)
+            appItems = (sri.getMenuItems('/apps') || []).filter((item) => !item.hasRequiredParameters)
             appSuites = []
             // the user interfaces, by the render mode each is; the current one is the mode of this render
             uiModes = [{id: 'standard', label: 'Standard', renderMode: 'html', url: sri.buildUrl('/apps').url},

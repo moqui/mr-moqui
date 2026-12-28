@@ -77,6 +77,8 @@ const toolsLinks = {
 //                            profiles); null lets the viewer choose among the ones they hold, and with no mount the
 //                            Tools app's own access too. Naming one gives no right: the engine checks that the viewer
 //                            holds it
+//     calcDocuments          whether CalcGrid keeps documents here (Save document, sharing, the list, panels); a mount's
+//                            false leaves Save to Files alone, for a profile over people's own files
 const toolsPolicy = () => ({
     features: {alert: true, share: true},
     range: {from: "now-7d", thru: "now"},
@@ -89,7 +91,8 @@ const toolsPolicy = () => ({
     shareGroups: [],
     recipientCap: null,
     calendar: null,
-    calcProfile: null
+    calcProfile: null,
+    calcDocuments: true
 })
 
 // A mount's map, or null. A value that is not a map (a request parameter under a root that set none) is a map with
@@ -139,6 +142,7 @@ function policyOf(given, mounted) {
     if (from.calendar !== null && typeof from.calendar === "object")
         policy.calendar = {timeZone: text(from.calendar.timeZone), weekOffset: text(from.calendar.weekOffset)}
     policy.calcProfile = text(from.calcProfile)
+    policy.calcDocuments = from.calcDocuments !== false
     return policy
 }
 

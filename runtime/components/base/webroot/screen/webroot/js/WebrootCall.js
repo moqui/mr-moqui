@@ -497,7 +497,11 @@
             if (data.action === "ended" && state.held && state.held.callSessionId === data.callSessionId) call.dropHeld(state.held);
             // Move to this device: this page's leg was moved to the user's other device, which is connected now
             if (data.action === "legMoved") call.movedElsewhere(data.callSessionId, data.fromLegIds || []);
-            if (data.action === "captions" && data.callSessionId === state.current) call.loadCaptions(data.callSessionId);
+            if (data.action === "captions" && data.callSessionId === state.current) {
+                // told by the signal: the media node's own "off" is often here first, and says no reason
+                if (data.captions && data.captions.stoppedReason === "guardedInCall") call.captionsGuarded();
+                call.loadCaptions(data.callSessionId);
+            }
             if (data.action === "guestWaiting") state.lobbyNotice = { callSessionId: data.callSessionId, guestName: data.guestName || "" };
             if (data.action === "admitted" || data.action === "denied" || data.action === "ended") {
                 const view = state.calls[data.callSessionId];
@@ -3135,11 +3139,18 @@
         },
 
         // ---- live captions (W6): the media node transcribes; anyone in the call turns them on or off ----
+        // They went off, or the call this page was moved to has none, as somebody in it has an account without AI
+        // (docs/ai/Guarded-Accounts.md)
+        captionsGuarded() {
+            Object.assign(state.captions, { on: false, unavailable: null, lines: [], assist: false, transcript: null, myTranscript: null });
+            moqui.notifyMessages([{ type: "info", message: t("Captions are off: someone in this call has an account without AI") }]);
+        },
         loadCaptions(callSessionId) {
             if (call.guest || !callSessionId) return Promise.resolve(null);
             return call.request("captionState", { callSessionId }, "GET").then((json) => {
                 if (state.current !== callSessionId) return json;
                 const c = json.captions || {};
+                if (state.captions.on && !c.on && json.reasonCode === "guardedInCall") call.captionsGuarded();
                 Object.assign(state.captions, { allowed: !!c.allowed, on: !!c.on, provider: c.providerLabel || state.captions.provider, local: !!c.local,
                     assist: !!c.assist, assistAllowed: !!c.assistAllowed, assistLook: !!c.assistLook, transcript: c.transcript || null, transcriptAllowed: !!c.transcriptAllowed,
                     myTranscript: json.myTranscriptConsent || null });

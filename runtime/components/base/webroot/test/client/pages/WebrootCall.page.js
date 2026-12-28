@@ -1265,6 +1265,44 @@ test("another's snapshot asks the presenter first, and the one taken over is tol
     }
 });
 
+test("captions that stopped for somebody's account without AI say so once; turned off by a person they say nothing", async () => {
+    const prior = { request: call.request, notify: moqui.notifyMessages };
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+    const told = [];
+    let reasonCode = "guardedInCall";
+    const stopped = (stoppedReason) => call.receive({ message: { kind: "call", action: "captions", callSessionId: "C1",
+        captions: Object.assign({ allowed: false, on: false }, stoppedReason ? { stoppedReason } : {}) } });
+    moqui.notifyMessages = (list) => told.push(...list.map((one) => one.message));
+    call.request = () => Promise.resolve({ reasonCode, captions: { allowed: false, on: false } });
+    try {
+        reset();
+        Object.assign(state, { current: "C1", legId: "L1", phase: "connected" });
+        // the media node's frame comes before the signal, or after it, or the page only finds them off as it asks
+        for (const [at, how] of [["frame", "signal"], ["signal", "frame"], ["asked"]].entries()) {
+            Object.assign(state.captions, { on: true, allowed: true });
+            for (const one of how) {
+                if (one === "frame") call.onCaption({ rtc: "captions", state: "off" });
+                else if (one === "signal") stopped("guardedInCall");
+                else await call.loadCaptions("C1");
+            }
+            await tick();
+            assert.deepEqual([how, state.captions.on, state.captions.allowed, told.length], [how, false, false, at + 1]);
+            assert.ok(told[at].includes("account without AI"));
+        }
+        await call.loadCaptions("C1");
+        assert.equal(told.length, 3);
+        reasonCode = null;
+        state.captions.on = true;
+        stopped(null);
+        await tick();
+        assert.deepEqual([state.captions.on, told.length], [false, 3]);
+    } finally {
+        call.request = prior.request;
+        moqui.notifyMessages = prior.notify;
+        reset();
+    }
+});
+
 test("a stage change moves the call's revision with no new view: the call's actions send the revision it moved to", async () => {
     reset();
     try {

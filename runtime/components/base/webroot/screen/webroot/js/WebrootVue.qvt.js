@@ -103,6 +103,12 @@
     // "fa fa-home"), else a Quasar icon name (sym_o_hub, or a Material Icons name), which m-menu-icon shows with q-icon.
     moqui.isIconClass = (image) => /\s/.test(image || "") || String(image || "").startsWith("fa-");
 
+    // read by the links as they are drawn, so one drawn before the page's are known has them after (moqui.withPageParameters)
+    if (root.Vue && root.Vue.shallowReactive) {
+        moqui.pageParameters = root.Vue.shallowReactive({});
+        moqui.pageParameterNames = root.Vue.shallowReactive({});
+    }
+
     const rootVm = () => moqui.webrootVue;
     // The address bar's path and query in the shell's canonical form (no trailing slash, encoded as objToSearch writes it).
     // The menu data can show a screen at another path than the bar's (a default subscreen, an extra path), so history
@@ -227,9 +233,9 @@
         try { url = new URL(href, location.href); } catch (err) { url = null; }
         if (url && url.origin === location.origin && qvt.isDocumentUrl(url)) {
             const appRoot = (vm && vm.appRootPath) || "";
-            return appRoot && href.indexOf(appRoot) !== 0 ? appRoot + href : href;
+            return moqui.withPageParameters(appRoot && href.indexOf(appRoot) !== 0 ? appRoot + href : href);
         }
-        return vm && typeof vm.getLinkPath === "function" ? vm.getLinkPath(href) : href;
+        return vm && typeof vm.getLinkPath === "function" ? moqui.withPageParameters(vm.getLinkPath(href)) : href;
     };
     qvt.screenAnchorPath = (anchor, vm, location) => {
         if (!anchor || !vm || !vm.basePath || typeof vm.getLinkPath !== "function" || !location) return null;
@@ -242,7 +248,7 @@
         if (url.origin !== location.origin || qvt.isDocumentUrl(url)) return null;
         const base = (vm.appRootPath || "") + vm.basePath;
         if (url.pathname !== base && url.pathname.indexOf(base + "/") !== 0) return null;
-        return vm.getLinkPath(url.pathname + url.search + url.hash);
+        return moqui.withPageParameters(vm.getLinkPath(url.pathname + url.search + url.hash));
     };
     // A click on such an anchor goes through the shell, as an m-link's does (Ctrl or Cmd opens the shell address in a new
     // tab); one a component already handled is left alone.
@@ -2531,7 +2537,7 @@
         },
         computed: {
             external() { return moqui.isExternalLink(this.href); },
-            linkHref() { return this.external ? this.href : this.$root.getLinkPath(this.href); },
+            linkHref() { return this.external ? this.href : moqui.withPageParameters(this.$root.getLinkPath(this.href)); },
             // opened by the browser in its target, not loaded in the shell (a loadId still loads its container)
             inWindow() { return qvt.opensWindow(this.target) && !(this.loadId && this.loadId.length > 0); },
             anchorHref() { return this.inWindow && !this.external ? qvt.windowHref(this.href, this.$root, root.location) : this.linkHref; }
@@ -2997,6 +3003,8 @@
             }
         },
         watch: {
+            // a tray tab out of sight gives its id to the one shown in its place (trayScreens), and has it again after
+            id(now, before) { this.$root.removeContainer(before, this); this.$root.addContainer(now, this); },
             // the page drawn in place gives it another address: gone to, unless it shows a screen of the user's choice
             url(now, before) { if (this.mInPlace && now && now !== this.curUrl && (before || "") === (this.curUrl || "")) this.load(now); },
             curUrl(newUrl) {
@@ -5664,14 +5672,15 @@
     // A text area. editor-type html is the Quasar editor (QEditor); md is a text area with a preview drawn by Marked (and
     // sanitized by DOMPurify), both lazy. The html editor simplifies markup it does not understand. rich and rich-light are the
     // Tiptap editor m-rich-text (full and light), its mentions over mention-url and its record links over record-url. code is the
-    // CodeMirror editor m-code-editor of js/WebrootCode.js, loaded with it; until it loads, and when it cannot, a text area.
+    // CodeMirror editor m-code-editor of js/WebrootCode.js, loaded with it (also when a text area becomes one, as the name of a new
+    // file changes); until it loads, and when it cannot, a text area. Its language is `language`, else that of `file-name`.
     // Its default-transition's text goes in an area that is empty or still has the text it gave before, never over what was typed.
     component("m-text-area", {
         name: "mTextArea",
         mixins: [fieldMixin, localValueMixin, defaultValueMixin],
         props: { modelValue: String, name: String, id: String, label: String, editorType: String, rows: { type: String, default: "3" }, cols: String,
             readonly: Boolean, autogrow: Boolean, maxlength: String, disable: Boolean, form: String, tooltip: String, mentionUrl: String,
-            mentionParameters: Object, recordUrl: String, recordParameters: Object, language: String, required: Boolean,
+            mentionParameters: Object, recordUrl: String, recordParameters: Object, language: String, fileName: String, required: Boolean,
             requiredMessage: { type: String, default: "Required" } },
         emits: ["update:modelValue"],
         data() {
@@ -5684,7 +5693,7 @@
                 ' :rows="rows" :mention-url="mentionUrl" :mention-parameters="mentionParameters" :record-url="recordUrl" :record-parameters="recordParameters"></m-rich-text>' +
             '<div v-else-if="editorType === \'code\' && codeReady" class="m-text-area-editor">' +
                 '<div v-if="label" class="text-caption text-grey-7">{{label}}</div>' +
-                '<m-code-editor :model-value="local" @update:model-value="onInput" :language="language" :read-only="readonly || disable" :name="name"' +
+                '<m-code-editor :model-value="local" @update:model-value="onInput" :language="language" :file-name="fileName" :read-only="readonly || disable" :name="name"' +
                     ' :form="form" :aria-label="label || undefined" min-height="8rem" max-height="32rem"></m-code-editor>' +
             '</div>' +
             '<div v-else-if="editorType === \'html\'" class="m-text-area-editor">' +
@@ -5709,12 +5718,14 @@
                 return this.required ? [(val) => (val !== null && val !== undefined && String(val).length > 0) || this.requiredMessage] : [];
             }
         },
-        created() {
-            if (this.editorType !== "code" || this.codeReady) return;
-            moqui.loadScript("/js/WebrootCode.js", null, () => !!(moqui.codeEditor && moqui.codeEditor.components))
-                .then(() => { this.codeReady = true; }, (err) => console.error("The code editor could not load; editing as plain text", err));
-        },
+        watch: { editorType() { this.loadCode(); } },
+        created() { this.loadCode(); },
         methods: {
+            loadCode() {
+                if (this.editorType !== "code" || this.codeReady) return;
+                moqui.loadScript("/js/WebrootCode.js", null, () => !!(moqui.codeEditor && moqui.codeEditor.components))
+                    .then(() => { this.codeReady = true; }, (err) => console.error("The code editor could not load; editing as plain text", err));
+            },
             takeDefault(text, others) {
                 if (others) { this.givenText = text; return; }
                 if (this.local && this.local !== this.givenText) return;
@@ -6402,6 +6413,21 @@
         }
     };
 
+    // imageSource(src) answers the address an image is shown by, or null for its own: a page's picture is _attachments/<name> in
+    // its text, which is no address here. A node view, as what an editor renders is also what it copies and saves: the
+    // document, its HTML and a copied piece keep the src they have.
+    const richTextImage = (T, vm) => !vm.imageSource ? T.Image : T.Image.extend({
+        addNodeView() {
+            return ({ node }) => {
+                const dom = root.document.createElement("img");
+                Object.entries(node.attrs).forEach(([name, value]) => { if (value != null && name !== "src") dom.setAttribute(name, value); });
+                const src = node.attrs.src || "";
+                dom.setAttribute("src", vm.imageSource(src) || src);
+                return { dom };
+            };
+        }
+    });
+
     // The editor's extensions: StarterKit (paragraphs, headings 1 to 3, bold, italic, strike, underline, code, code blocks,
     // quotes, lists, rules, breaks, history), Link (no target, class or rel of its own: the safe cleaning adds rel), Image by
     // URL (no data: URLs), the placeholder, a table (full editor only), the mention when the editor has a mention URL, the
@@ -6415,7 +6441,7 @@
             T.StarterKit.configure(starter),
             T.Link.configure({ openOnClick: false, autolink: true, linkOnPaste: true, defaultProtocol: "https",
                 HTMLAttributes: { target: null, rel: null, class: null } }),
-            T.Image.configure({ inline: false, allowBase64: false }),
+            richTextImage(T, vm).configure({ inline: false, allowBase64: false }),
             T.Placeholder.configure({ placeholder: () => vm.placeholder || "" }),
             T.Extension.create({
                 name: "mRichTextKeys",
@@ -6542,7 +6568,7 @@
         props: { modelValue: String, name: String, id: String, label: String, form: String, disable: Boolean, readonly: Boolean, tooltip: String,
             light: Boolean, placeholder: String, rows: [String, Number], enter: { type: String, default: "newline" }, mentionUrl: String,
             mentionParameters: Object, recordUrl: String, recordParameters: Object, plain: Boolean, plainToggle: { type: Boolean, default: true }, autofocus: Boolean,
-            collab: Object, aiOptOut: Boolean },
+            collab: Object, imageSource: Function, aiOptOut: Boolean },
         emits: ["update:modelValue", "update:plain", "submit", "mention", "failed"],
         data() {
             richTextCount += 1;
@@ -12593,6 +12619,12 @@
         slug(text) {
             return mdDecode(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").substring(0, 60) || "section";
         },
+        // the name of the page's file that a link or picture of its text names (_attachments/<name>), or null
+        attachmentName(src) {
+            const found = /^(?:\.\/)?_attachments\/([^/?#]+)$/.exec(String(src || "").trim());
+            if (!found) return null;
+            try { return decodeURIComponent(found[1]); } catch (err) { return found[1]; }
+        },
         // what a link is: anchor (#id), mail (mailto:, tel:), wiki (wiki:), external (another scheme or host), path (/...), relative, or none
         linkKind(href) {
             const text = String(href || "").trim();
@@ -14953,7 +14985,7 @@
                 this.$root.paletteOpen = false;
                 // a new tab, or the root's own place for one (the desktop and mobile shell: an app window)
                 if (newTab && this.$root.openNewTab) this.$root.openNewTab(row.url);
-                else if (newTab) root.open(this.$root.getLinkPath(row.url), "_blank");
+                else if (newTab) root.open(moqui.withPageParameters(this.$root.getLinkPath(row.url)), "_blank");
                 else {
                     // a row of a provider group (a find the server answered: record codes, so acme) starts a walk over that
                     // group's rows to the same screen, so [ and ] step through what was found
@@ -14972,10 +15004,10 @@
     // Undocked (plans/archive/Terminal-Fancy.md §10.6, D17) a tab is a float of kind tray on its own: its body is held
     // in a teleport that targets the float's body while it floats ($root.trayFloatTarget) and is off while docked, so
     // the tab's screen is the same instance in both places (a chat's draft stays); it leaves the strip, and the tray
-    // shows only the docked tabs.
+    // shows only the docked tabs. What was opened in the shell of another suite stays mounted too, out of sight ($root.trayScreens).
     component("m-shell-tray", {
         name: "mShellTray",
-        // the containers and scroll elements of the tabs, by key, from the function refs: not reactive
+        // the containers and scroll elements of the screens, by their id in $root.trayScreens, from the function refs: not reactive
         data() { return { containers: markRaw({}), bodies: markRaw({}) }; },
         computed: {
             // Move the card as a unit. Individual tab teleports remain independent.
@@ -15008,35 +15040,37 @@
                         '<q-btn v-if="!$root.trayGroup" flat round dense icon="sym_o_close" :aria-label="$root.labels.closeTray" @click="$root.closeTray()"><q-tooltip>{{$root.labels.closeTray}}</q-tooltip></q-btn>' +
                     '</div>' +
                     '<q-separator></q-separator>' +
-                    '<template v-for="tab in $root.trayTabs" :key="tab.key">' +
+                    '<template v-for="tab in $root.trayScreens" :key="tab.id">' +
                         '<teleport :to="$root.trayFloatTarget(tab.key) || \'body\'" :disabled="!$root.trayFloatTarget(tab.key)">' +
-                            '<div v-show="$root.trayTab === tab.key || $root.trayFloating[tab.key]" :ref="(el) => { bodies[tab.key] = el; }"' +
-                                    ' class="col scroll q-pa-sm m-tray-body" :data-tray-tab="tab.key" @scroll="onScroll(tab.key, $event)">' +
+                            '<div v-show="tab.current && ($root.trayTab === tab.key || $root.trayFloating[tab.key])" :ref="(el) => { bodies[tab.id] = el; }"' +
+                                    ' class="col scroll q-pa-sm m-tray-body" :data-tray-tab="tab.current ? tab.key : undefined" @scroll="onScroll(tab, $event)">' +
                                 // the calls the Call button counts: the dialer in the tab does not list them
-                                '<q-item v-if="tab.key === \'dialer\' && $root.missedCalls" id="m-tray-missed-calls" clickable dense class="rounded-borders" @click="$root.openMissedCalls()">' +
+                                '<q-item v-if="tab.current && tab.key === \'dialer\' && $root.missedCalls" id="m-tray-missed-calls" clickable dense class="rounded-borders" @click="$root.openMissedCalls()">' +
                                     '<q-item-section avatar><q-icon name="sym_o_phone_missed" color="negative"></q-icon></q-item-section>' +
                                     '<q-item-section>{{$root.labels.missedCalls}}</q-item-section>' +
                                     '<q-item-section side><q-badge color="negative" rounded>{{$root.missedCalls.count}}</q-badge></q-item-section></q-item>' +
-                                '<m-dynamic-container v-if="$root.trayLoaded[tab.key]" :ref="(vm) => { containers[tab.key] = vm; }" :id="\'m-tray-\' + tab.key" :url="tab.loadUrl"></m-dynamic-container>' +
+                                '<m-dynamic-container v-if="tab.loaded" :ref="(vm) => { containers[tab.id] = vm; }" :id="tab.containerId" :url="tab.loadUrl"></m-dynamic-container>' +
                             '</div>' +
                         '</teleport>' +
                     '</template>' +
                 '</q-card></teleport>' +
             '</q-page-sticky>',
         methods: {
-            onScroll(key, event) { this.$root.keepTrayScroll(key, event.target.scrollTop); },
+            // the id of the screen a tab shows now
+            idOf(key) { return (this.$root.trayScreens.find((tab) => tab.current && tab.key === key) || {}).id; },
+            onScroll(tab, event) { if (tab.current) this.$root.keepTrayScroll(tab.key, event.target.scrollTop); },
             // the tab's last scroll position, once it shows again (a hidden element loses it, and so does one moved to or from a
             // float); taken now, as the move may report a scroll of 0
             restoreScroll(key) {
                 const top = this.$root.trayScroll[key];
                 this.$nextTick(() => {
-                    const body = this.bodies[key];
+                    const body = this.bodies[this.idOf(key)];
                     if (body && top) body.scrollTop = top;
                 });
             },
             // a tab's screen refreshes itself when it can (m-dynamic-container.shellRefresh), else it is loaded again
             reload(key) {
-                const container = this.containers[key];
+                const container = this.containers[this.idOf(key)];
                 if (container && container.shellRefresh) container.shellRefresh();
                 else if (container && container.reload) container.reload();
             },
@@ -15503,7 +15537,7 @@
         // an Assist canvas takes the page while the drawer stays docked; the page stays mounted under it (WebrootAssist.js)
         "        <q-page v-show=\"!assistCanvasShown\" class=\"q-pa-sm m-layout-page\"><m-subscreens-active></m-subscreens-active></q-page>\n" +
         "        <m-assist-canvas v-if=\"assistOn\"></m-assist-canvas>\n" +
-        "        <m-shell-tray v-if=\"trayTabs.length\"></m-shell-tray>\n" +
+        "        <m-shell-tray v-if=\"trayScreens.length\"></m-shell-tray>\n" +
         // calls: the ring bar, the LiveCall window and the call's audio on every screen (WebrootCall.js)
         "        <m-call-dock v-if=\"callsOn\"></m-call-dock>\n" +
         "    </q-page-container>\n" +
@@ -15600,9 +15634,16 @@
                 // the suite shell: shellData (fetched once per page load and after a re-login) and the latest counts; the palette;
                 // the tray's open state, tab, the tabs loaded once and their scroll positions; the quick-create dialog; the ? overlay
                 shellData: null, shellCounts: {}, paletteOpen: false,
+                // the counts of each shell ("": the theme's; a suite's by its name), of which shellCounts is the page's; and the
+                // suite this tab was last in (pageSuite)
+                countsBySuite: {}, lastSuite: moqui.keptSuite(),
                 // the palette's Recent from the server (loadRecentRecords): null until answered, and when it was last asked
                 recentRecords: null, recentRecordsAt: 0, recentPending: null,
                 trayOpen: false, trayTab: "", trayMounted: false, trayLoaded: {}, trayScroll: {},
+                // the shell the tray shows ("": the theme's), what was loaded in the others, and the tab each was left on (changeTrayShell)
+                trayShell: "", trayKept: [], trayLeft: {},
+                // what the shell data was last asked for: the page parameters sent with it (followPage)
+                shellAsked: null,
                 // the tray's width (QUASAR_TRAY_WIDTH), and while its border is dragged
                 trayWidth: moqui.drawerWidth(config.trayWidth, 0, moqui.traySizes), trayResizing: false, trayResizeTimer: null, trayResizeFrom: 0,
                 // the page's space between the docked drawers, which the tray lies over: its width, and its right end from the
@@ -15643,21 +15684,11 @@
                 }
                 // always set bodyParameters, null when there are none, to clear the last ones
                 this.bodyParameters = bodyParameters;
-                url = this.getLinkPath(url);
-                // a vault screen loads as a new page unless this page was served as one, so it runs under the vault screens' policy;
-                // the body parameters go with it (kept for the new page's first setUrl in this tab only) and onComplete is told now
-                if (moqui.isVaultPath(url) && !moqui.vaultDocument && moqui.parseHref(url).path !== moqui.documentPath) {
-                    if (bodyParameters && !moqui.isEmptyObject(bodyParameters)) {
-                        try { root.sessionStorage.setItem(PAGE_BODY_KEY, JSON.stringify({ url, body: bodyParameters })); } catch (e) { /* none kept */ }
-                    }
-                    if (onComplete) {
-                        const target = moqui.parseHref(url);
-                        const names = target.path.split("/").filter((name) => name.length > 0);
-                        onComplete({ name: names[names.length - 1], meta: {}, path: target.path, hash: "", query: moqui.searchToObj(target.search),
-                            params: bodyParameters || {}, fullPath: url, matched: [{ path: target.path }], redirectedFrom: this.currentPath });
-                    }
-                    if (pushState) root.location.assign(url);
-                    else root.location.replace(url);
+                url = moqui.withPageParameters(this.getLinkPath(url));
+                // a vault screen loads as a new page unless this page was served as one, so it runs under the vault screens' policy; so
+                // does a page opened for something else than this one (another household), which keeps nothing of this one's
+                if ((moqui.isVaultPath(url) && !moqui.vaultDocument && moqui.parseHref(url).path !== moqui.documentPath) || moqui.ofOtherPage(url)) {
+                    this.openDocument(url, bodyParameters, onComplete, pushState);
                     return;
                 }
                 // a navigation span of real-user monitoring (WebrootRum.js), whose requests are its children
@@ -15698,6 +15729,16 @@
                 moqui.request(menuDataUrl, { load }).then((result) => {
                     if (menuGeneration !== this.menuLoadGeneration) return;
                     if (Array.isArray(result.json)) {
+                        // what the page is opened for, as the server settled it: another value than this page's (a link of an app the
+                        // shell did not know, or one the user no longer has) is another page
+                        const told = moqui.toldPageParameters(urlInfo.path, result.headers);
+                        const turned = told ? Object.keys(told).filter((name) => moqui.pageParameters[name] && moqui.pageParameters[name] !== told[name]) : [];
+                        if (turned.length) {
+                            const search = moqui.objToSearch(Object.assign({}, moqui.searchToObj(srch), told));
+                            this.openDocument(urlInfo.path + "?" + search, bodyParameters, onComplete, false);
+                            return;
+                        }
+                        if (told) this.keepPageParameters(told);
                         const last = result.json[result.json.length - 1];
                         if (last && last.leavesScreen && moqui.isEmptyObject(bodyParameters || {})) {
                             this.leaveShell(screenUrl, shown, pushState);
@@ -15726,6 +15767,38 @@
                 this.urlListeners.forEach((callback) => callback(url, this));
                 root.document.documentElement.scrollTop = 0;
                 root.document.body.scrollTop = 0;
+            },
+            // Go to a url as a new page. The body parameters go with it (kept for the new page's first setUrl in this tab only) and
+            // onComplete is told now.
+            openDocument(url, bodyParameters, onComplete, pushState) {
+                if (bodyParameters && !moqui.isEmptyObject(bodyParameters)) {
+                    try { root.sessionStorage.setItem(PAGE_BODY_KEY, JSON.stringify({ url, body: bodyParameters })); } catch (e) { /* none kept */ }
+                }
+                if (onComplete) {
+                    const target = moqui.parseHref(url);
+                    const names = target.path.split("/").filter((name) => name.length > 0);
+                    onComplete({ name: names[names.length - 1], meta: {}, path: target.path, hash: "", query: moqui.searchToObj(target.search),
+                        params: bodyParameters || {}, fullPath: url, matched: [{ path: target.path }], redirectedFrom: this.currentPath });
+                }
+                if (pushState) root.location.assign(url);
+                else this.replacePage(url);
+            },
+            // Take what the server says the page is opened for (moqui.toldPageParameters) as this page's, and put what the address
+            // does not say in it, so a bookmark, a reload and Back open the same page.
+            keepPageParameters(told) {
+                const missing = {};
+                Object.keys(told).forEach((name) => {
+                    if (!told[name]) return;
+                    moqui.pageParameters[name] = told[name];
+                    if (!this.currentParameters[name]) missing[name] = told[name];
+                });
+                this.followPage();
+                if (moqui.isEmptyObject(missing)) return;
+                this.currentParameters = Object.assign({}, this.currentParameters, missing);
+                const at = root.location;
+                const search = moqui.objToSearch(Object.assign(moqui.searchToObj(at.search.slice(1)), missing));
+                root.history.replaceState(root.history.state, "", at.pathname + "?" + search + at.hash);
+                this.rememberHistory();
             },
             // A path that ends in a transition that answers no screen (leavesScreen in the menu data: a download, a record
             // link's resolver, followed from a toast or a plain link) is the browser's own request, under the screens' path.
@@ -15757,7 +15830,10 @@
             setParameters(parmObj) {
                 this.navLoad = moqui.actLoad;
                 if (parmObj) {
-                    this.currentParameters = Object.assign({}, this.currentParameters, parmObj);
+                    const parameters = Object.assign({}, this.currentParameters, parmObj);
+                    const asked = moqui.withPageParameters(this.currentLinkPath + "?" + moqui.objToSearch(parameters));
+                    if (moqui.ofOtherPage(asked)) { this.setUrl(asked); return; }
+                    this.currentParameters = Object.assign(parameters, moqui.pageParametersFor(asked));
                     // no change of path, so the parameters of the latest history item change
                     const curUrl = this.currentLinkUrl;
                     const curHistoryItem = this.navHistoryList[0];
@@ -15823,23 +15899,52 @@
             // The shell data of the page: the apps, their providers, the theme's shell values and the first counts. Fetched
             // once when the page starts and again after a re-login; the keys of the providers are registered from it.
             loadShellData() {
-                return moqui.request(this.appRootPath + "/shellData").then((result) => {
+                // asked for what the page was opened for. Before the first answer its names are not known, so the address says all it
+                // has; the server takes those a root declares. Raw, as the answer is told by the very object: one of data is a proxy
+                const asked = markRaw(Object.assign({}, moqui.pageParameters));
+                if (!this.shellData) Object.entries(moqui.searchToObj(this.currentSearch || "")).forEach(([name, value]) => {
+                    if (moqui.isString(value) && value && value.length <= 100 && asked[name] === undefined) asked[name] = value;
+                });
+                this.shellAsked = asked;
+                return moqui.request(this.appRootPath + "/shellData", { pageParameters: asked }).then((result) => {
                     const data = result.json && moqui.isPlainObject(result.json) ? result.json : null;
-                    if (!data) return;
+                    // of two asked, the later one's
+                    if (!data || asked !== this.shellAsked) return;
+                    const isFirst = !this.shellData;
+                    const suites = moqui.isPlainObject(data.suites) ? data.suites : {};
                     this.shellData = { apps: Array.isArray(data.apps) ? data.apps : [], shell: moqui.isPlainObject(data.shell) ? data.shell : {}, counts: data.counts,
-                        tui: moqui.isPlainObject(data.tui) ? data.tui : {} };
-                    this.shellCounts = moqui.isPlainObject(data.counts) ? data.counts : {};
+                        suites, tui: moqui.isPlainObject(data.tui) ? data.tui : {} };
+                    // the tab's own from now on, also where its suite is the one the browser was last in
+                    this.lastSuite = moqui.pageSuite = this.pageSuite;
+                    moqui.keepSuite(this.pageSuite);
+                    if (isFirst) this.trayShell = this.shellSuite;
+                    this.countsBySuite = {};
+                    this.takeCounts(data.counts, Object.fromEntries(Object.keys(suites).map((suite) => [suite, suites[suite].counts])));
+                    this.shellData.apps.forEach((app) => { if (Array.isArray(app.pageParameters)) moqui.pageParameterNames[app.name] = app.pageParameters; });
                     this.registerProviderKeys();
                     this.restoreTray();
                     this.loadShellIndicators();
-                    // the palette's Recent, asked anew for this session's user: once the page has settled, only when the palette
-                    // was opened before in this browser session (palette.recentUsed); else as it opens
-                    this.recentRecords = null;
-                    this.recentPending = null;
-                    this.recentRecordsAt = 0;
-                    clearTimeout(this.recentTimer);
-                    if (palette.recentUsed()) this.recentTimer = setTimeout(() => this.loadRecentRecords(), 3000);
+                    this.renewRecentRecords();
+                    this.followPage();
                 }, moqui.handleAjaxError);
+            },
+            // The shell data asked again where an app's offers follow what the page was opened for (followsPage: a + menu kind with a
+            // condition), and the page has a value of it since that the data was not asked with.
+            followPage() {
+                const asked = this.shellAsked;
+                if (!this.shellData || !asked) return;
+                const has = moqui.pageParameters;
+                if (this.shellData.apps.some((app) => app.followsPage && (app.pageParameters || []).some((name) => has[name] && has[name] !== asked[name]))) this.loadShellData();
+            },
+            // The palette's Recent, asked anew for this session's user and this suite: once the page has settled, only when the palette
+            // was opened before in this browser session (palette.recentUsed); else as it opens. An answer on its way is not taken.
+            renewRecentRecords() {
+                this.recentRecords = null;
+                this.recentPending = null;
+                this.recentRecordsAt = 0;
+                this.recentAsk = (this.recentAsk || 0) + 1;
+                clearTimeout(this.recentTimer);
+                if (palette.recentUsed()) this.recentTimer = setTimeout(() => this.loadRecentRecords(), 3000);
             },
             // The palette's Recent (palette.recentRows): /apps/recentRecords, asked as the palette opens once the answer is a minute
             // old (palette.recentDue), and a moment after the shell data once the palette has been opened in the session, in the
@@ -15927,11 +16032,19 @@
             },
             // the counts alone, for the poll while the notification socket is down; nothing without a counts service
             loadShellCounts() {
-                if (!this.shellData || this.shellData.counts === null || this.shellData.counts === undefined) return null;
+                const data = this.shellData;
+                if (!data || ![data.counts].concat(Object.values(data.suites || {}).map((suite) => suite.counts)).some((counts) => counts !== null && counts !== undefined)) return null;
                 return moqui.request(this.appRootPath + "/shellCounts").then((result) => {
-                    const counts = result.json && moqui.isPlainObject(result.json.counts) ? result.json.counts : null;
-                    if (counts) this.shellCounts = counts;
+                    if (moqui.isPlainObject(result.json)) this.takeCounts(result.json.counts, result.json.suites);
                 }, (err) => console.info("shell counts not loaded", err && err.status));
+            },
+            // the counts of the theme's shell and those of each suite with its own, by its name; one with no answer keeps what it has
+            takeCounts(counts, suites) {
+                const taken = Object.assign({}, this.countsBySuite);
+                Object.entries(Object.assign({}, moqui.isPlainObject(suites) ? suites : {}, { "": counts }))
+                    .forEach(([suite, one]) => { if (moqui.isPlainObject(one)) taken[suite] = one; });
+                this.countsBySuite = taken;
+                this.shellCounts = taken[this.shellSuite] || {};
             },
             pollShellCounts() {
                 if (this.notificationClient && this.notificationClient.isOpen()) return;
@@ -15956,11 +16069,31 @@
                 if (topic === "shellCounts") {
                     let counts = jsonObj.message;
                     if (moqui.isString(counts)) { try { counts = JSON.parse(counts); } catch (err) { counts = null; } }
-                    if (moqui.isPlainObject(counts)) this.shellCounts = counts;
+                    if (moqui.isPlainObject(counts)) { const { suites, ...own } = counts; this.takeCounts(own, suites); }
                     this.reloadShownTrayTabs();
                 } else if (topic === "todayItems") this.reloadTrayTab("today");
                 else if (topic.indexOf("chatRoom:") === 0) { if (!moqui.chat || moqui.chat.trayReloads(jsonObj)) this.reloadTrayTab("chat"); }
                 else if (topic === "notifications" || this.shellNotificationTopics.indexOf(topic) >= 0) this.reloadTrayTab("notifications");
+            },
+            // whether an app's providers are for the page: those of its suite and of the apps of none, all while it has none
+            isOfPage(app) { return !app.suite || !this.pageSuite || app.suite === this.pageSuite; },
+            // the tray's tabs of a shell's values; id: the tab and its screen
+            trayTabsOf(values) {
+                const labels = this.labels;
+                // in the order of the header's buttons, which have the tabs' names and icons
+                return [{ key: "today", icon: "sym_o_today", label: labels.today, url: values.trayToday },
+                    { key: "notifications", icon: "sym_o_notifications", label: labels.trayNotifications, url: values.trayNotifications },
+                    { key: "chat", icon: "sym_o_chat", label: labels.chat, url: values.trayChat },
+                    { key: "dialer", icon: "sym_o_call", label: labels.trayDialer, url: values.trayDialer }]
+                    .filter((tab) => tab.url).map((tab) => {
+                        const loadUrl = this.shellLoadPath(tab.url);
+                        return Object.assign(tab, { loadUrl, id: tab.key + " " + loadUrl });
+                    });
+            },
+            // the screens of a suite's own shell, else the theme's
+            shellValuesOf(suite) {
+                const data = this.shellData || {};
+                return (suite && data.suites && data.suites[suite] && data.suites[suite].shell) || data.shell || {};
             },
             // a count of shellCounts: a number, or a map's total or count
             countOf(key) {
@@ -15992,7 +16125,10 @@
                 this.trayLoaded[key] = true;
                 this.trayMounted = true;
                 this.trayOpen = !this.trayGroup;
-                if (this.trayGroup) moqui.floats.focus(this.trayGroup.id);
+                if (this.trayGroup) {
+                    this.trayWindowBack(this.trayGroup);
+                    moqui.floats.focus(this.trayGroup.id);
+                }
                 this.saveTray();
             },
             closeTray() { this.trayOpen = false; this.saveTray(); },
@@ -16059,6 +16195,68 @@
             },
             // the float body a tab's teleport targets, while it floats and the body is mounted (moqui.floats.target)
             trayFloatTarget(key) { return this.trayFloating[key] ? moqui.floats.target("tray", key) : null; },
+            // The tray of another suite's shell (docs/ui/Qvt-Client.md, "Suites"): before are the tabs of the one left. What was loaded there
+            // stays, out of sight, with what was typed in it, and its windows are hidden; back there both are as they were. A tab whose
+            // screen is the same in both goes on, and a window of a tab both have shows this shell's screen.
+            changeTrayShell(before, tabs) {
+                const left = this.trayShell, now = this.shellSuite, floats = moqui.floats;
+                this.trayShell = now;
+                const back = this.trayLeft[now];
+                this.trayLeft[left] = { tab: this.trayTab, open: before.length ? this.trayOpen : !!(this.trayLeft[left] && this.trayLeft[left].open) };
+                const goesOn = (tab, list) => list.some((one) => one.id === tab.id);
+                before.filter((tab) => this.trayLoaded[tab.key] && !goesOn(tab, tabs))
+                    .forEach((tab) => this.trayKept.push({ id: tab.id, key: tab.key, loadUrl: tab.loadUrl, scroll: this.trayScroll[tab.key] }));
+                const loaded = {}, scroll = {}, returned = [];
+                tabs.forEach((tab) => {
+                    const kept = this.trayKept.find((one) => one.id === tab.id);
+                    if (goesOn(tab, before)) {
+                        loaded[tab.key] = !!this.trayLoaded[tab.key];
+                        scroll[tab.key] = this.trayScroll[tab.key];
+                    } else if (kept) {
+                        loaded[tab.key] = true;
+                        scroll[tab.key] = kept.scroll;
+                        returned.push(tab.key);
+                    }
+                });
+                this.trayKept = this.trayKept.filter((one) => !goesOn(one, tabs));
+                this.trayLoaded = loaded;
+                this.trayScroll = scroll;
+                if (floats) {
+                    floats.state.floats.filter((f) => f.kind === "tray" && !tabs.some((tab) => tab.key === f.key)).forEach((f) => this.trayWindowAway(f));
+                    tabs.forEach((tab) => {
+                        // one floated before the page loaded, whose shell was not the first shown
+                        if (!floats.find("tray", tab.key) && floats.wasFloated("tray", tab.key)) this.undockTrayTab(tab.key, true);
+                        const f = floats.find("tray", tab.key);
+                        if (!f) return;
+                        loaded[tab.key] = true;
+                        this.trayWindowBack(f);
+                    });
+                    if (this.trayGroup && this.trayDockedTabs.length) this.trayWindowBack(this.trayGroup);
+                }
+                if (back && this.trayDockedTabs.some((tab) => tab.key === back.tab)) this.trayTab = back.tab;
+                // the shell left had no tray, which closed the one before it
+                if (back && !before.length && !this.trayGroup) this.trayOpen = back.open;
+                this.trayLoaded = Object.assign({}, loaded, (this.trayOpen || this.trayGroup) && this.trayDockedTabs.some((tab) => tab.key === this.trayTab) ? { [this.trayTab]: true } : {});
+                this.saveTray();
+                this.$nextTick(() => {
+                    if (!this.shellTray) return;
+                    Object.keys(this.trayLoaded).forEach((key) => this.shellTray.restoreScroll(key));
+                    // what happened meanwhile was told to the other shell's tabs
+                    returned.forEach((key) => this.reloadTrayTab(key));
+                });
+            },
+            // a window of a tab this shell does not have, hidden until the user is back; one they hid themselves stays theirs
+            trayWindowAway(f) {
+                if (f.hidden) return;
+                f.data = Object.assign({}, f.data, { away: true });
+                moqui.floats.hide(f.id);
+            },
+            trayWindowBack(f) {
+                if (!f.data || !f.data.away) return;
+                f.data = undefined;
+                f.hidden = false;
+                moqui.floats.save();
+            },
             undockTrayGroup(restore) {
                 const floats = this.trayFloatKind();
                 if (!floats || !floats.canFloat() || !this.trayTabs.length) return false;
@@ -16068,8 +16266,10 @@
                 this.trayOpen = false;
                 this.trayMounted = true;
                 this.trayTab = current?.key || "";
-                if (current) this.trayLoaded[current.key] = true;
-                else floats.hide(id);
+                if (current) {
+                    this.trayLoaded[current.key] = true;
+                    this.trayWindowBack(this.trayGroup);
+                } else this.trayWindowAway(this.trayGroup);
                 this.saveTray();
                 return true;
             },
@@ -16081,6 +16281,7 @@
                 this.trayLoaded[key] = true;
                 this.trayMounted = true;
                 if (!floats.open("tray", key, { restore: !!restore })) return false;
+                this.trayWindowBack(floats.find("tray", key));
                 if (this.trayTab === key) {
                     const next = this.trayDockedTabs[0];
                     this.trayTab = next ? next.key : "";
@@ -16277,7 +16478,7 @@
                 return false;
             },
             shellPopupOpen() { return !!(root.document && root.document.querySelector(".q-dialog, .q-menu")); },
-            // The keymap providers of the apps: a "global" scope is on everywhere, another while its app is the current one.
+            // The keymap providers of the apps: a "global" scope is on everywhere in the app's suite, another while its app is the current one.
             registerProviderKeys() {
                 (this.providerKeysOff || []).forEach((off) => off());
                 this.providerKeysOff = [];
@@ -16285,7 +16486,7 @@
                     const keymaps = app.providers && Array.isArray(app.providers.keymaps) ? app.providers.keymaps : [];
                     keymaps.forEach((map) => {
                         const scope = map.scope || "global";
-                        const when = scope === "global" ? null : () => this.currentAppName === app.name || this.currentAppName === scope;
+                        const when = scope === "global" ? () => this.isOfPage(app) : () => this.currentAppName === app.name || this.currentAppName === scope;
                         const bindings = (map.keys || []).map((key) => ({
                             keys: key.keys, label: key.label, action: key.action || null, when,
                             run: () => {
@@ -16617,17 +16818,33 @@
             qLayoutMinHeight(offset) { return { minHeight: offset ? "calc(100vh - " + offset + "px)" : "100vh" }; }
         },
         watch: {
-            // A changed theme can remove or replace tabs while the windows are open.
-            trayTabs(tabs) {
+            // another suite's app, another shell: its counts here, its tray with its tabs below
+            shellSuite(suite) { this.shellCounts = this.countsBySuite[suite] || {}; },
+            // the suite goes with the page's requests, and is the tab's own for the apps of none
+            pageSuite: { immediate: true, handler(suite, before) {
+                moqui.pageSuite = suite;
+                if (!this.shellData) return;
+                this.lastSuite = suite;
+                moqui.keepSuite(suite);
+                if (before) {
+                    this.loadShellIndicators();
+                    this.renewRecentRecords();
+                }
+            } },
+            // A changed theme can remove or replace tabs while the windows are open, and an app of another suite brings its shell's.
+            trayTabs(tabs, before) {
+                if (this.trayShell !== this.shellSuite) this.changeTrayShell(before || [], tabs);
+                const all = this.trayTabsOfAll;
+                this.trayKept = this.trayKept.filter((kept) => all.some((tab) => tab.id === kept.id));
                 const floats = moqui.floats;
                 if (!floats || !this.trayMounted) return;
                 for (const f of [...floats.state.floats]) {
-                    if (f.kind === "tray" && !tabs.some(tab => tab.key === f.key)) floats.close(f.id);
+                    if (f.kind === "tray" && !(f.data?.away ? all : tabs).some(tab => tab.key === f.key)) floats.close(f.id);
                 }
                 if (!this.trayDockedTabs.some(tab => tab.key === this.trayTab)) {
                     this.trayTab = this.trayDockedTabs[0]?.key || "";
                     if (this.trayTab) this.trayLoaded[this.trayTab] = true;
-                    else if (this.trayGroup) floats.hide(this.trayGroup.id);
+                    else if (this.trayGroup) this.trayWindowAway(this.trayGroup);
                     else this.closeTray();
                 }
             },
@@ -16681,7 +16898,7 @@
                         if (eqIdx <= 0) return;
                         const key = parm.substring(0, eqIdx);
                         const value = parm.substring(eqIdx + 1);
-                        if (key.indexOf("_op") > 0 || key.indexOf("_not") > 0 || key.indexOf("_ic") > 0 || excludeKeys.indexOf(key) >= 0 || key === value) return;
+                        if (key.indexOf("_op") > 0 || key.indexOf("_not") > 0 || key.indexOf("_ic") > 0 || excludeKeys.indexOf(key) >= 0 || key in moqui.pageParameters || key === value) return;
                         if (titleParms.length > 0) titleParms += ", ";
                         try { titleParms += decodeURIComponent(value); } catch (err) { titleParms += value; }
                         dpCount++;
@@ -16779,6 +16996,18 @@
 
             // ---- the suite shell ----
             shellApps() { return this.shellData ? this.shellData.apps : []; },
+            // The suite of the page (docs/ui/Qvt-Client.md, "Suites"): the current app's; in an app of every suite, or none, the one
+            // the person came from, else their only one. "" where no app says one.
+            pageSuite() {
+                if (!this.shellData) return this.lastSuite;
+                if (this.currentApp && this.currentApp.suite) return this.currentApp.suite;
+                const suites = Array.from(new Set(this.shellApps.map((app) => app.suite).filter(Boolean)));
+                return suites.includes(this.lastSuite) ? this.lastSuite : suites.length === 1 ? suites[0] : "";
+            },
+            // the suite whose own shell the page has, "" for the theme's
+            shellSuite() { return this.shellData && this.shellData.suites && this.shellData.suites[this.pageSuite] ? this.pageSuite : ""; },
+            // the apps of the page's suite and of every one, whose providers the shell offers here
+            suiteApps() { return this.shellApps.filter((app) => this.isOfPage(app)); },
             // the drawer as a rail: the user's QUASAR_LEFT_MINI where the drawer is docked (wider than its breakpoint, as Quasar has it)
             leftMiniShown() { return this.leftMini && !!(this.$q && this.$q.screen && this.$q.screen.width > 1023); },
             // the drawer's width within its limits for the window (moqui.drawerWidth), and the widest it may be dragged
@@ -16787,7 +17016,7 @@
             // the tray's, in the room it has now (trayWidthFor): trayWidth is the user's own, which comes back with the room
             trayWidthShown() { return this.trayWidthFor(this.trayWidth); },
             trayWidthMax() { return this.trayWidthFor(Number.MAX_SAFE_INTEGER); },
-            shellValues() { return this.shellData && this.shellData.shell ? this.shellData.shell : {}; },
+            shellValues() { return this.shellValuesOf(this.shellSuite); },
             currentAppName() { return this.currentPathList.length ? this.currentPathList[0] : ""; },
             currentApp() { return this.shellApps.find((app) => app.name === this.currentAppName) || null; },
             // the current app's title in the header; the theme's title outside an app (the AppList)
@@ -16795,7 +17024,7 @@
             // the apps with the current one first, for the + menu and the account menu
             shellAppsCurrentFirst() {
                 const current = this.currentApp;
-                return current ? [current].concat(this.shellApps.filter((app) => app !== current)) : this.shellApps;
+                return current ? [current].concat(this.suiteApps.filter((app) => app !== current)) : this.suiteApps;
             },
             // the + menu: the quick-create kinds of the apps, the current app's first, once per screen; a kind that needs a record
             // only with one in the screen context
@@ -16823,19 +17052,24 @@
             },
             shellNotificationTopics() {
                 const out = [];
-                this.shellApps.forEach((app) => ((app.providers && app.providers.notificationTopics) || []).forEach((topic) => { if (out.indexOf(topic) < 0) out.push(topic); }));
+                this.suiteApps.forEach((app) => ((app.providers && app.providers.notificationTopics) || []).forEach((topic) => { if (out.indexOf(topic) < 0) out.push(topic); }));
                 return out;
             },
-            // the tabs of the tray: the screens the theme names (STRT_TRAY_TODAY, STRT_TRAY_CHAT, STRT_TRAY_NOTIFICATIONS, STRT_TRAY_DIALER)
-            trayTabs() {
-                const values = this.shellValues;
-                const labels = this.labels;
-                // in the order of the header's buttons, which have the tabs' names and icons
-                return [{ key: "today", icon: "sym_o_today", label: labels.today, url: values.trayToday },
-                    { key: "notifications", icon: "sym_o_notifications", label: labels.trayNotifications, url: values.trayNotifications },
-                    { key: "chat", icon: "sym_o_chat", label: labels.chat, url: values.trayChat },
-                    { key: "dialer", icon: "sym_o_call", label: labels.trayDialer, url: values.trayDialer }]
-                    .filter((tab) => tab.url).map((tab) => Object.assign(tab, { loadUrl: this.shellLoadPath(tab.url) }));
+            // the tabs of the tray: the screens the suite's shell or the theme names (STRT_TRAY_TODAY, STRT_TRAY_CHAT, STRT_TRAY_NOTIFICATIONS, STRT_TRAY_DIALER)
+            trayTabs() { return this.trayTabsOf(this.shellValues); },
+            // those of every shell the user has
+            trayTabsOfAll() {
+                const suites = (this.shellData && this.shellData.suites) || {};
+                return [""].concat(Object.keys(suites)).flatMap((suite) => this.trayTabsOf(this.shellValuesOf(suite)));
+            },
+            // The screens the tray holds: its tabs' (current), and those loaded in the shell of another suite, out of sight with what was
+            // typed in them until the user is back there. In one order whatever is shown: a moved element loses its scroll.
+            trayScreens() {
+                const tabs = this.trayTabs.map((tab) => ({ id: tab.id, key: tab.key, loadUrl: tab.loadUrl, containerId: "m-tray-" + tab.key,
+                    current: true, loaded: !!this.trayLoaded[tab.key] }));
+                const kept = this.trayKept.filter((one) => !tabs.some((tab) => tab.id === one.id)).map((one) => ({ id: one.id, key: one.key, loadUrl: one.loadUrl,
+                    containerId: "m-tray-" + one.key + "-away", current: false, loaded: true }));
+                return tabs.concat(kept).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
             },
             // the tabs that float, by key (moqui.floats, kept with the float places), and the ones left in the tray's strip
             trayFloating() {
@@ -16906,14 +17140,14 @@
             myPresence() { return moqui.chat && this.userId ? moqui.chat.myPresence() : ""; },
             paletteSources() {
                 const out = [];
-                this.shellApps.forEach((app) => ((app.providers && app.providers.paletteSources) || []).forEach((source) => {
+                this.suiteApps.forEach((app) => ((app.providers && app.providers.paletteSources) || []).forEach((source) => {
                     if (!out.some((other) => other.group === source.group)) out.push(source);
                 }));
                 return out;
             },
-            paletteScreens() { return palette.screens(this.shellApps); },
+            paletteScreens() { return palette.screens(this.suiteApps); },
             // the current app's switcher groups, first in the palette with no prefix (Comms' Chat rooms)
-            paletteLead() { return palette.leadGroups(this.shellApps, this.currentAppName); },
+            paletteLead() { return palette.leadGroups(this.suiteApps, this.currentAppName); },
             paletteActions() {
                 const seen = {};
                 const out = [];
@@ -16953,8 +17187,13 @@
             // the palette's Recent: the server's recent records (palette.recentRows), else the screens of this page before the
             // current one, newest first
             paletteRecent() {
-                const history = this.navHistoryList.slice(1).map((item) => ({ title: item.title, url: item.pathWithParams, image: item.image, imageType: item.imageType }));
-                return palette.recentRows(this.recentRecords, this.shellApps, this.linkBasePath, history, this.screenRecord);
+                // both of the page's suite: the server lists no other's, but one noted or shown before a change may be
+                const others = this.shellApps.filter((app) => !this.isOfPage(app)).map((app) => app.name);
+                const appOf = (url) => { const text = String(url || ""), base = this.linkBasePath + "/"; return text.indexOf(base) === 0 ? text.slice(base.length).split(/[/?#]/)[0] : ""; };
+                const history = this.navHistoryList.slice(1).filter((item) => !others.length || !others.includes(appOf(item.pathWithParams)))
+                    .map((item) => ({ title: item.title, url: item.pathWithParams, image: item.image, imageType: item.imageType }));
+                const recent = others.length && this.recentRecords ? this.recentRecords.filter((record) => !record || !others.includes(record.app)) : this.recentRecords;
+                return palette.recentRows(recent, this.shellApps, this.linkBasePath, history, this.screenRecord);
             },
             // the help: the documents of each level of the path, as a screen's show on its subscreens (a detail screen's on
             // each tab), each sent by its own screen's screenDoc; a title once, where a screen and its tab name one document

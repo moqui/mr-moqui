@@ -1,4 +1,8 @@
-// Internal dispatcher for DocumentSourceServices. A ref resolves on each read under the caller's current rights.
+// A file or document named by typed keys, resolved again on each use under the caller's current rights.
+// - open(source) is the dispatcher of DocumentSourceServices, for Assist: its rules (eligible, assistDrive, assistPage) are
+//   beside the checks a download makes, and every one of them stays there.
+// - fileFor(source) is for the screens that open or import a user's file: the checks of a download alone, and for an agent all
+//   of open's rules too, as one reaches those screens with its screen tool, or a program with agent-apps over SSH.
 // Forward only a source's own keys. In particular never pass through includeHidden, userId, internal or location.
 const MAX = Math.min(16 * 1024 * 1024, Number(ec.factory.getConfValue("resource-facade/document-reader@max-bytes")) || 16 * 1024 * 1024)
 const unavailable = {reasonCode: "unavailable"}
@@ -6,7 +10,7 @@ const limit = {reasonCode: "limit"}
 const resource = "org.moqui.resource."
 const wiki = resource + "WikiServices."
 const git = "org.moqui.git.GitServices."
-const {checkedCall: call, checkedOne: sourceRow} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+const {checkedCall: call, checkedOne: sourceRow, bytesText} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const id = s => typeof s === "string" && s.length > 0 && s.length <= 255 && !/[\x00-\x1f#\\/]/.test(s)
 const pathOk = path => typeof path === "string" && path.length <= 2048 &&
     path.split("/").every(part => id(part) && part !== "." && part !== ".." && part.toLowerCase() !== ".trash")
@@ -36,17 +40,21 @@ function bytesOf(ref, fileName, contentType, asText = false, max = MAX) {
         stream.close()
     }
 }
-function driveInfo({driveId, path, versionName}) {
-    if (!id(driveId) || !pathOk(path) || (versionName && !id(versionName))) return null
-    const access = call(resource + "FileServices.get#DriveAccess", {driveId, path})
-    const drive = access.drive
-    if (!drive || !(access.level >= 1) || ["RdkRecords", "RdkMirror"].includes(drive.driveKindEnumId) ||
-            !["folder", "git-db", "git-local"].includes(drive.storage)) return null
-    const info = call(resource + "FileServices.get#ResourceInfo", {driveId, path, versionName, opened: false}).resource
+const driveKeysOk = ({driveId, path, versionName}) => id(driveId) && pathOk(path) && (!versionName || id(versionName))
+// Assist reads no records drive, no mirror or remote repository and no folder of the server.
+function assistDrive({driveId, path}) {
+    const {drive, level} = call(resource + "FileServices.get#DriveAccess", {driveId, path})
+    return !!drive && level >= 1 && !["RdkRecords", "RdkMirror"].includes(drive.driveKindEnumId) &&
+        ["folder", "git-db", "git-local"].includes(drive.storage)
+}
+// What a download of a drive's file asks: get#ResourceInfo, which asks get#DriveAccess (members, shares, records, trash).
+function driveFile({driveId, path, versionName}, ask = call) {
+    const info = ask(resource + "FileServices.get#ResourceInfo", {driveId, path, versionName, opened: false}).resource
     if (!info || info.isDirectory || !info.location) return null
     if (versionName && !ec.resource.getLocationReference(info.location.split("#")[0]).getVersion(versionName)) return null
     return info
 }
+const driveInfo = source => (driveKeysOk(source) && assistDrive(source) ? driveFile(source) : null)
 function drive(source) {
     const info = driveInfo(source)
     if (!info) return unavailable
@@ -71,35 +79,43 @@ function mailAttachments(key) {
     }
     return {attachments, truncated: false}
 }
-function mail({store, attachmentId}) {
-    if (!["email", "internal"].includes(store) || !id(attachmentId) || !comms()) return unavailable
-    const file = call("org.moqui.comms.InboxServices.run#Operation", {
+// What a download of a message's file asks: the Inbox itself, then its provider, which asks for the message.
+function mailFile({store, attachmentId}, ask = call) {
+    if (!["email", "internal"].includes(store) || !id(attachmentId) || !comms()) return null
+    const file = ask("org.moqui.comms.InboxServices.run#Operation", {
         operation: "get#MessageAttachment", parameters: {store, id: attachmentId}
     }).result
-    if (!file?.fileName) return unavailable
+    return file?.fileName ? file : null
+}
+function mail(source) {
+    const file = mailFile(source)
+    if (!file) return unavailable
     if (file.contentBytes) return {...named(file.fileName, file.contentType), contentBytes: file.contentBytes}
     if (!String(file.location || "").startsWith("dbresource://")) return unavailable
     return bytesOf(ec.resource.getLocationReference(file.location), file.fileName, file.contentType)
 }
-function page({kind, wikiPageId, versionName, attachment}) {
-    if (!id(wikiPageId) || (versionName && !id(versionName))) return unavailable
+// A page the user may view, and none of a chat room that is hidden from agents.
+function assistPage(wikiPageId) {
     const row = sourceRow("moqui.resource.wiki.WikiPage", {wikiPageId})
-    if (!row || !call(wiki + "get#WikiPageAccess", {wikiPageId}).canView) return unavailable
+    if (!row || !call(wiki + "get#WikiPageAccess", {wikiPageId}).canView) return false
     const room = sourceRow("moqui.chat.ChatRoom", {wikiSpaceId: row.wikiSpaceId})
-    if (room) {
-        const hidden = call("org.moqui.chat.ChatServices.find#AgentHiddenRooms",
-            {chatRoomIdList: [room.chatRoomId], forRead: true, forAgent: true})
-        if (hidden.hiddenRoomIdList?.length !== 0) return unavailable
-    }
+    if (!room) return true
+    const hidden = call("org.moqui.chat.ChatServices.find#AgentHiddenRooms",
+        {chatRoomIdList: [room.chatRoomId], forRead: true, forAgent: true})
+    return hidden.hiddenRoomIdList?.length === 0
+}
+// get#WikiPageAttachment resolves only the current attachment, never a historical page's file.
+const attachmentOf = ({wikiPageId, attachment}, ask = call) =>
+    id(attachment) && pathOk(attachment) ? ask(wiki + "get#WikiPageAttachment", {wikiPageId, filename: attachment}).attachmentReference : null
+function page({kind, wikiPageId, versionName, attachment}) {
+    if (!id(wikiPageId) || (versionName && !id(versionName)) || !assistPage(wikiPageId)) return unavailable
     if (kind === "board") {
         const text = ec.resource.script("component://framework/service/org/moqui/resource/WikiBoardTools.js").read({wikiPageId})
         return {...named("board.txt", "text/plain"), text}
     }
     if (attachment) {
-        // get#WikiPageAttachment resolves only the current attachment, never a historical page's file.
-        if (versionName || !id(attachment) || !pathOk(attachment)) return unavailable
-        const ref = call(wiki + "get#WikiPageAttachment", {wikiPageId, filename: attachment}).attachmentReference
-        return bytesOf(ref, attachment)
+        if (versionName) return unavailable
+        return bytesOf(attachmentOf({wikiPageId, attachment}), attachment)
     }
     const out = call(wiki + "render#WikiPage", {wikiPageId, versionName, textOnly: true})
     if (!out.exists || out.pageText == null) return unavailable
@@ -195,7 +211,8 @@ function statement(source) {
 }
 
 function eligible() {
-    if (!ec.user.userId || !ec.user.hasPermission("AgentUse") || ec.user.hasPermission("EXTERNAL_USER")) return false
+    if (!ec.user.userId || !ec.user.hasPermission("AgentUse") || ec.user.hasPermission("EXTERNAL_USER")
+            || ec.user.hasPermission("GUARDED_ACCOUNT")) return false
     // A remote chat member can have AgentUse through AGENT_MCP_USERS. Its reads stay in the
     // existing MCP and chat adapters, even when its remote endpoint is no longer active.
     if (!ec.factory.hasFeature("llm")) return true
@@ -235,6 +252,9 @@ function findFiles(text) {
     }
     return files
 }
+// Whether a source has its kind and only that kind's own keys, each a text.
+const keysOk = (source, keys) => Object.entries(source).every(([key, value]) => (key === "kind" || keys.includes(key)) &&
+    typeof value === "string" && value.length && value.length <= 2048 && !/[\x00-\x1f]/.test(value))
 function open(source) {
     if (!eligible()) return unavailable
     const readers = {
@@ -250,8 +270,7 @@ function open(source) {
     }
     if (!source || !Object.prototype.hasOwnProperty.call(readers, source.kind)) return unavailable
     const [reader, ...keys] = readers[source.kind]
-    if (!Object.entries(source).every(([key, value]) => (key === "kind" || keys.includes(key)) &&
-            typeof value === "string" && value.length && value.length <= 2048 && !/[\x00-\x1f]/.test(value))) return unavailable
+    if (!keysOk(source, keys)) return unavailable
     ec.message.pushErrors()
     try {
         const file = reader(source)
@@ -267,4 +286,93 @@ function open(source) {
     }
 }
 
-;({open, findFiles, mailAttachments})
+// A read for fileFor: in a transaction of its own, so that a refusal does not make the caller's one roll back.
+const askApart = (name, parameters) =>
+    ec.service.sync().name(name).parameters(parameters).requireNewTransaction(true).call() || {}
+// The size of what is there, as openStream tells it; null for what is not a file, or cannot tell.
+function sizeOf(location) {
+    const stream = ec.resource.getLocationReference(location).openStream()
+    if (!stream) return null
+    try { return stream.size == null ? null : Number(stream.size) } finally { stream.close() }
+}
+// The kinds a person opens a file from. Each answers {file: {fileName, contentType, ...}, location} or {file, bytes}, or null.
+const fileKinds = {
+    drive: {
+        keys: ["driveId", "path", "versionName"],
+        find(source, agent) {
+            if (!driveKeysOk(source) || (agent && !assistDrive(source))) return null
+            const info = driveFile(source, askApart)
+            return info && {location: info.location, file: {...named(info.name, info.contentType),
+                versionName: source.versionName || info.versionName || null, driveId: source.driveId, path: info.path,
+                canWrite: !!info.canWrite}}
+        }
+    },
+    mail: {
+        keys: ["store", "attachmentId"],
+        find(source, agent) {
+            const found = mailFile(source, askApart)
+            // a name, never a path: the sender chose it
+            const fileName = String(found?.fileName || "").split(/[\\/]/).pop().replace(/[\x00-\x1f]/g, "").trim()
+            if (!fileName) return null
+            const file = {...named(fileName, found.contentType), versionName: null}
+            if (found.contentBytes) return {file, bytes: found.contentBytes}
+            const location = String(found.location || "")
+            if (!location || (agent && !location.startsWith("dbresource://"))) return null
+            return {file, location}
+        }
+    },
+    wiki: {
+        keys: ["wikiPageId", "attachment"],
+        find(source, agent) {
+            if (!id(source.wikiPageId) || !(agent ? assistPage(source.wikiPageId) :
+                askApart(wiki + "get#WikiPageAccess", {wikiPageId: source.wikiPageId}).canView)) return null
+            const ref = attachmentOf(source, askApart)
+            return ref?.exists && ref.file ? {location: ref.location, file: {...named(source.attachment), versionName: null}} : null
+        }
+    }
+}
+// The bytes of a message that keeps them itself, as a file only this answer names. clean#DriveTempFiles removes it a day later.
+function keepBytes(fileName, bytes) {
+    const name = fileName.replace(/[^A-Za-z0-9._-]/g, "_").slice(-100).replace(/^\.+/, "") || "file"
+    const ref = ec.resource.getLocationReference(`runtime://tmp/drive-source/${ec.user.randomString(16)}/${name}`)
+    ref.putBytes(bytes)
+    return ref.location
+}
+// Where the file of a source (a map, or a screen's fileSource parameter as it came) is, for server script alone: never send
+// the location to a client. A file that is not there and one the user may not have give the same answer. The caller has
+// authorization on, and what it does with the file is its own to check. Call it in the screen's own request, never in async work
+// or a job, which does not know that agent-apps asked.
+// With assistRules a person is asked as an agent is, to learn whether Assist may have the file they open: a reasonCode of
+// "unavailable" says that it may not, and one of "limit" only that the file is too large for the document reader.
+function fileFor(source, {maxBytes = MAX, infoOnly = false, assistRules = false} = {}) {
+    const refused = {...unavailable, message: ec.l10n.localize("This file is not there, or you may not open it.")}
+    if (typeof source === "string") {
+        try { source = source.length <= 8192 ? JSON.parse(source) : null } catch (e) { return refused }
+    }
+    // with no user the access services answer as for the system's own work
+    if (!ec.user.userId || !source || typeof source !== "object" || !Object.prototype.hasOwnProperty.call(fileKinds, source.kind) ||
+            !keysOk(source, fileKinds[source.kind].keys)) return refused
+    ec.message.pushErrors()
+    try {
+        // an agent's run or a session narrowed for one that is not named, and a screen an agent has open: agent-apps has no run
+        const agent = assistRules || !!ec.user.agentAtWork || ec.screen.isAgentRender() || (ec.factory.hasFeature("llm") && ec.llm.inAgentRun())
+        if (agent && !eligible()) return refused
+        const found = fileKinds[source.kind].find(source, agent)
+        if (!found || ec.message.hasError()) return refused
+        const size = found.bytes ? found.bytes.length : sizeOf(found.location)
+        if (size == null) return refused
+        const most = agent ? Math.min(maxBytes, MAX) : maxBytes
+        if (!Number.isSafeInteger(size) || size < 0 || size > most)
+            return {...limit, message: ec.resource.expand("This file is too large to open here. The most is ${most}.", null, {most: bytesText(most)})}
+        const file = {...found.file, size}
+        return infoOnly ? file : {...file, location: found.bytes ? keepBytes(file.fileName, found.bytes) : found.location}
+    } catch (e) {
+        ec.logger.warn("Could not open a file of the kind " + source.kind)
+        return refused
+    } finally {
+        ec.message.clearErrors()
+        ec.message.popErrors()
+    }
+}
+
+;({open, fileFor, findFiles, mailAttachments})

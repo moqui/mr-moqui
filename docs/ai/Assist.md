@@ -23,8 +23,8 @@ provider, the full run → stream → decide → resume flow, and the audit log)
 - **Where.** Each call is `/assist/<call>` under the webapp root (`appRootPath + "/assist/" + call`). The reads are
   `GET` with query parameters; the writes are `POST`. A call with the other method is 405.
 - **Who.** The browser session's cookie. Every call acts for the current user only and needs the `AgentUse`
-  permission. A user with the framework permission `EXTERNAL_USER` (an app's outside users, such as client contacts)
-  never holds `AgentUse` or the other agent permissions, starts no run and gets no model call (`ec.llm` included). A conversation, run, approval, question, hand-off or message of anyone else is **not found** (404),
+  permission. A user with the framework permission `EXTERNAL_USER` (an app's outside users, such as client contacts) or
+  `GUARDED_ACCOUNT` (a [guarded account](Guarded-Accounts.md), such as a child's) never holds `AgentUse` or the other agent permissions, starts no run and gets no model call (`ec.llm` included). A conversation, run, approval, question, hand-off or message of anyone else is **not found** (404),
   never named. A call made from inside an agent's own run is refused (403): nobody, the agent included, drives a
   conversation that is not theirs.
 - **The session token.** Every `POST` presents the session token, as every transition that runs actions does: the
@@ -89,7 +89,9 @@ password widgets.
 
 - `path` is the screen path; `/qapps/…` is read as `/apps/…` (the screen sessions' tree), and one that is not a plain
   path from the root (a scheme, a host, `..`, `//`, a backslash, a control character) is no path. Parameters are
-  flat strings (at most 50). `forms` are the registered `m-form`s of the page and its open dialogs, by the qvt
+  flat strings (at most 50). `fileSource`, which names the file a page was opened with
+  ([Openers of a file](../ui/Qvt-Client.md#openers-of-a-file)), is left out by the server when Assist may not open that
+  file, for a picture of the page too. `forms` are the registered `m-form`s of the page and its open dialogs, by the qvt
   `domId`, with the values the user changed (`moqui.fieldChanged`) and their names in `dirty` (at most 20 forms of
   100 values of 4000 characters); `dialogs` are the open container dialogs' ids.
 - The sync-in (below) takes `path`, `parameters`, the dirty values and `dialogs`. The tail of the message (plan 7.1)
@@ -153,7 +155,7 @@ A user may turn off, for agents, any tool, any permission they hold and any arti
 the drawer's Settings dialog and the terminal's Settings overlay, over `GET/POST settings`. A row of
 `moqui.agent.AgentUserWithhold` (`userId`, `withholdTypeEnumId` `AWT_TOOL|AWT_PERMISSION|AWT_ARTIFACT_GROUP`,
 `withholdId`) is one item turned off, for every agent, until the user turns it back on. `AgentUse` cannot be turned off
-(Assist would end), `EXTERNAL_USER` is never listed (it restricts), and a group the user's groups are only denied is shown
+(Assist would end), `EXTERNAL_USER` and `GUARDED_ACCOUNT` are never listed (they restrict), and a group the user's groups are only denied is shown
 read-only: a deny is never turned off.
 
 - **Where it applies.** Runs on the drawer and the terminal (`run::narrow`), and work started from them: their parallel
@@ -859,7 +861,10 @@ Tools › Data › Grid) Assist has three tools, defined in `Dashboards/CalcGrid
   it cannot.
 - **What a sheet may not tell.** A sheet with a data sheet whose entity has an [opted-out](#ai-opt-out) field, or one over
   SQL, is refused whole to an agent, its panels on a dashboard too: a formula beside it may hold the value. One over a search
-  dataset is not looked at so: a DataDocument that indexes such a text gives it to a sheet as it does to `search`.
+  dataset is not looked at so: a DataDocument that indexes such a text gives it to a sheet as it does to `search`. So is a
+  sheet its user opened from a file that Assist may not open itself (of a records drive, a mirror or a folder of the server, or
+  an attachment of a page of a room hidden from agents): the page tells Assist nothing of it, and offers no Ask Assist. Saved
+  as a document or to Files it is under the readers of what was saved, and Assist's rules for that.
 
 On the rows of Tools › Data › Grid, for administrators (`Tools/Data/Grid.xml`, `tools/template/GridTools.js`):
 

@@ -19,6 +19,7 @@
 //! - [`apart`]: an agent's edit tried in a process of its own, which is ended when it takes too much.
 //! - [`book`]: a workbook file as a model, its formulas from an xls, xlsb or ods typed over its values.
 //! - [`dataset`]: a search dataset's query as a data sheet, read through the report engine as the reader.
+//! - [`delimited`]: a CSV or TSV file as a workbook of one sheet, its texts kept as they are.
 //! - [`fill`]: the engine work, with no `ExecutionContext`: a data sheet filled with rows, the stored form.
 //! - [`log`]: a saved document's edit log, which every room of it follows, and each person's undo and redo.
 //! - [`profile`]: the access profiles, which say what a person who is not an administrator may read.
@@ -37,6 +38,7 @@ pub mod apart;
 pub mod book;
 pub mod charts;
 pub mod dataset;
+pub mod delimited;
 pub mod fill;
 pub mod log;
 pub mod profile;

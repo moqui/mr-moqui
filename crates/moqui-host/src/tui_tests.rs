@@ -101,7 +101,7 @@ fn quick_create_keeps_record_required_kinds_marked() {
         "paletteActions": [{"label": "Find", "url": "/qapps/Commons/Find", "requiresRecord": true}]
     }}]});
     let mut shell = ShellInfo::default();
-    shell_values(&data, &mut shell);
+    shell_values(&data, "", &mut shell);
     let choices: Vec<(&str, bool)> = shell
         .quick_create
         .iter()
@@ -112,6 +112,44 @@ fn quick_create_keeps_record_required_kinds_marked() {
         !shell.actions[0].requires_record,
         "only a quick create kind needs a record"
     );
+}
+
+/// The shell of a screen is its suite's (docs/ui/Qvt-Client.md, "Suites"): its apps and those of none, and its own tray and
+/// counts. An app of none is in the suite the user came from; without one, in their only one.
+#[test]
+fn the_shell_is_that_of_the_suite_of_the_screen_shown() {
+    let app = |name: &str, suite: Option<&str>| {
+        serde_json::json!({"name": name, "title": name, "path": format!("/qapps/{name}"), "suite": suite, "providers": {
+            "quickCreate": [{"label": name, "url": format!("/qapps/{name}/New")}],
+            "keymaps": [{"scope": "", "keys": [{"keys": "g x", "label": name, "url": format!("/qapps/{name}")}]}]}})
+    };
+    let data = serde_json::json!({
+        "apps": [app("Work", Some("business")), app("House", Some("home")), app("Maps", None)],
+        "shell": {"trayToday": "/qapps/Work/Today", "trayChat": "/qapps/Work/Chat"}, "counts": {"today": 3},
+        "suites": {"home": {"shell": {"trayToday": "/qapps/House/Today", "trayChat": null}, "counts": {"today": 1}}}
+    });
+    assert_eq!(suite_at(&data, "/apps/House/List?a=1", "business"), "home");
+    assert_eq!(suite_at(&data, "/apps/Maps", "home"), "home");
+    assert_eq!(suite_at(&data, "/apps/Maps", ""), "");
+    let one = serde_json::json!({"apps": [app("House", Some("home")), app("Maps", None)]});
+    assert_eq!(suite_at(&one, "/", "business"), "home");
+    let shown = |suite: &str| {
+        let mut shell = ShellInfo::default();
+        shell_values(&data, suite, &mut shell);
+        let creates: Vec<String> = shell.quick_create.iter().map(|action| action.label.clone()).collect();
+        assert_eq!(shell.keymap.len(), creates.len());
+        (
+            creates.join(","),
+            shell.other_apps.join(","),
+            shell.tray.len(),
+            shell.counts["today"],
+            shell.suite,
+        )
+    };
+    let text = |text: &str| text.to_string();
+    assert_eq!(shown("home"), (text("House,Maps"), text("Work"), 1, 1, text("home")));
+    assert_eq!(shown("business"), (text("Work,Maps"), text("House"), 2, 3, text("")));
+    assert_eq!(shown(""), (text("Work,House,Maps"), text(""), 2, 3, text("")));
 }
 
 /// F4: the go-to chords of the apps' keymaps (`g o`) with their app and scope; a key of another form, or with no screen
@@ -130,7 +168,7 @@ fn the_shell_data_brings_the_apps_go_to_chords() {
         ]
     }}]});
     let mut shell = ShellInfo::default();
-    shell_values(&data, &mut shell);
+    shell_values(&data, "", &mut shell);
     let keys: Vec<(char, &str, &str, &str, &str)> = shell
         .keymap
         .iter()
@@ -325,6 +363,101 @@ fn a_parent_level_names_its_page_and_leaves_the_base_at_the_leaf() {
         page_path_header("/apps/x/Leave Requests+é"),
         "/apps/x/Leave%20Requests%2B%C3%A9"
     );
+}
+
+/// What a screen's answer says it was opened for goes with what is asked from there, but for what the request names
+/// itself (docs/ui/Qvt-Client.md, "Page parameters"), and with nothing asked by the next user.
+#[test]
+fn a_screens_page_parameters_go_with_what_is_asked_from_it() {
+    struct Opened(Arc<Mutex<Vec<(String, String)>>>);
+    impl Transport for Opened {
+        fn send(&self, ask: Ask) -> Result<RenderOutput, LinkError> {
+            let body = serde_json::json!({ "v": 1, "screen": { "path": ask.path, "pathList": [] }, "c": [] });
+            let mut headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+            if ask.path.starts_with("/apps/house") {
+                let told = "houseId=H%202&roomId=".to_string();
+                headers.push((moqui_core::screen::PAGE_PARAMETERS_HEADER.to_string(), told));
+            }
+            lock(&self.0).push((ask.path, ask.page_parameters));
+            Ok(RenderOutput {
+                status: 200,
+                headers,
+                body: body.to_string().into_bytes(),
+            })
+        }
+
+        fn login(&self, _username: &str, _password: &str, _code: &str) -> Result<(), LinkError> {
+            Ok(())
+        }
+
+        fn user(&self) -> Option<String> {
+            Some("fixture".into())
+        }
+    }
+
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let link = Link::over(Opened(Arc::clone(&asked)));
+    let none = BTreeMap::new();
+    let own = BTreeMap::from([("houseId".to_string(), "H1".to_string())]);
+    link.navigation("/apps/house/Find", &none);
+    link.transition("save", "", &none).unwrap();
+    link.transition("save", "", &own).unwrap();
+    link.navigation("/apps/other", &none);
+    link.login("bob", "secret", "").unwrap();
+    link.navigation("/apps/other", &none);
+    let sent: Vec<String> = lock(&asked).iter().map(|(_, sent)| sent.clone()).collect();
+    assert_eq!(sent, ["", "houseId=H+2", "", "houseId=H+2", ""]);
+}
+
+/// Where an app's offers follow what a screen is opened for, the shell data is asked for that, and a screen opened for something else
+/// says that it is to be asked again.
+#[test]
+fn the_shell_data_is_asked_again_for_a_screen_opened_for_something_else() {
+    struct Opened(Arc<Mutex<Vec<String>>>);
+    impl Transport for Opened {
+        fn send(&self, ask: Ask) -> Result<RenderOutput, LinkError> {
+            let mut headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+            let body = if ask.path == "/shellData" {
+                lock(&self.0).push(ask.page_parameters);
+                serde_json::json!({ "apps": [{ "name": "house", "followsPage": true }] })
+            } else if ask.path.starts_with("/menuData") {
+                serde_json::json!([])
+            } else {
+                headers.push((
+                    moqui_core::screen::PAGE_PARAMETERS_HEADER.to_string(),
+                    format!("houseId={}", ask.parameters["houseId"]),
+                ));
+                serde_json::json!({ "v": 1, "screen": { "path": ask.path, "pathList": [] }, "c": [] })
+            };
+            Ok(RenderOutput {
+                status: 200,
+                headers,
+                body: body.to_string().into_bytes(),
+            })
+        }
+
+        fn login(&self, _username: &str, _password: &str, _code: &str) -> Result<(), LinkError> {
+            Ok(())
+        }
+
+        fn user(&self) -> Option<String> {
+            Some("fixture".into())
+        }
+    }
+
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let link = Link::over(Opened(Arc::clone(&asked)));
+    let open = |house: &str| {
+        let parameters = BTreeMap::from([("houseId".to_string(), house.to_string())]);
+        link.level("/apps/house", &parameters).unwrap().shell_again
+    };
+    assert!(!open("H1"), "not asked yet");
+    link.shell("/apps/house").unwrap();
+    assert!(!open("H1"));
+    assert!(open("H2"));
+    link.shell("/apps/house").unwrap();
+    assert!(!open("H2"));
+    assert_eq!(*lock(&asked), ["houseId=H1", "houseId=H2"]);
 }
 
 /// One request a [`Transport`] got: its path, method, parameters and whether it asked for JSON.

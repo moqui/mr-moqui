@@ -624,11 +624,18 @@
             return out;
         };
 
-        const hiddenParams = (n) => sri.getFormHiddenParameters(n);
+        // What the app's page was opened for (docs/ui/Qvt-Client.md, Page parameters), which the forms of the page have under their
+        // own fields.
+        const pageParams = () => sri.getScreenUrlInstance().getPageParameterMap();
+        const pageQuery = () => {
+            const params = pageParams();
+            return Object.keys(params).map((key) => "&" + encodeURIComponent(key) + "=" + encodeURIComponent(params[key])).join("");
+        };
+        const hiddenParams = (n) => Object.assign(pageParams(), sri.getFormHiddenParameters(n));
         const orderList = () => { const text = ctx("orderByField"); return text ? String(text).split(",") : []; };
 
-        const singleValues = (n, descs) => {
-            const out = {};
+        const singleValues = (n, descs, url) => {
+            const out = url.getPageParameterMap();
             if (at(n, "pass-through-parameters") === "true") Object.assign(out, sri.getScreenUrlInstance().getPassThroughParameterMap());
             out.moquiFormName = at(n, "name");
             const stamp = sri.getNamedValuePlain("lastUpdatedStamp", n);
@@ -649,7 +656,7 @@
         // params: the url's parameter map, when the caller has read it already (a list's url, the same for each row)
         const rowValues = (n, descs, url, params) => {
             const out = {};
-            Object.assign(out, params || url.getParameterMap(), hiddenParams(n));
+            Object.assign(out, params || url.getParameterMap(), sri.getFormHiddenParameters(n));
             fieldValues(out, descs);
             out.moquiFormName = at(n, "name");
             out.pageIndex = String(ctx("pageIndex") || "0");
@@ -1543,7 +1550,7 @@
                 "exclude-empty-fields": at(n, "exclude-empty-fields") === "true" ? true : null,
                 "recent-auth": isForm && xn(at(n, "recent-auth")) === "true" ? true : null,
                 ":parent-checkbox-set": st.selectedForm ? "formProps" : null, "co-edit": shared || null,
-                "v-slot:default": "formProps", ":fields-initial": initial(singleValues(n, formAttrs)),
+                "v-slot:default": "formProps", ":fields-initial": initial(singleValues(n, formAttrs, url)),
                 ":validation-errors-initial": isForm ? savedErrors(at(n, "name")) : null
             };
             w((skipStart ? "" : '<div class="q-my-md"><' + tag + A(attrs) + ">"));
@@ -1742,14 +1749,14 @@
                     (activeId === defaultId ? ' <span class="text-info">(' + t(L("My Default")) + ")</span>" : "") + "</p>");
                 // Clear Current Find goes to the screen with formListFindId=_clear, which drops an applied find and does not put the user default back.
                 w('<p class="m-muted">' + t(L("Apply a saved find below. Updating replaces its filters with the current search.")) + '</p><q-list dense separator class="q-my-sm m-saved-find-list">');
-                w("<q-item><q-item-section><m-link" + A({ href: base + "?formListFindId=_clear" }) + ">" + t(L("Clear Current Find")) + "</m-link></q-item-section></q-item>");
+                w("<q-item><q-item-section><m-link" + A({ href: base + "?formListFindId=_clear" + pageQuery() }) + ">" + t(L("Clear Current Find")) + "</m-link></q-item-section></q-item>");
                 if (finds.length) {
                     finds.forEach((find) => {
                         const id = find.formListFind.formListFindId;
                         const label = (find.description || id) + (id === defaultId ? " (" + L("Default") + ")" : "");
                         const fields = Object.assign({ formLocation: sri.getSavedFindFullLocation(at(n, "name")), formListFindId: id }, params);
                         const button = (name, text, color) => '<q-btn dense flat no-caps class="m-saved-find-action"' + A({ type: "submit", name, value: name ? "Y" : null, color: color || "primary", label: text, "data-confirm": name === "DeleteFind" ? L("Delete saved find") + " “" + (find.description || id) + "”?" : null }) + "></q-btn>";
-                        w("<q-item" + A({ active: id === activeId ? true : null }) + "><q-item-section><m-link" + A({ href: base + "?formListFindId=" + encodeURIComponent(id) }) + ">" + t(label) + "</m-link></q-item-section>" +
+                        w("<q-item" + A({ active: id === activeId ? true : null }) + "><q-item-section><m-link" + A({ href: base + "?formListFindId=" + encodeURIComponent(id) + pageQuery() }) + ">" + t(label) + "</m-link></q-item-section>" +
                             "<q-item-section side><m-form" + A({ class: "m-saved-find-actions", action: saveUrl, ":fields-initial": js_(fields) }) + ">" +
                             (find.isByUserId === "true" && Object.keys(params).length ? button(null, L("Update to Current")) : "") +
                             (id === defaultId ? button("ClearDefault", L("Clear Default")) : button("MakeDefault", L("Make Default"))) +
@@ -1780,7 +1787,7 @@
                             { value: "0 0 6 ? * MON", label: L("Monday Only") }, { value: "0 0 6 1 * ?", label: L("Monthly") }];
                         w('<p class="m-muted">' + t(L("Send the active saved find to your email.")) + '</p><m-form' + A({
                             class: "m-saved-find-fields", id: formId + "_SCHED", action: saveUrl, "v-slot:default": "formProps",
-                            ":fields-initial": js_({ formListFindId: activeId, screenPath: base, renderMode: "", cronSelected: "" })
+                            ":fields-initial": js_({ ...pageParams(), formListFindId: activeId, screenPath: base, renderMode: "", cronSelected: "" })
                         }) + "><m-drop-down" + A({
                             "v-model": "formProps.fields.renderMode", name: "renderMode", label: L("Format"), id: formId + "_SCHED_renderMode", ":options": js_(modes)
                         }) + "></m-drop-down><m-drop-down" + A({

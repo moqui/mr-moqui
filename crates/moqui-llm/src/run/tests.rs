@@ -2778,7 +2778,7 @@ fn a_run_whose_agent_is_disabled_or_whose_user_lost_agent_use_ends_at_its_next_s
 fn a_trigger_run_is_exempt_only_as_an_agents_account_and_an_external_user_ends_a_run() {
     let bed = bed("trigger-standing");
     let _entered = bed.ctx.enter();
-    for user in ["svc.user", "person.user", "ext.user"] {
+    for user in ["svc.user", "person.user", "ext.user", "sam.user"] {
         row(
             &bed.facade,
             "moqui.security.UserAccount",
@@ -2786,6 +2786,7 @@ fn a_trigger_run_is_exempt_only_as_an_agents_account_and_an_external_user_ends_a
         );
     }
     grant_agent_use(&bed.facade, "ext.user");
+    grant_agent_use(&bed.facade, "sam.user");
     row(
         &bed.facade,
         "moqui.agent.AgentDefinition",
@@ -2817,6 +2818,9 @@ fn a_trigger_run_is_exempt_only_as_an_agents_account_and_an_external_user_ends_a
         if user == "ext.user" {
             crate::run::test_support::grant(&bed.facade, user, "EXTERNAL_USER");
         }
+        if user == "sam.user" {
+            crate::run::test_support::grant(&bed.facade, user, moqui_core::user::GUARDED_ACCOUNT);
+        }
         submit_started(&bed.factory, &started).unwrap();
         let state = wait_for(&bed.factory, &started.run_id, WAIT).unwrap();
         (state, text_of(&run_row(&bed, &started.run_id), "errorCode"))
@@ -2832,6 +2836,21 @@ fn a_trigger_run_is_exempt_only_as_an_agents_account_and_an_external_user_ends_a
         (RunState::Failed, Some("not_permitted".to_string())),
         "a user made external"
     );
+    assert_eq!(
+        run("sam.user", false),
+        (RunState::Failed, Some("not_permitted".to_string())),
+        "a user made a guarded account"
+    );
+    // and one who is starts none
+    let refused = start_run(
+        &bed.factory,
+        &StartRequest {
+            user_id: "sam.user".to_string(),
+            ..request("Go")
+        },
+    )
+    .unwrap_err();
+    assert!(refused.to_string().contains("not available to this user"), "{refused}");
 }
 
 /// SEC-AI-91: a step that fails for an error of its own (here, a run whose user does not exist) ends the run with a fixed

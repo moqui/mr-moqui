@@ -442,7 +442,8 @@ pub struct Session {
     /// The dialog a screen was asked with (`_openDialog`) that is in none of its levels yet: a record's header, which holds
     /// it, comes after the page. It opens as that level comes, and is dropped with the next screen.
     awaited_dialog: Option<String>,
-    /// The component states of that screen, taken by `load_parts` as its components load.
+    /// The component states of that screen, taken by `load_parts` as its components load; and those of the code editors of
+    /// a screen that came again, which are in a container whose body has not come yet.
     restoring: BTreeMap<String, (String, ComponentState)>,
     /// A display's text from its value url, by field id.
     shown_text: BTreeMap<String, String>,
@@ -652,6 +653,7 @@ impl Session {
             (Purpose::Level, Reply::Level(result)) => self.level_reply(id, result, back),
             (Purpose::Level, Reply::Raw(result)) => {
                 self.intents.remove(&id);
+                self.follow_editors();
                 match result {
                     Ok(body) => self.downloads.push(body),
                     Err(err) => self.set_message(format!("The download failed: {err}"), true),
@@ -2370,6 +2372,7 @@ impl Session {
             Ok(model) => model,
             Err(err) => {
                 self.set_message(err.to_string(), true);
+                self.follow_editors();
                 self.assist_after_level(false);
                 return;
             }
@@ -2386,18 +2389,18 @@ impl Session {
             .filter(|(location, _)| location.path == model.screen.path && location.parameters == parameters)
             .map(|(_, kept)| kept);
         let app_changed = app_root(&model.screen.path) != app_root(self.path());
+        let shell_changed = app_changed || model.shell_again;
         let path_changed = model.screen.path != self.path();
         // a code editor of the same screen keeps its cursor, scroll and undo; it starts over when its text is not its own
         // (another file), as Editor::of decides. Lanes whose step was just moved keep the highlight on it
-        let kept_states: Vec<(String, crate::components::ComponentState)> = if navigate && !path_changed {
+        let kept_states: Vec<(String, String, ComponentState)> = if navigate && !path_changed {
             self.components
                 .iter()
-                .filter(|(id, state)| {
-                    self.index.components.get(*id).is_some_and(|info| {
-                        info.name == "code" || (info.name == "lanes" && state.local.get("moved").is_some())
-                    })
+                .filter_map(|(id, state)| {
+                    let name = &self.index.components.get(id)?.name;
+                    let is_kept = name == "code" || (name == "lanes" && state.local.get("moved").is_some());
+                    is_kept.then(|| (id.clone(), name.clone(), state.clone()))
                 })
-                .map(|(id, state)| (id.clone(), state.clone()))
                 .collect()
         } else {
             Vec::new()
@@ -2431,14 +2434,15 @@ impl Session {
             self.fragments.clear();
             self.trees.clear();
             self.components.clear();
-            if let Some(kept) = &mut back {
-                self.restoring = std::mem::take(&mut kept.components);
-            }
+            self.restoring = back
+                .as_mut()
+                .map(|kept| std::mem::take(&mut kept.components))
+                .unwrap_or_default();
             self.timers.retain(|timer, _| !matches!(timer, Timer::Component(_)));
             self.shown_text.clear();
             self.given_text.clear();
             self.collapsed.clear();
-            if app_changed && !self.path().is_empty() {
+            if shell_changed && !self.path().is_empty() {
                 let path = self.path().to_string();
                 self.request_shell(&path);
             }
@@ -2450,7 +2454,9 @@ impl Session {
         }
         self.reindex(!navigate);
         self.after_screen(navigate, path_changed);
-        self.restoring.clear();
+        if navigate {
+            self.restoring.clear();
+        }
         if let Some(kept) = back {
             self.focus_back(kept.focus);
         }
@@ -2491,16 +2497,20 @@ impl Session {
                 }
             }
         }
-        for (id, state) in kept_states {
-            if self
-                .index
-                .components
-                .get(&id)
-                .is_some_and(|info| matches!(info.name.as_str(), "code" | "lanes"))
-            {
-                self.components.insert(id, state);
+        for (id, name, state) in kept_states {
+            match self.index.components.get(&id) {
+                Some(info) if matches!(info.name.as_str(), "code" | "lanes") => {
+                    self.components.insert(id, state);
+                }
+                // in a container, whose body is still to come
+                None if name == "code" => {
+                    self.restoring.insert(id, (name, state));
+                }
+                _ => {}
             }
         }
+        // an editor that kept a text which was not saved after all goes by its field
+        self.follow_editors();
         let keep_message = !self.message.text.is_empty() && !self.message_expired() && !navigate;
         if !keep_message {
             self.clear_message();
@@ -2578,8 +2588,11 @@ impl Session {
         if self.drawer.is_none() {
             self.drawer = shell.drawer_open;
         }
-        if !shell.counts.is_empty() {
+        // another suite's shell has its own counts, none too; none for the same one is a count that failed
+        if !shell.counts.is_empty() || shell.suite != self.shell.suite {
             self.counts.clone_from(&shell.counts);
+        }
+        if !shell.counts.is_empty() {
             self.set_timer(Timer::Counts, Instant::now() + self.counts_every());
         }
         self.shell = shell;
@@ -2747,6 +2760,7 @@ impl Session {
             let at = self.rows.entry(id).or_insert(0);
             *at = (*at).min(rows.saturating_sub(1));
         }
+        self.follow_editors();
         self.rebuild_focus();
     }
 

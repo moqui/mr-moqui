@@ -305,7 +305,7 @@ Forms and lists:
 | `getSavedFindFullLocation(formName)` | The location a saved find is kept under: the screen and form, plus `#entity` or `#service` for a dynamic form |
 | `getUserFormListFinds(formName)` | The saved finds of the user and the user's groups for the form |
 | `getUserDefaultFormListFindId()` | The user's default saved find of the screen, or null |
-| `getFormListFindScreenScheduled(formListFindId)` | The user's schedule of a saved find, or null |
+| `getFormListFindScreenScheduled(formListFindId)` | The user's schedule of a saved find, or null; under an app root with page parameters, the one for the page's values |
 
 URLs (`host/urls.rs`):
 
@@ -322,7 +322,8 @@ URLs (`host/urls.rs`):
 A URL object has `path`, `url`, `pathWithParams` and `readOnly`, and the methods of Java's `UrlInstance`: `getPath()`,
 `getUrl()`, `getPathWithParams()`, `getUrlWithParams(extension)`, `getScreenOnlyPath()`, `getScreenPathUrl()`,
 `getMinimalPathUrl()`, `isReadOnly()`, `isScreenUrl()`, `isTransition()`, `getTransitionMethod()`,
-`getDisableLink()`, `cloneUrlInstance()`, `getParameterMap()`, `getPassThroughParameterMap()`, and
+`getDisableLink()`, `cloneUrlInstance()`, `getParameterMap()`, `getPassThroughParameterMap()`, `getPageParameterMap()` (those of its parameters that are page
+parameters of its app root, [Qvt-Client](../ui/Qvt-Client.md#page-parameters), which a form or a link to the URL has to have), and
 `addParameter(name, value)`, `addParameters(map)` and `removeParameter(name)`, which change the URL and return it.
 
 Theme, menus and the shell:
@@ -336,7 +337,7 @@ Theme, menus and the shell:
 | `getMenuData(pathNames)` | The data of the `menuData` transition, or null after an error was sent |
 | `getExtItems(pathNames)` | The declared actions and panels of the screen at the path, or null after an error was sent |
 | `getShellData()` | The data of the `shellData` transition |
-| `getShellProviders(kind)` | The `shell-providers` of the apps the user may open, only `kind` when given |
+| `getShellProviders(kind, everySuite)` | The `shell-providers` of the apps the user may open, only `kind` when given; those of the page's [suite](../ui/Qvt-Client.md#suites) and of none, or with `everySuite` true of all |
 | `getShellSearch(text, groups, limit)` | The palette groups of the `shellSearch` transition |
 
 Server-static screens and xlsx:

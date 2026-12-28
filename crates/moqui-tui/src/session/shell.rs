@@ -20,6 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
+use super::shortcuts::app_of;
 use super::{
     drawer_rows_with_levels, encode, DrawerRow, Message, Overlay, Session, Submitted, Timer, COUNTS_SECONDS,
     PUSHED_COUNTS_SECONDS, SEARCH_MILLIS,
@@ -463,31 +464,39 @@ impl Session {
         }
         // Recent: the records the server lists (as an app home's recent-records) but the screen's own, else the screens this
         // session went to
-        match self.recent_records.as_deref() {
-            Some(records) if !records.is_empty() => {
-                let shown = self.screen_record();
-                let others = records.iter().filter(|record| {
-                    shown
-                        .as_ref()
-                        .is_none_or(|(entity, id, _)| !(*entity == record.entity && *id == record.id))
-                });
-                for record in others {
-                    let app = self.app_title(&record.app);
-                    if hit(&record.title) || hit(&app) {
-                        rows.push(row("Recent", &record.title, &app, MenuAct::Url(record.url.clone())));
-                    }
-                    if rows.iter().filter(|row| row.group == "Recent").count() >= RECENT_ROWS {
-                        break;
-                    }
+        let elsewhere = |app: &str| self.shell.other_apps.iter().any(|other| other == app);
+        // the server leaves out another suite's; those of an answer from before the suite changed go here
+        let here: Vec<&RecentRecord> = self
+            .recent_records
+            .iter()
+            .flatten()
+            .filter(|record| !elsewhere(&record.app))
+            .collect();
+        if here.is_empty() {
+            let mut seen = BTreeSet::new();
+            for location in self.nav.history().rev() {
+                if elsewhere(app_of(&location.path)) {
+                    continue;
+                }
+                let url = location_text(location);
+                if hit(&url) && seen.insert(url.clone()) && seen.len() <= RECENT_ROWS {
+                    rows.push(row("Recent", &location.path, &url, MenuAct::Url(url.clone())));
                 }
             }
-            _ => {
-                let mut seen = BTreeSet::new();
-                for location in self.nav.history().rev() {
-                    let url = location_text(location);
-                    if hit(&url) && seen.insert(url.clone()) && seen.len() <= RECENT_ROWS {
-                        rows.push(row("Recent", &location.path, &url, MenuAct::Url(url.clone())));
-                    }
+        } else {
+            let shown = self.screen_record();
+            let others = here.into_iter().filter(|record| {
+                shown
+                    .as_ref()
+                    .is_none_or(|(entity, id, _)| !(*entity == record.entity && *id == record.id))
+            });
+            for record in others {
+                let app = self.app_title(&record.app);
+                if hit(&record.title) || hit(&app) {
+                    rows.push(row("Recent", &record.title, &app, MenuAct::Url(record.url.clone())));
+                }
+                if rows.iter().filter(|row| row.group == "Recent").count() >= RECENT_ROWS {
+                    break;
                 }
             }
         }
@@ -1125,7 +1134,7 @@ impl Session {
     /// The counts come back; with a count service, they are read again in a minute.
     pub(super) fn counts_reply(&mut self, result: Result<serde_json::Value, LinkError>) {
         if let Ok(value) = result {
-            let counts = crate::link::counts_of(&value);
+            let counts = crate::link::counts_for(&value, &self.shell.suite);
             if !counts.is_empty() {
                 self.counts = counts;
                 self.set_timer(Timer::Counts, Instant::now() + self.counts_every());

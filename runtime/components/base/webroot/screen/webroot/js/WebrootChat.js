@@ -1154,7 +1154,7 @@
             const id = file.chatAttachmentId;
             if (roomId) chat.fileRooms[id] = roomId;
             if (chat.fileUrls[id]) return chat.fileUrls[id];
-            chat.fileUrls[id] = root.fetch(url, { credentials: "same-origin" }).then((response) => {
+            chat.fileUrls[id] = root.fetch(url, { credentials: "same-origin", headers: moqui.tabHeaders() }).then((response) => {
                 if (!response.ok) throw new Error("status " + response.status);
                 return response.arrayBuffer();
             }).then((data) => moqui.crypto.decryptFile(data, file.sealed)).then((bytes) => root.URL.createObjectURL(new root.Blob([bytes],
@@ -1445,7 +1445,9 @@
         // waits, {failed: true, error} when refused; rejects when the outbox cannot take it (full, or too large).
         // onSafe is called once, when the message is safe (whenSafe): then a draft of it can go.
         send(item, onSafe) {
-            const kept = Object.assign({ clientRef: chat.newClientRef(), createdDate: Date.now(), attempts: 0, nextDate: 0, status: "waiting" }, item);
+            // what this page was opened for stays with it, whichever page or host sends it later
+            const kept = Object.assign({ clientRef: chat.newClientRef(), createdDate: Date.now(), attempts: 0, nextDate: 0, status: "waiting" }, item,
+                { params: Object.assign(moqui.pageParametersFor(item.url), item.params) });
             const list = chat.outboxAdd(chat.readOutbox(), kept);
             if (!list) return Promise.reject({ outbox: true, status: 0 });
             if (onSafe) chat.whenSafe[kept.clientRef] = onSafe;
@@ -1477,7 +1479,7 @@
                 return { failed: true, unkept: true, clientRef: item.clientRef, error: json && json.errors ? [].concat(json.errors).join(" ") : null };
             };
             const params = Object.assign({}, item.params, { chatRoomId: item.chatRoomId, clientRef: item.clientRef });
-            return moqui.request(item.url, { method: "POST", params }).then((result) => {
+            return moqui.request(item.url, { method: "POST", params, pageParameters: {} }).then((result) => {
                 const json = (result && result.json) || {};
                 if (json.event || json.eventSeq != null) {
                     chat.nowSafe(item.clientRef);
@@ -1509,7 +1511,7 @@
             if (chat.inFlight[item.clientRef]) return chat.inFlight[item.clientRef];
             const params = Object.assign({}, item.params, { chatRoomId: item.chatRoomId, clientRef: item.clientRef });
             chat.state.sending = Object.assign({}, chat.state.sending, { [item.clientRef]: true });
-            const ask = () => moqui.request(item.url, { method: "POST", params });
+            const ask = () => moqui.request(item.url, { method: "POST", params, pageParameters: {} });
             const done = (after ? after.then(ask) : ask()).then((result) => {
                 const json = (result && result.json) || {};
                 if (json.event || json.eventSeq != null) {

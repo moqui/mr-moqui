@@ -377,7 +377,13 @@ static SRI: &[Method] = &[
     method!("sri", "getMenuData", [Texts], Keep, get_menu_data),
     method!("sri", "getExtItems", [Texts], Keep, get_ext_items),
     method!("sri", "getShellData", [], Keep, get_shell_data),
-    method!("sri", "getShellProviders", [OptValue], Keep, get_shell_providers),
+    method!(
+        "sri",
+        "getShellProviders",
+        [OptValue, OptBool],
+        Keep,
+        get_shell_providers
+    ),
     method!(
         "sri",
         "getShellSearch",
@@ -1243,11 +1249,13 @@ fn get_shell_data(_: &mut Call<'_>) -> Result<Ret, HostError> {
     in_render(crate::screen::shell::shell_data).map(or_null)
 }
 
-/// `sri.getShellProviders(kind)`: the providers of the apps the user may open without the menus and counts of
+/// `sri.getShellProviders(kind, everySuite)`: the providers of the apps the user may open without the menus and counts of
 /// `getShellData` (`screen/shell.rs` `shell_providers`), only `kind` in each app's providers when given; kept per session.
+/// Those of the page's suite and of none, or with `everySuite` of all.
 fn get_shell_providers(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let kind = call.opt_text(0);
-    in_render(|state| crate::screen::shell::shell_providers(state, kind.as_deref())).map(Ret::Value)
+    let every_suite = call.bool(1).unwrap_or(false);
+    in_render(|state| crate::screen::shell::shell_providers(state, kind.as_deref(), every_suite)).map(Ret::Value)
 }
 
 /// `sri.getShellSearch(text, groups, limit)`: the palette groups of the `shellSearch` transition, or null after an error

@@ -172,6 +172,7 @@ Accounts, passwords, second factors and the current user's keys.
 | `update#Password` | `oldPassword*`, `newPassword*`, `newPasswordVerify*`, `userId` or `username`, `code`, `endCredentials` (also end the account's login keys, MCP clients and app passwords) → `updateSuccessful`, `passwordIssues` |
 | `update#PasswordInternal` | `userId*`, `newPassword*`, `newPasswordVerify*`, `requirePasswordChange` → `updateSuccessful`, `passwordIssues`. No old password: for server code only. Every rule for a new password is here ([what it may not be](../security/Sign-In-Pathways.md#what-a-new-password-may-not-be)); the reasons are public messages |
 | `reset#Password` | `userId` or `username` (or the email address as `username`): emails a reset password. Anonymous, and answers the same whether or not the account exists |
+| `issue#SignInCode`, `end#SignInCode` | `userId*` (to end only one user's: `issuedByUserId`): make, where `user-facade/password@sign-in-codes` is true, or end, a [sign-in code](../security/Sign-In-Pathways.md#a-sign-in-code-from-somebody-who-helps) for another account, which its user gives as `oldPassword` → `username`, `signInCode`, `expireDate`; `ended`. For a service that asked who may, with a recent sign-in: they run only with authorization disabled |
 | `enable#UserAccount`, `disable#UserAccount` | `userId*` |
 | `set#Preference` | `preferenceKey*`, `preferenceValue`: the current user's preference, as `ec.user.setPreference` does |
 | `end#UserVisit` | `visitId*` (or a session's key, `ec.user.sessionKey`) → `sessionCount`: end another session of the current user |
@@ -257,7 +258,7 @@ Form responses, database forms and scheduled screen renders.
 | `get#FormResponseStats` | `formId*` → `formResponseCount` and counts by field |
 | `publish#DbForm` | `formId*`, `fromDate`, `fieldNames` → `publishedFieldNames`: start the drafts of a dated form |
 | `evaluate#DbFormDependencies` | `formId*`, `values`, `asOfDate` → `visibleFieldNames`, `hiddenFieldNames`, `requiredFieldNames`, `missingFieldNames` |
-| `render#ScheduledScreens` | The job that renders and emails each `ScreenScheduled`, as its user when it has one: a user who cannot log in or view the screen is sent nothing |
+| `render#ScheduledScreens` | The job that renders and emails each `ScreenScheduled`, as its user when it has one: a user who cannot log in or view the screen is sent nothing, nor is one who no longer has what the find's page was opened for (`pageParameters`) |
 
 The other DbForm services (`create#DbFormField`, `update#DbFormField`, `end#DbFormField`, `create#DbFormFieldSuccessor`, `store#DbFormFieldDependency`, ...) are what the form editor calls ([Db-Forms](../ui/Db-Forms.md)).
 
@@ -378,6 +379,7 @@ Rooms, members, messages and presence in `ChatServices`; end-to-end encryption k
 | `ChatServices.get#UnreadCounts` | `userId` → `total`, `unread`, `mentions`, `roomCounts` |
 | `ChatServices.upload#Attachment` | `chatRoomId*`, `file` or `uploadId` → `chatAttachmentId`, `location`, `fileName` |
 | `ChatServices.search#ChatEvents` | `searchText*`, `chatRoomId`, `limit`, `pageIndex` → `eventList`, `total` |
+| `ChatServices.make#KeptRoom`, `keep#RoomMember` | `roomName*`, `createdByUserId*` → `chatRoomId`; `chatRoomId*`, `userId*`, `roleEnumId` (out of the room with none) → `changed` (`in`, `out`, `role` or null). For a room whose people an application keeps by a record of its own, as a household's room; with authorization disabled only |
 | `ChatServices.create#Poll`, `vote#Poll`, `close#Poll` | `chatRoomId*`, `question*`, `optionList*`, `anonymous`, `multiple` → `eventSeq` |
 | `ChatServices.set#UserStatus`, `get#UserStatuses` | `status` (online, away, dnd, invisible), `statusText`, `emoji`, `clearAfterMinutes` → `myStatus` |
 | `ChatPushServices.run#ChatPush` | `nowMillis` → `jobCount`, `queuedCount`, `sentCount`, `retriedCount`, `failedCount`, `droppedCount`: one round of the chat push worker (internal; the tests' clock; [Qvt-Client, Chat push](../ui/Qvt-Client.md#install-and-web-push)) |
@@ -451,16 +453,100 @@ half-open interval from zero. Use `limit` for fewer parts and `maxChars` for les
 | Plain text, Markdown, source, JSON, XML, YAML, logs, CSV and TSV | `lines:[1,10]` or logical delimited `rows:[1,10]`. HTML and EPUB skip directly hidden content. They do not evaluate external stylesheets. |
 | PDF, PNG, JPEG, WebP, GIF, BMP, TIFF, HEIC and HEIF | `pages:[2,3]` for PDF. PDF requires the server's PDF engine, pictures require image support and HEIC/HEIF require `heic`. First frame or image only. |
 | XLSX, XLSM, XLSB, ODS | `sheet:"Prices"` or visible `sheetIndex:1`, `cells:"A2:E10"`. Saved values, no recalculation. Requires `xlsx`. |
-| DOCX, ODT, RTF, EPUB, PPTX, ODP | `section` and `paragraphs` for body text (paragraphs only for RTF), `slides` for slide text. Slide notes and hidden slides require `includeNotes` and `includeHidden` respectively. Layout and embedded graphics can be omitted. |
-| EML, MBOX, ZIP, TAR, GZIP, TGZ | Select `message` or one listed `member` ID, then pass `childRange` for the member. No extraction to disk. |
+| DOCX, ODT, RTF, EPUB, PPTX, ODP | `section` and `paragraphs` for body text (paragraphs only for RTF), `slides` for slide text. Slide notes and hidden slides require `includeNotes` and `includeHidden` respectively. Layout, embedded graphics, headers, footers and notes can be omitted. A protected file gives `encrypted`; a book that only obscures its fonts is read. |
+| EML, MBOX, ZIP, TAR, GZIP, TGZ | Select `message` or one listed `member` ID, then pass `childRange` for the member. No extraction to disk. `get#DocumentInfo` lists the first 1,000 entries of a ZIP or TAR, and the first messages of an MBOX with the count of all, also where a read is refused for its size or their number. |
 | ICS, VCF, transcript text, EDI | `section` for an event or contact, `timeMs` for timestamped text, `segments` for X12, EDIFACT and iTrade. No imports or transcription. |
-| SQLite | With `sqlite`, select an ordinary `table` by name from the outline and optionally `rows`. The preview omits blobs and inspects at most 10,000 rows. |
+| SQLite | With `sqlite`, select an ordinary `table` by name from the outline and optionally `rows`. `get#DocumentInfo` with a `table` gives its `columns` in their order. The preview omits blobs and inspects at most 10,000 rows. |
 | DOC, PPT, XLS, MSG | Export a copy as DOCX, PPTX, XLSX or EML respectively. See the [decision](../../plans/archive/Document-Legacy-Review.md). |
+
+#### A user's file in another screen
+
+A screen that opens or imports a file the user has on the server takes one parameter, `fileSource`: the keys of a
+`drive`, `mail` or `wiki` source with an `attachment`, as JSON text. The script that uses it resolves it as the user
+each time, with authorization on:
+
+```js
+const {fileFor} = ec.resource.script("component://framework/service/org/moqui/resource/DocumentSources.js")
+const file = fileFor(fileSource, {maxBytes: 32 * 1024 * 1024})
+if (file.reasonCode) { ec.message.addError(file.message); return }
+const text = ec.resource.getLocationText(file.location)
+```
+
+It answers `fileName`, `contentType`, `size`, `location` and `versionName`, and for a drive file `driveId`, `path` and
+`canWrite`; or `reasonCode` (`unavailable`, `limit`) with a localized `message`. `maxBytes` is
+`document-reader@max-bytes` when not given. `infoOnly` leaves `location` out, to show what would be opened. Its rules are
+those of a download, and those of Assist's reads as well for an agent, in its run or over `agent-apps`
+([Attack surface](../security/Attack-Surface-Files.md#a-file-opened-or-imported-in-another-screen)). Call it in the screen's own
+request, never in an async service or a job: a worker does not know of `agent-apps`. With `assistRules` a person's request is
+answered as an agent's: `unavailable` for a file they have says that Assist may not open it (`limit` only that it is too
+large), which a screen asks that keeps the file open where an agent could read it, as CalcGrid does. Assist's server
+asks the same (`DocumentSourceServices.check#AssistFile`) before the page's `fileSource` reaches a model. Never send the
+location to a client, and write nothing when the screen is only opened. A `file-opener` puts the screen in the menus of files
+([Qvt-Client](../ui/Qvt-Client.md#openers-of-a-file)).
 
 The default `resource-facade/document-reader` settings allow 16 MiB, 30 seconds, two concurrent reads per
 user and four per server. Results have at most 12,000 characters, 100 parts or 20 hits, 26 columns per tabular part and five
 images. The reader bounds work at two million decoded characters or 200 PDF pages, and containers at
 1,000 members and 64 MiB expanded across the parent and child. Source and model limits may be smaller.
+
+#### A file shown to a person
+
+`FileServices.get#Preview` shows a file of a drive. For an archive, a message, a mailbox, a document and a SQLite file, and
+to say why a workbook does not open, it calls
+`preview#Document` (`location*`, `fileName*`, `table`, `maxRows`, `maxChars`), which does not check who asks: a service that
+calls it by location has checked that the user may have the file.
+
+| Input | Answer |
+| --- | --- |
+| ZIP, TAR, TGZ, GZ | `kind` `archive`, `rows` of `[name, size]`, at most 1,000 |
+| EML | `kind` `text`: who wrote it to whom, date, subject, the names of its attachments, and its text, also of a message that has only HTML |
+| MBOX | `kind` `text`: how many messages, and the first 200 subjects |
+| DOCX, ODT, PPTX, ODP, EPUB, RTF | `kind` `text`: its text, of which `get#Preview` asks for 4,000 characters |
+| XLSX, XLSM, XLSB, ODS | `kind` `spreadsheet`: the `sheetNames` alone; the rows are `ec.resource.readSheetPreview`'s |
+| SQLite | `kind` `spreadsheet`: the tables as `sheetNames`, and the first rows of `table`, else of the first one, under its columns; blobs are left out |
+
+`truncated` says that there is more. A file with no preview gives `reasonCode` (`busy`, `timeout`, `canceled`, `limit`,
+`malformed`, `encrypted`, `unsupportedFormat`, `featureOff`, `unavailable`) alone. Do not keep the answer `busy`, `timeout`, `canceled` or
+`unavailable`: the next one may be another.
+
+#### A file as a page
+
+`convert#Document` gives a file as Markdown and its pictures, for a page of a wiki space. It writes nothing, and the caller
+has checked that the user may have the file.
+
+```js
+const made = ec.service.sync().name("org.moqui.resource.DocumentServices.convert#Document")
+    .parameters({fileName: file.fileName, contentType: file.contentType, location: file.location}).call()
+if (made.reasonCode) { ec.message.addError(made.message); return }
+const [page] = made.sectionList // {title, markdown, filenameList}
+for (const {filename, content} of made.imageList) ec.resource.getLocationReference(folder + "/" + filename).putStream(content)
+```
+
+`content` (an uploaded file, a stream or bytes) is given in place of `location`. `sectionList` has one section, or with
+`split` one for each chapter of an EPUB, whose `filenameList` names the pictures it uses. The Markdown has them as
+`![alt](_attachments/<filename>)`. Each `content` of `imageList` is a stream, so a script holds none of the bytes.
+Call it with no transaction in place, and have `MalwareScan.js` look at the pictures before they are kept.
+
+| Input | Kept | Left out |
+| --- | --- | --- |
+| HTML | Headings, bold, italic, strike, code, links, lists, tables, quotes. The article alone when the page has exactly one, else the only `<main>`, else all of it | Navigation, forms, scripts, what the page hides |
+| MD, MARKDOWN | The text as it is, raw HTML too, so clean it (`StringUtilities.cleanMarkdown`) where its writer is not trusted. YAML front matter becomes a block of code, and its `title` the title | |
+| TXT | Paragraphs and line breaks. A sign that Markdown would read is escaped | Indents and runs of spaces |
+| EPUB | As HTML, in the order of reading. With `split`, a file that neither the contents nor a heading of its own names goes on with the chapter before it | The contents (`<nav>`), and the page of contents when only a heading is left of it |
+| DOCX | Headings by style or outline level, the title, bold, italic, strike, lists with their numbers, links, tables, quotes, code by its style, pictures with their alternative text, text boxes after their paragraph, text added in tracked changes, foot- and endnotes as `[1]` with a list at the end, the words of an equation | The table of contents, underline and colors, and with a note to the user: headers and footers, comments, deleted and hidden text, charts, SmartArt and embedded objects, EMF and WMF pictures, numbers such as `1.1` or `(a)` and those of headings |
+| ODT | As DOCX, an equation as it was typed | As DOCX |
+| RTF | As DOCX. The number or sign written beside a paragraph makes it an item of a list where the file has no table of lists | As DOCX |
+| PPTX, ODP | Each slide under its title or `Slide 3`, its text as nested lists, other boxes as paragraphs, tables, pictures | Dates, footers and numbers of slides, and with a note to the user: hidden slides, speaker notes, comments, and objects as of DOCX |
+
+PNG, JPEG, GIF and WebP pictures are kept as they came, BMP and TIFF as PNG or JPEG, and never an SVG. A picture on a website stays
+there under its address. A link is kept with `http`, `https`, `mailto` or `tel`, in a Markdown file also a relative one; of any
+other the words stay. `noteList` tells the user what was left out, as localized texts.
+
+A file past a limit is refused, never cut: `document-reader@max-bytes` of input, 64 MiB and 1,000 members expanded, 1 MiB of
+Markdown a section and 8 MiB in all. A picture past 200, 10 MiB or 32 MiB in all leaves its alternative text, and is counted
+in `noteList`. A refusal has a `reasonCode` (`busy`, `timeout`, `canceled`, `limit`, `malformed`, `encrypted`,
+`unsupportedFormat`, `featureOff`, `unavailable`) and a localized `message`. Markdown and plain text of up to 4 MiB take none of
+the reader's places, so they are never `busy`.
 
 ### FileServices
 
@@ -473,7 +559,8 @@ A drive is a tree of files with members and permissions; every user has a person
 | `list#Folder` | `driveId*`, `path` → `fileList`, `folder`, `drive`, `breadcrumbList` |
 | `get#ResourceInfo` | `driveId*`, `path*`, `versionName` → `resource`, with the location to read it from |
 | `find#Resources` | `text`, `driveId`, `path`, `fileType`, `modifiedFrom`, `tagId`, `limit` → `resultList` |
-| `upload#Resource` | `driveId*`, `path`, `file` or `fileList`, `versionNote`, `conflictPolicy` → `uploadedList`, `versionName` |
+| `upload#Resource` | `driveId*`, `path`, `file` or `fileList`, `versionNote`, `conflictPolicy`, `expectedDigest` → `uploadedList`, `versionName`, `conflict`, `gone`, `currentDigest`. With `expectedDigest`, for one file with `conflictPolicy` `replace`, the right to edit is asked of that file (a share of it alone is enough), and a file that is not as it was read is left as it is, and `conflict`, `gone` and `currentDigest` say so as `save#Text`'s do; `uploadedList` is then empty |
+| `convert#ImageFile` | `driveId*`, `path*` → `newPath`, `name`, `size`: a picture (HEIC, TIFF, BMP, ...) as a PNG beside it, under a free name |
 | `save#Text` | `driveId*`, `path*`, `text`, `versionNote`, `expectedDigest` → `versionName`, `conflict`, `gone`, `currentDigest`, `diff`; refused past the drive's quota. With `expectedDigest`, the `ec.resource.digest` of the file taken before its text was read, nothing is written when the file is not that any more: `conflict` is true (no error), and `gone`, `currentDigest` and `diff` are as `get#TextDiff` answers them. A file that has exactly `text` already is no conflict: nothing is written, and `versionName` is its present one. It has its own transaction, begun after the malware scan: call it with none in place |
 | `create#Folder` | `driveId*`, `path`, `name*` → `newPath` |
 | `rename#Resource` | `driveId*`, `path*`, `newName*` → `newPath` |
@@ -483,6 +570,8 @@ A drive is a tree of files with members and permissions; every user has a person
 | `get#Versions`, `get#VersionDiff`, `restore#Version` | `driveId*`, `path*` → `versionList` |
 | `share#Resource` | `driveId*`, `path`, `sharedWithUserId` (or a group, party, email, or `isLink`), `permissionEnumId`, `expireDate`, `password` → `shareId`, `linkToken`, `linkPath` |
 | `download#Zip` | `driveId*`, `path` or `pathList` → `zipLocation`, `zipFilename`, `fileCount` |
+
+What a file is by its name (`fileType`, `icon`, `isEditableText`), and what to do with one of an older Office format, is `kindOf(name, isDirectory)` and `adviceFor(name)` of `component://framework/service/org/moqui/resource/FileKinds.js`.
 
 Also members and ownership, favorites, tags, activity, previews, public share links (`open#PublicShare`, `list#PublicShare`, ...) and the index jobs.
 
@@ -506,7 +595,8 @@ The trash of `dbresource://` deletes a user asks for ([Revision-Management, Tras
 | `get#PublishedWikiPageText` | `wikiSpaceId*`, `pagePath`, `versionName`, `getPageText` → `wikiPageId`, `pageText`, `pageLocation`, `publishedVersionName` |
 | `get#WikiPageInfo` | The parameters of `get#WikiPageReference`, `versionName` → `pageLocation`, `pageName`, `attachmentList`, `breadcrumbMapList`, `currentVersionName` |
 | `update#WikiPage` | `wikiSpaceId*`, `pageName*`, `wikiPageId` or `pagePath`, `parentPath`, `pageText`, `wikiType`, `versionNote` → `wikiPageId`, `pagePath`, `versionName`, `createdRecord`. Creates the page when it is not there. Without the space's `allowAnyHtml` an `html` page is cleaned and an `md` page's raw HTML; a `txt` page, and one of a type of no renderer, is stored as written |
-| `render#WikiPage` | `wikiSpaceId`, `pagePath` or `wikiPageId`, `versionName`, `baseLinkUrl` → `pageHtml`, `pageText`, `wikiType`, `renderedAs`, `exists`: the page as HTML to show, found under its space (never by a location), for a user who may view it, by its type and the space: markdown or HTML cleaned unless `allowAnyHtml`, a script page live only with `allowScriptPages`, anything else escaped text. Write `pageHtml` with no template expansion (in Vue, `v-html` or `v-pre`) |
+| `import#WikiPage` | `file` (an upload) or `fileSource`, `wikiSpaceId` (the user's notes by default), `parentPath`, `pageName`, `split` (a book as a page for each chapter), `keepOriginal` → `wikiSpaceId`, `wikiPageId`, `pagePath`, `pageCount`, `imagesKept`, `warningList` (localized texts), `failedPaths`. Internal. Call it with no transaction in place ([A document made a page](../data/Revision-Management.md#a-document-made-a-page)) |
+| `render#WikiPage` | `wikiSpaceId`, `pagePath` or `wikiPageId`, `versionName`, `baseLinkUrl` → `pageHtml`, `pageText`, `wikiType`, `renderedAs`, `exists`: the page as HTML to show, found under its space (never by a location), for a user who may view it, by its type and the space: markdown or HTML cleaned unless `allowAnyHtml`, a script page live only with `allowScriptPages`, anything else escaped text. With `allowAnyHtml` a Markdown page that has HTML outside of the safe set shows a board's `[[...]]` as written. Write `pageHtml` with no template expansion (in Vue by `v-html`: a `</div>` of the page ends a `v-pre`) |
 | `get#WikiPageTypes` | → `wikiTypeList`, `scriptTypes`, `plainTypeList`, `scriptTypeList`: the types a user may give a new page, `md`, `html`, `txt`, and with `DATABASE_ADMIN` the script types `fancy`, `html.fancy`, `md.fancy`, `markdown.fancy`, which run as server script for whoever views the page. `check#WikiPageType` refuses any other, and a script page's file to a user without it (SEC-SCR-81) |
 | `create#WikiSpace` | `wikiSpaceId*`, `rootPageDirectory`, `wikiType`, `repositoryKind`, `memberList` → `wikiSpaceId`, `rootPageLocation` |
 | `move#WikiPage`, `delete#WikiPage` | `wikiPageId`, or `wikiSpaceId` and `pagePath`; `toWikiSpaceId`, `toParentPath`, `toPageName` |
@@ -526,7 +616,7 @@ The trash of `dbresource://` deletes a user asks for ([Revision-Management, Tras
 | `SpreadsheetServices.calculate#Spreadsheet` | `location` or `contentBytes` (an xlsx with formulas), `cellValues` (cell to value: `B2`, `Inputs!B2`; a text is set as typed, so `=B2*2` is a formula), `readCells` (cells and ranges), `outputLocation`, `returnBytes` → `sheetNameList`, `valueMap`, `textMap` (as formatted), `contentBytes`. Sets the cells, evaluates the workbook on the IronCalc engine and reads; xlsx only, and a workbook given back keeps no charts, images or pivot tables |
 | `SpreadsheetServices.load#SpreadsheetEntity` | `entityName*`, `location` or `contentBytes`, `fieldMap`, `loadMode` → `recordCount` |
 | `ResourceServices.upload#RichTextImage`, `get#RichTextImage` | `contentFile*` → `url`; `imageId*` → `location` |
-| `MalwareServices.scan#File` | `location` or `content` (bytes or text), `fileName`, `mimeType`, `place` (the way the file came in, for the log), or a `fileList` of such maps, which have one time limit together (once the scanner does not answer, the rest are not sent) → `clean`; `content`, the bytes to keep in place of those given (a picture without its metadata, `resource-facade/uploads@remove-image-metadata`); `message`, when the file is refused (by the scanner, or by the rules of `resource-facade/uploads`); `tryAgain`, when the scanner did not answer; `unscannedReason`, when nobody looked at it (`OFF`: `resource-facade/malware-scan@address` is empty; `OVER_SIZE`: it is over `max-bytes` and `over-size` is `allow`); for a `fileList` a `resultList` of these. A file not scanned is not `clean`: the caller decides. `component://framework/service/org/moqui/resource/MalwareScan.js` has `check(files, place)`, which throws for a refused file and lets one through that was not scanned, `refused(files, place)`, which answers the first refused one, and `answers(files, place)`, each file's; all of them put the bytes to keep in the file's `content`, so keep that. For bytes that come in Base64 or in parts; an uploaded file has been through it ([The malware scan](../security/Attack-Surface-Files.md#the-malware-scan)). Call it before the transaction's first use of the database |
+| `MalwareServices.scan#File` | `location` or `content` (bytes, text or a stream), `fileName`, `mimeType`, `place` (the way the file came in, for the log), or a `fileList` of such maps, which have one time limit together (once the scanner does not answer, the rest are not sent) → `clean`; `content`, the bytes to keep in place of those given (a picture without its metadata, `resource-facade/uploads@remove-image-metadata`); `message`, when the file is refused (by the scanner, or by the rules of `resource-facade/uploads`); `tryAgain`, when the scanner did not answer; `unscannedReason`, when nobody looked at it (`OFF`: `resource-facade/malware-scan@address` is empty; `OVER_SIZE`: it is over `max-bytes` and `over-size` is `allow`); for a `fileList` a `resultList` of these. A file not scanned is not `clean`: the caller decides. `component://framework/service/org/moqui/resource/MalwareScan.js` has `check(files, place)`, which throws for a refused file and lets one through that was not scanned, `refused(files, place)`, which answers the first refused one, and `answers(files, place)`, each file's; all of them put the bytes to keep in the file's `content`, so keep that. For bytes that come in Base64 or in parts; an uploaded file has been through it ([The malware scan](../security/Attack-Surface-Files.md#the-malware-scan)). Call it before the transaction's first use of the database |
 | `ResourceServices.gc#ContentBlobs` | `dryRun` → `deletedCount`, `deletedBytes`: the job that removes unreferenced blobs |
 | `CollabServices.get#CollabDocument`, `save#CollabDocument` | `documentKey*`, `versionNote` → `snapshotText`, `isOpen`, `versionName`. The `collab` feature |
 | `DavServices.get#SyncAddresses` | `driveId` → `enabled`, `davUrl`, `filesUrl`, `calendarsUrl`, `addressBooksUrl`, `sftpUrl` ([Sync](../interfaces/Sync.md)). The `dav` feature |
@@ -590,8 +680,10 @@ What the shell and shared widgets call. `NotificationServices` is inline actions
 | `NotificationServices.ack#Push` | `ackId*` → `acked`: the current user's device showed the push |
 | `NotificationServices.find#PushHealth` | → `deviceList`, `totals`: every user's push devices and their counts (PushHealthAdmin) |
 | `NotificationServices.send#WebPush` | `userIdList*`, `title`, `link`, `topic`, `tag` → `sentCount`, `failedCount`. Internal; a persisted notification sends it |
-| `ShellServices.get#ShellCounts`, `publish#ShellCounts` | `userId` → `counts`; `userIdList*`: the badge counts of the shell |
-| `ShellServices.get#Providers`, `call#Providers` | `hook*`, `parameters`, `sourceId`, `mutation` → `providerList`; `results`, `failedParts`: the shell providers the apps declare, then those a component's conf registers (`screen-facade/shell-providers`: `sms-consent`, `shell-indicator`, `same-organization`). A `world-source` and a `world-act` name the screen that guards them and run in its frame; one whose screen the user may not view is left out. A `world-source` is refused with `mutation`, a `world-act` without `mutation` and `sourceId` |
+| `ShellServices.get#ShellCounts`, `publish#ShellCounts` | `userId` → `counts`, `suites`; `userIdList*`: the badge counts of the shell, and of each [suite](../ui/Qvt-Client.md#suites) with its own |
+| `ShellServices.get#OtherSuiteTopics` | `userId` → `topicList`: the notification topics the user finds in another suite's shell than the page's, which a list or count here leaves out |
+| `ShellServices.get#OtherSuiteApps` | → `appNameList`: the current user's apps of another suite than the page's |
+| `ShellServices.get#Providers`, `call#Providers` | `hook*`, `parameters`, `sourceId`, `mutation` → `providerList`; `results`, `failedParts`, `refusedUserIdList` (of `chat-target` and `call-target`): the shell providers the apps declare, then those a component's conf registers (`screen-facade/shell-providers`: `sms-consent`, `shell-indicator`, `same-organization`). A `world-source` and a `world-act` name the screen that guards them and run in its frame; one whose screen the user may not view is left out. A `world-source` is refused with `mutation`, a `world-act` without `mutation` and `sourceId` |
 | `WatchServices.get#People`, `open#PeopleChat` | `recordList*` (`[[entityName, id]]`), `lastChange` → `recordList` (`people`, `more`, `changedBy`); `recordEntityName*`, `recordId*`, `userId` → `chatRoomId`: who else has a record open that a page of the user is about, and a chat with them ([Entity-Watch](../logic/Entity-Watch.md#who-else-is-here)) |
 | `WatchServices.get#UserNames` | `userIdList*`, `chat` → `nameMap`, `chatUserIdList`: what the current user is told these people are called, where they edit a document with them or are in one [place](../tools/Comms.md#rooms), and with `chat` those of them the user may start a chat with. Internal; the sockets run it |
 | `ShellServices.get#Appearance`, `set#UserScreenTheme` | `screenThemeId` → `appearance` ([Themes](../ui/Themes.md)) |
@@ -758,7 +850,7 @@ What the Tools and System apps call. Their reach is wide (SQL, conf files, resta
 | File | |
 |---|---|
 | `DatabaseServices` | The database tools: `get#Capabilities`, `compare#Schema` (`entityNames` → `tables`, `errors`), `run#Sql` (`sqlText*`, `parameters`, `allowChanges`, `token`, `limit` → `results`), `explain#Sql`, `get#TableStats`, `get#DatabaseActivity`, the data grid (`get#DataGridRows`, `export#DataGrid`), saved queries and connections ([Database](../tools/Database.md)) |
-| `org.moqui.calc.CalcServices` | CalcGrid documents ([Database](../tools/Database.md#calc-mode), `moqui-calc`): `open#CalcDocument` (`definitionId`, or `source` with `columns`, `sort`, `filter`, or `workbookLocation` → `roomId`, `shared`, `seq`, `unsaved`, `sheets`, `charts`, `evaluateMs`, `slowMs` (`calc@slow-ms`), `truncated`, `functions`), `get#CalcCells` (`roomId*`, `sheet`, `row`, `column`, `width`, `height`, `since`, `client`, `selection` → `blockJson`, `seq`, `unchanged`, `peers`), `get#CalcState` (`roomId*` → the room's state), `edit#CalcDocument` (`roomId*`, `ops*`: edits applied in order, then one calculation: `input`, `paste`, `restore`, `clear`, `clearFormatting`, `style`, `fill`, `width`, `height`, `freeze`, `insertRows`, `deleteRows`, `insertColumns`, `deleteColumns`, `addSheet`, `renameSheet`, `moveSheet`, `deleteSheet`, `charts`, and alone `undo` or `redo` of the caller's own → the room's state with `canUndo`, `canRedo`), `get#CalcCellContent` (a cell as typed), `refresh#CalcDocument`, `save#CalcDocument` (`roomId*`, `title`, `definitionId`, `userGroupId` → `definitionId`, `version`, `roomId`), `revert#CalcDocument` (`roomId*`: everyone's unsaved edits discarded → the room's state), `export#CalcDocument` (→ `contentBytes`, `filename`), `close#CalcDocument`. `render#CalcDocument` (`definitionId*`, `profileId` → `contentBytes`, `filename`, `title`, `rowCount`: the saved document as an xlsx in no room, what a scheduled report sends; `allow-remote` false) and `get#CalcScope` (`definitionId*`, `profileId` → `scope`, `access`: the fingerprint of the caller's scope, which decides who shares a room and who may be sent an export). `check#CalcAgentRead` (`definitionId*` → `keptReason`: why agents may not have the document at all). `get#CalcProfiles` (→ `tools`, `profiles`, `canAuthor`), `find#CalcEntities` (`profileId`, `term` → `entityNames`), `set#CalcProfile` (`profileId*`: the caller's current access), `get#CalcFrame` (`definitionId*`, `range*`, `profileId` → `frame`: a range as a table, the source of the report dataset `calcgrid`). Each takes `profileId`: without it the call needs the Tools app, with it the access profile named, which the caller must hold ([CalcGrid and access profiles](../tools/Database.md#calcgrid-and-access-profiles)). A saved document's room is shared by the people of one scope on the server that opened it, and follows the document's edit log; a scratch workbook's is its opener's |
+| `org.moqui.calc.CalcServices` | CalcGrid documents ([Database](../tools/Database.md#calc-mode), `moqui-calc`): `open#CalcDocument` (`definitionId`, or `source` with `columns`, `sort`, `filter`, or `workbookBytes` with `workbookName`, or `workbookLocation` → `roomId`, `shared`, `seq`, `unsaved`, `sheets`, `charts`, `evaluateMs`, `slowMs` (`calc@slow-ms`), `truncated`, `functions`, and of a workbook file `asValues`, `leftOut`, `lost`), `get#CalcCells` (`roomId*`, `sheet`, `row`, `column`, `width`, `height`, `since`, `client`, `selection` → `blockJson`, `seq`, `unchanged`, `peers`), `get#CalcState` (`roomId*` → the room's state), `edit#CalcDocument` (`roomId*`, `ops*`: edits applied in order, then one calculation: `input`, `paste`, `restore`, `clear`, `clearFormatting`, `style`, `fill`, `width`, `height`, `freeze`, `insertRows`, `deleteRows`, `insertColumns`, `deleteColumns`, `addSheet`, `renameSheet`, `moveSheet`, `deleteSheet`, `charts`, and alone `undo` or `redo` of the caller's own → the room's state with `canUndo`, `canRedo`), `get#CalcCellContent` (a cell as typed), `refresh#CalcDocument`, `save#CalcDocument` (`roomId*`, `title`, `definitionId`, `userGroupId` → `definitionId`, `version`, `roomId`), `revert#CalcDocument` (`roomId*`: everyone's unsaved edits discarded → the room's state), `export#CalcDocument` (`maxBytes`: refused with a message when the workbook is larger → `contentBytes`, `filename`), `close#CalcDocument`. `render#CalcDocument` (`definitionId*`, `profileId` → `contentBytes`, `filename`, `title`, `rowCount`: the saved document as an xlsx in no room, what a scheduled report sends; `allow-remote` false) and `get#CalcScope` (`definitionId*`, `profileId` → `scope`, `access`: the fingerprint of the caller's scope, which decides who shares a room and who may be sent an export). `check#CalcAgentRead` (`definitionId*` → `keptReason`: why agents may not have the document at all). `get#CalcProfiles` (→ `tools`, `profiles`, `canAuthor`), `find#CalcEntities` (`profileId`, `term` → `entityNames`), `set#CalcProfile` (`profileId*`: the caller's current access), `offer#FileOpener` (→ `offer`: whether the caller may open a file as a sheet; the condition service of the file-opener `calcgrid`, `allow-remote` false), `get#CalcFrame` (`definitionId*`, `range*`, `profileId` → `frame`: a range as a table, the source of the report dataset `calcgrid`). Each takes `profileId`: without it the call needs the Tools app, with it the access profile named, which the caller must hold ([CalcGrid and access profiles](../tools/Database.md#calcgrid-and-access-profiles)). A saved document's room is shared by the people of one scope on the server that opened it, and follows the document's edit log; a scratch workbook's is its opener's |
 | `EtlServices` | Mappings that load a file into entities: `store#EtlMapping`, `check#EtlSample`, `run#EtlMapping` (`mappingId` or `mapping`, `location` or `contentBytes`, `wait` → `runId`, `statusId`, `loadCount`, `errorCount`), `get#EtlRuns` |
 | `DevToolsServices` | The artifact index and XML edits: `find#Artifacts` (`text`, `kinds`, `components` → `artifacts`), `get#Artifact`, `get#ArtifactRefs` (`artifactId*`, `direction`), `apply#XmlOps`, `restart#Server` |
 | `ComponentServices` | Conf and components on a running server: `reload#Conf`, `scan#Components`, `load#Component` (`componentName*`, `dataTypes` → `report`), `load#ComponentData`, `deploy#Component`, `update#Component` ([Component-Deploy](../tools/Component-Deploy.md)) |

@@ -70,6 +70,7 @@ const LINK_HOURS = 24 * 7
 const LINK_MAX_HOURS = 24 * 90
 
 const {find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const guardedCalls = ec.resource.script('component://framework/service/org/moqui/call/CallGuarded.js')
 /** A desk or soft phone's leg (V4), which the SIP engine rings and answers; a user's own legs in the browser are the others. */
 const isDeviceLeg = (leg) => leg.legTypeEnumId === 'CltSipDevice'
 /** A user's own leg in a browser: not a phone's (V4) nor a number dialed for them (V3), nor a native screen share's. */
@@ -301,15 +302,20 @@ function directPath(session, legs, participants) {
   return !(captions && captions.captionsOn === 'Y')
 }
 
+/** Whether a room is of a record, of which an external user has nothing, though they have a member row (ChatServices.xml get#RoomAccess). */
+const isRecordRoom = (room) => room.roomTypeEnumId === 'CrtRecord' || room.visibilityEnumId === 'CrvRecord' || !!room.recordEntityName
+
 /**
  * What a call is called: its room's name, for who is in that room now; null for a direct call and a phone's, whose name is that of the
- * people in it, and for someone added to the call by hand, who is not told the name of a room they are not in.
+ * people in it, for someone added to the call by hand, who is not told the name of a room they are not in, and for an external user in a
+ * record's room, which is not theirs to read.
  */
 function roomNameOf(session, userId) {
   if (!session.chatRoomId || !userId || ['CskDirect', 'CskPhone'].includes(session.kindEnumId)) return null
   const room = one('moqui.chat.ChatRoom', { chatRoomId: session.chatRoomId })
   if (!room?.roomName || room.roomTypeEnumId === 'CrtDirect') return null
-  return find('moqui.chat.ChatRoomMember').condition({ chatRoomId: session.chatRoomId, userId }).condition('leftDate', null).count() > 0 ? room.roomName : null
+  if (!find('moqui.chat.ChatRoomMember').condition({ chatRoomId: session.chatRoomId, userId }).condition('leftDate', null).count()) return null
+  return isRecordRoom(room) && isExternal(userId) ? null : room.roomName
 }
 
 /** The call as a client sees it. */
@@ -603,6 +609,50 @@ function recordingChange(callSessionId, change, callLegId) {
     .condition('statusId', 'in', ['CrsRecording', 'CrsPaused']).count() === 0) return
   ec.service.sync().name('org.moqui.call.CallRecordingServices.note#CallChange')
     .parameters({ callSessionId, change, callLegId: callLegId || null }).disableAuthz().call()
+}
+
+/**
+ * A leg joins the call (a browser's bound, a phone answered), and somebody in it is now a guarded account
+ * (docs/ai/Guarded-Accounts.md): its voice agents and presenters leave, and its captions stop with their transcript and Assist,
+ * in this transaction, before the leg has media. Asked only when there is one of these. `session` is the caller's, locked. A
+ * fault is logged and the rest goes on; the media node is told of the captions first.
+ */
+function guardedJoined(session) {
+  const callSessionId = session.callSessionId
+  const agents = rows(LEG, { callSessionId, statusId: 'ClsAnswered' }).filter((leg) => isAgentLeg(leg) || isBrowserLeg(leg))
+  const captioned = find('moqui.call.CallCaptions').condition({ callSessionId, captionsOn: 'Y' }).count() > 0
+  if ((!agents.length && !captioned) || !guardedCalls.inCall(callSessionId).length) return
+  ec.message.pushErrors()
+  const tolerant = (label, act) => {
+    try {
+      act()
+      if (ec.message.hasError()) ec.logger.error(`Call ${callSessionId}, a guarded account in it: ${label}: ${ec.message.errorsString}`)
+    } catch (err) {
+      ec.logger.error(`Call ${callSessionId}, a guarded account in it: ${label}: ${err && err.message ? err.message : err}`)
+    } finally {
+      ec.message.clearErrors()
+    }
+  }
+  try {
+    if (captioned) {
+      tolerant('its captions were not stopped', () => ec.service.sync()
+        .name('org.moqui.call.CallCaptionServices.stop#GuardedCaptions').parameter('callSessionId', callSessionId).disableAuthz().call())
+    }
+    for (const leg of agents) {
+      tolerant(`the agent leg ${leg.callLegId} did not leave`, () => {
+        if (isAgentLeg(leg)) mediaControl(session, { action: 'stopAgent', callLegId: leg.callLegId })
+        leaveLeg(session, leg, 'CerHangup', one(PARTICIPANT, { callParticipantId: leg.callParticipantId })?.userId || null)
+      })
+    }
+  } finally {
+    ec.message.popErrors()
+  }
+}
+
+/** The refusal of an agent's leg while a guarded account is in the call or its room, or null. */
+function guardedAgentRefusal(session) {
+  return guardedCalls.around(session).length
+    ? refuse('guardedInCall', 'Someone in this call or its room has an account without AI, so no agent can join it') : null
 }
 
 /** Sets UserStatus.inCall from the user's answered legs of calls that have not ended, publishing a change. */
@@ -986,6 +1036,8 @@ function joinAgent(p) {
   if (!session) return refuse('notFound', 'Call not found')
   if (session.statusId === 'CssEnded') return refuse('callEnded', 'The call has ended')
   if (isE2ee(session)) return refuse('encrypted', 'This call is end-to-end encrypted, so an agent cannot hear it')
+  const guarded = guardedAgentRefusal(session)
+  if (guarded) return guarded
   if (p.eventService && !isEventService(p.eventService)) {
     ec.logger.warn(`The event service ${p.eventService} of join#AgentLeg is not in calls/agent@event-services: the agent does not join call ${session.callSessionId}`)
     return refuse('eventServiceRefused', 'This service cannot take an agent\'s events: it is not in calls/agent@event-services')
@@ -1030,6 +1082,8 @@ function joinBrowser(p) {
   if (!session) return refuse('notFound', 'Call not found')
   if (session.statusId === 'CssEnded') return refuse('callEnded', 'The call has ended')
   if (isE2ee(session)) return refuse('encrypted', 'This call is end-to-end encrypted, so the presenter cannot join it')
+  const guarded = guardedAgentRefusal(session)
+  if (guarded) return guarded
   if (!session.mediaNodeId) return refuse('mediaUnavailable', 'The call has no media server')
   const member = session.chatRoomId && p.agentUserId ? Array.from(find('moqui.chat.ChatRoomMember')
     .condition({ chatRoomId: session.chatRoomId, userId: p.agentUserId }).list())[0] : null
@@ -1255,8 +1309,8 @@ function deviceRevoked(p) {
 /**
  * The call-target providers' answer for the users the current user would call, transfer a call to or add to one (an app
  * keeps them to the user's organizations, IronStone BOSS): the ones refused. With no provider every enabled user may be
- * called; a provider that says allowed false refuses that user, and one that fails refuses them all (strict: this guards
- * who may be reached).
+ * called; a provider that fails refuses them all in its suite (strict: this guards who may be reached). call#Providers says
+ * whom the providers of two suites refuse together.
  */
 function refusedTargets(userIds) {
   const ids = Array.from(new Set((userIds || []).filter((id) => id)))
@@ -1267,14 +1321,9 @@ function refusedTargets(userIds) {
       parameters: { userIdList: ids } }).call() || {}
     if (out.unavailable === true) return []
     if (Array.from(out.failedParts || []).length) {
-      ec.logger.warn(`The call-target providers failed for ${ids.join(', ')}: every one is refused`)
-      return ids
+      ec.logger.warn(`A call-target provider failed for ${ids.join(', ')}: its suite refuses every one`)
     }
-    const refused = new Set()
-    for (const answer of Array.from(out.results || [])) {
-      for (const id of Array.from(answer?.refusedUserIdList || [])) if (ids.includes(String(id))) refused.add(String(id))
-    }
-    return Array.from(refused)
+    return Array.from(out.refusedUserIdList || []).map(String)
   } catch (err) {
     ec.logger.warn(`The call-target providers failed for ${ids.join(', ')}: ${err && err.message ? err.message : err}`)
     return ids
@@ -2021,6 +2070,7 @@ function bindLeg(session, leg, participant, signalingNodeId, forUserId, direct) 
     lastHeartbeatDate: now, statusId: 'CcsActive',
   }, true, null, null)
   conn.create()
+  guardedJoined(session)
   recordingChange(session.callSessionId, 'legBound', leg.callLegId)
   // the presenter's call tab connected again: it presents again once this commits (plans/archive/Assist-Presenter.md §2.4)
   if (replaced && isBrowserLeg(leg)) {
@@ -2354,7 +2404,7 @@ function sendRoomCall(p) {
     const membersJoin = !room.archivedDate && !['CskDirect', 'CskPhone'].includes(session.kindEnumId)
     userIds = userIds.filter((userId) => !removed.has(userId) && (membersJoin || inIt.has(userId)))
   }
-  if (userIds.length && (room.roomTypeEnumId === 'CrtRecord' || room.visibilityEnumId === 'CrvRecord' || room.recordEntityName)) {
+  if (userIds.length && isRecordRoom(room)) {
     const external = new Set(ec.service.sync().name('org.moqui.chat.ChatServices.get#ExternalUsers')
       .parameter('userIdList', userIds).disableAuthz().call()?.externalUserIdList || [])
     userIds = userIds.filter((userId) => !external.has(userId))
@@ -3101,6 +3151,7 @@ function phoneControl(session, action, extra) {
  * (note#CallChange) and, while captions are on, the captions' (note#CaptionsLeg), each logged per leg.
  */
 function phoneJoined(session, leg) {
+  guardedJoined(session)
   recordingChange(session.callSessionId, 'legBound', leg.callLegId)
 }
 
@@ -3728,13 +3779,19 @@ function mergeInto(p) {
       }
       moved.push({ leg, userId: participant.userId || null })
     }
-    if (participant.userId && !one(USER_LOG, { callSessionId: target.callSessionId, userId: participant.userId })) {
+    const log = participant.userId ? one(USER_LOG, { callSessionId: target.callSessionId, userId: participant.userId }) : null
+    if (participant.userId && !log) {
       setLog(target.callSessionId, participant.userId, { roleEnumId: 'CurCallee', outcomeEnumId: 'CuoAnswered', logDate: now })
+    } else if (log && !['CuoPlaced', 'CuoAnswered'].includes(log.outcomeEnumId) && open.some((leg) => leg.statusId === 'ClsAnswered')) {
+      // missed or declined there before, and in it now: the log says who was in a call (CallGuarded.js heardIn)
+      setLog(target.callSessionId, participant.userId, { outcomeEnumId: 'CuoAnswered' })
     }
   }
   target.setFields({ kindEnumId: 'CskMeeting', statusId: 'CssActive', answeredDate: target.answeredDate || now }, true, null, null)
   bump(target)
   target.update()
+  // an agent of one call and a guarded account of the other
+  guardedJoined(target)
   const movedUsers = new Set()
   for (const { leg, userId } of moved) {
     if (leg.legTypeEnumId === 'CltPstn' || isDeviceLeg(leg)) {

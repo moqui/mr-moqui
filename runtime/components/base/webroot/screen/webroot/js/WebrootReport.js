@@ -1835,7 +1835,7 @@
                 const parameters = new root.URLSearchParams({ definitionId: this.dashboard.definitionId || "", panelId: id, from: time.from || "now-7d", thru: time.thru || "now",
                     variables: JSON.stringify(this.dashboard.variableValues || {}), filtersJson: JSON.stringify(this.dashboard.filters || []) });
                 try {
-                    const response = await root.fetch((this.dashboard.screenUrl || "/apps/dashboards/Dashboard") + "/inspectPanel?" + parameters.toString(), { credentials: "same-origin", headers: { Accept: "application/json" } });
+                    const response = await root.fetch((this.dashboard.screenUrl || "/apps/dashboards/Dashboard") + "/inspectPanel?" + parameters.toString(), { credentials: "same-origin", headers: Object.assign({ Accept: "application/json" }, moqui.tabHeaders && moqui.tabHeaders()) });
                     const result = response.ok ? await response.json() : null;
                     const panel = result && result.dashboard && result.dashboard.panels && result.dashboard.panels[id];
                     // the dashboard itself no longer read (not shared, or gone): the panel says so, with no values

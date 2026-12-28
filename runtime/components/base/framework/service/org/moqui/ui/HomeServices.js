@@ -294,8 +294,12 @@ function shellRecent(p) {
     if (!ec.user.userId || !p.appsRoot) return {records: []}
     const limit = Math.max(1, Math.min(Number(p.limit) || 15, 50))
     const out = []
+    // on a page of a suite of apps, not the records of another suite's (the grant of this service is not inherited)
+    const others = Array.from(ec.service.sync().name("org.moqui.ui.ShellServices.get#OtherSuiteApps").disableAuthz().call().appNameList)
     const until = Date.now() + VISIBLE_BUDGET_MS
-    for (const row of ec.entity.find(RECENT).condition("userId", ec.user.userId).orderBy("-lastViewedDate").disableAuthz().list()) {
+    let find = ec.entity.find(RECENT).condition("userId", ec.user.userId).orderBy("-lastViewedDate").disableAuthz()
+    if (others.length) find = find.condition("appName", "not-in", others)
+    for (const row of find.list()) {
         if (out.length >= limit || Date.now() >= until) break
         const screenRoot = appRoot(String(p.appsRoot), String(row.appName))
         if (!screenRoot || !visible(screenRoot, row, until)) continue

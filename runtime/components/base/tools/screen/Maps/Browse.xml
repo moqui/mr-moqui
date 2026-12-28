@@ -45,6 +45,9 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="extent"/>
     <!-- a panel to open on: live, the Live location panel (the app bar's "Sharing location" chip) -->
     <parameter name="panel"/>
+    <!-- a geographic file of the user's, by its typed keys ("Show on a map" of the menus of files): Add overlay opens with it
+        chosen, and it is added on the press of its button -->
+    <parameter name="fileSource"/>
 
     <!-- the effective configuration m-map draws (WebrootMap.js documents its shape); the layers asked for are shown. The
         user's overlays and those shared with them (find#Overlays) follow the profile's layers, each a GeoJSON layer read
@@ -317,16 +320,17 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- Add overlay: an uploaded file (overlayFile) or a file of a drive the user reads (driveId, path), store#Overlay -->
+    <!-- Add overlay: an uploaded file (overlayFile), a file of a drive the user reads (driveId, path) or the file Browse was opened
+        with (fileSource), store#Overlay -->
     <transition name="addOverlay" method="post">
         <actions><script><![CDATA[
             const upload = context.overlayFile ?? null
             const out = ec.service.sync().name('org.moqui.maps.MapServices.store#Overlay').requireNewTransaction(true)
-                .parameters({file: upload && typeof upload === 'object' ? upload : null, driveId: driveId || null, path: path || null, label: label || null,
+                .parameters({file: upload && typeof upload === 'object' ? upload : null, driveId: driveId || null, path: path || null, fileSource: fileSource || null, label: label || null,
                     generalize: String(context.generalize ?? '') === 'true'}).call()
             if (ec.message.hasError()) { const errors = ec.message.getErrorsString(); ec.message.clearErrors(); ec.web.sendJsonResponse({errors}) }
             else ec.web.sendJsonResponse({applied: out.applied, reasonCode: out.reasonCode, reason: out.reason, overlayId: out.overlayId,
-                featureCount: out.featureCount, rejectedCount: out.rejectedCount, notes: out.notes || [], canGeneralize: out.canGeneralize === true,
+                featureCount: out.featureCount, rejectedCount: out.rejectedCount, notes: out.notes || [], bounds: out.bounds || null, canGeneralize: out.canGeneralize === true,
                 generalizing: out.generalizing === true})
         ]]></script></actions>
         <default-response type="none"/>
@@ -382,7 +386,8 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- Add overlay's drive picker: the drives the user may open and their recent files (pickerData), a folder (pickerFolder)
+    <!-- Add overlay's drive picker: the drives the user may open and their recent files (pickerData, with the name and size of the
+        file Browse was opened with, or why it cannot be: chosen), a folder (pickerFolder)
         and files by name (pickerSearch), through basic-comms' org.moqui.comms.FilePickerServices and so FileServices'
         drive access (members, shares, a records drive's records), as Compose's Attach from Files reads them. Folders are
         kept and files only of the formats an overlay reads (GeoJSON, GPX, KML); store#Overlay checks the user's access to
@@ -392,8 +397,18 @@ along with this software (see the LICENSE.md file). If not, see
             const overlayFile = row => row?.isDirectory === true || /\.(geojson|json|topojson|esrijson|gpx|kml|gml|wkt|wkb|csv|tsv|zip)$/i.test(String(row?.name || ''))
             const out = ec.service.sync().name('org.moqui.comms.FilePickerServices.get#PickerData').parameter('recentLimit', 40)
                 .requireNewTransaction(true).call()
-            if (ec.message.hasError()) { ec.message.clearErrors(); ec.web.sendJsonResponse({hasDrive: false, driveList: [], recentList: []}) }
-            else ec.web.sendJsonResponse({hasDrive: out.hasDrive, personalDriveId: out.personalDriveId, driveList: out.driveList || [],
+            const driveError = ec.message.hasError()
+            ec.message.clearErrors()
+            let chosen = null
+            if (fileSource) {
+                const {fileFor} = ec.resource.script('component://framework/service/org/moqui/resource/DocumentSources.js')
+                const {bytesText} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+                const {maxBytes} = ec.resource.script('component://framework/service/org/moqui/maps/MapOverlays.js')
+                const file = fileFor(fileSource, {infoOnly: true, maxBytes: maxBytes()})
+                chosen = file.reasonCode ? {message: file.message} : {name: file.fileName, sizeText: bytesText(file.size)}
+            }
+            if (driveError) ec.web.sendJsonResponse({hasDrive: false, driveList: [], recentList: [], chosen})
+            else ec.web.sendJsonResponse({chosen, hasDrive: out.hasDrive, personalDriveId: out.personalDriveId, driveList: out.driveList || [],
                 recentList: Array.from(out.recentList || []).filter(overlayFile)})
         ]]></script></actions>
         <default-response type="none"/>

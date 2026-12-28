@@ -963,13 +963,15 @@ interface MoquiResourceFacade {
     restoreVersion(location: string, versionName: string, note?: string | null): string | null;
     getVersionBytes(location: string, versionName: string): Uint8Array | null;
     contentTypeOf(filename: string): string | null;
+    /** Whether a file of this name is one to edit as text: wider than isTextFilename (sql, py, toml, tsv, ics, ...). By the name only. */
+    isEditableTextFilename(filename: string | null): boolean;
     /** A PNG thumbnail of an image, no side over maxSize (256); null when the bytes are not an image. */
     readonly imageAvailable: boolean;
     makeThumbnail(source: string, target: string, maxSize?: number | null): { width: number; height: number; contentType: string } | null;
     /** A chat sticker's picture: its type from its bytes, its sides from its header before it is decoded, a small decode. */
     makeStickerThumbnail(source: string, target: string, maxSide?: number | null, thumbSize?: number | null): { format?: string; contentType?: string; width?: number | null; height?: number | null; thumbWidth?: number; thumbHeight?: number; reasonCode?: "badType" | "tooLarge" };
-    /** Page 1 of a PDF as a PNG at target, no side over maxSize (1024), with the page count; null when there is no PDF engine or the PDF does not open. */
-    makePdfPreview(source: string, target: string, maxSize?: number | null): { width: number; height: number; pages: number; contentType: string } | null;
+    /** A page of a PDF, from 1 (the first when not given), as a PNG at target, no side over maxSize (1024), with the page count; a page it does not have writes nothing and is 0 by 0; null when there is no PDF engine or the PDF does not open. */
+    makePdfPreview(source: string, target: string, maxSize?: number | null, page?: number | null): { width: number; height: number; pages: number; contentType: string } | null;
     /** The first rows of a sheet (the first when sheetName is empty), from the first used row and column; null when it is not a spreadsheet. */
     readSheetPreview(location: string, sheetName?: string | null, maxRows?: number | null, maxCols?: number | null): { sheetNames: string[]; sheetName: string; rows: unknown[][]; truncated: boolean } | null;
     /** One sheet of an xlsx, xlsb or ods as a CSV's rows of text, with each row's row in the sheet: each cell its saved value (a formula never calculated), a date ISO; an xls, or a sheet past a limit, is refused; null when it is not a spreadsheet. */
@@ -1149,12 +1151,12 @@ interface MoquiUserFacade {
     getVisitUserId(): string | null;
     /** Whether the login key logged its user in; a key that does not adds an error message. With `scope` (`git`), a key made for that scope logs in too, and a key of another scope does not. */
     loginUserKey(loginKey: string, scope?: string): boolean;
-    /** The old password of a password change, behind the login gate: password when it is the current password, resetPassword when it is a reset password still in date. A null or unknown userId, a locked or terminated account, an address outside ipAllowed and a wrong password are all null and take as long; a wrong one counts as a failed login. givenName is what the caller named the user by: guesses for a name with no account wait for each other as those of an account do. */
-    checkOldPassword(userId: string | null, oldPassword: string | null, givenName?: string | null): "password" | "resetPassword" | null;
+    /** The old password of a password change, behind the login gate: password when it is the current password, resetPassword when it is a reset password still in date, signInCode when it is a sign-in code somebody made for the account (issue#SignInCode), typed with or without its spaces, until its end. A null or unknown userId, a locked or terminated account, an address outside ipAllowed and a wrong password are all null and take as long; a wrong one counts as a failed login. givenName is what the caller named the user by: guesses for a name with no account wait for each other as those of an account do. */
+    checkOldPassword(userId: string | null, oldPassword: string | null, givenName?: string | null): "password" | "resetPassword" | "signInCode" | null;
     /** The user this web session may take the step for by what it proved in the last minutes, while the account's password is the same: signIn, the code that finishes a sign-in; passwordChange, the code that stands in for the old password; enrol, the first code of the factor that a recovery sets up (thirty minutes). */
-    preAuthenticated(step: "signIn" | "passwordChange" | "enrol"): { userId: string; username: string; proof: "signIn" | "password" | "resetPassword" | "factorRecovery" } | null;
+    preAuthenticated(step: "signIn" | "passwordChange" | "enrol"): { userId: string; username: string; proof: "signIn" | "password" | "resetPassword" | "signInCode" | "factorRecovery" } | null;
     /** Keep in the session what checkOldPassword answered, for the code the password change asks for next. */
-    keepPasswordProof(userId: string, proof: "password" | "resetPassword"): void;
+    keepPasswordProof(userId: string, proof: "password" | "resetPassword" | "signInCode"): void;
     /** A second factor's code that stands in for a login (validate#UserAuthcFactorCode with countFailure), behind the login gate: the id of the factor it verified, else null. A still disabled account is counted and its code not checked, no more of a user's codes are compared at once than the failures the account has left (one past them is counted and not compared), and a wrong code counts as a failed login. */
     checkCountedCode(userId: string | null, code: string | null): string | null;
     /** The code of a recovery of a lost second factor (moqui.security.FactorRecovery), behind the gate of checkCountedCode and counted as a failed login when wrong: the recovery's id, else null. siteId is the PASS site it is given at, empty for this server's own pages. It finishes no sign-in: openFactorEnrolment follows, and the code is good until the new factor is confirmed. */
@@ -1505,6 +1507,8 @@ interface MoquiScreenFacade {
     isRenderModeText(mode: string): boolean;
     /** A screen-output mode such as xlsx, whose render is bytes. */
     isRenderModeBinary(mode: string): boolean;
+    /** `sri.isAgentRender()` for a script with no `sri`, such as a service a screen calls; false where no render is running. */
+    isAgentRender(): boolean;
     getMimeTypeByMode(mode: string): string | null;
     /** The server-static qvt report of a screen with the full check (an html render with real data), as the current user. */
     staticReport(options: { rootScreen: string; screenPath: string; parameters?: Record<string, unknown> }): {
@@ -2098,6 +2102,8 @@ interface MoquiScreenUrl {
     removeParameter(name: string): MoquiScreenUrl;
     getParameterMap(): MoquiMap;
     getPassThroughParameterMap(): MoquiMap;
+    /** The parameters that are page parameters of the URL's app root, with a value (docs/ui/Qvt-Client.md, "Page parameters"). */
+    getPageParameterMap(): MoquiMap;
 }
 
 interface MoquiScreenDefInfo {
@@ -2207,8 +2213,8 @@ interface MoquiScreenRenderer {
     getThemeValues(resourceTypeEnumId: string): string[];
     getMenuItems(path?: string, includeNonMenu?: boolean): MoquiMenuItem[];
     getMenuData(pathNames: string[]): MoquiMap[] | null;
-    /** The `<shell-providers>` of the apps the user may open, `{apps: [{name, title, image, imageType, path, providers}]}`, only `kind` in each `providers` when given; kept per session. */
-    getShellProviders(kind?: "quickCreate" | "todaySources" | "paletteActions" | "paletteTypes" | "paletteSources" | "notificationTopics" | "keymaps" | "accountMenuItems" | null): MoquiMap;
+    /** The `<shell-providers>` of the apps the user may open, `{apps: [{name, title, image, imageType, path, providers}]}`, only `kind` in each `providers` when given; kept per session. Those of the page's suite and of none, or with `everySuite` of all. */
+    getShellProviders(kind?: "quickCreate" | "todaySources" | "paletteActions" | "paletteTypes" | "paletteSources" | "notificationTopics" | "keymaps" | "accountMenuItems" | "fileOpeners" | null, everySuite?: boolean): MoquiMap;
     appendToAfterScreenWriter(text: string): void;
     appendToScriptWriter(text: string): void;
     getAfterScreenWriterText(): string;

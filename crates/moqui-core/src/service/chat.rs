@@ -35,8 +35,10 @@
 //! - `get#ExternalUsers` names the users of a list who hold the framework permission `EXTERNAL_USER`
 //!   ([`crate::user::EXTERNAL_USER`]: a client contact and other outside users), whom the chat and drive services keep
 //!   out of record rooms, record folders and others' presence.
-//! - `find#OutsideRooms` names the rooms of a list that people from outside the organization are in or get
-//!   ([`outside_rooms`]), which agents keep out of.
+//! - `get#GuardedUsers` names the users of a list around whom no agent, captions or transcript may be
+//!   ([`crate::user::no_models_around`]).
+//! - `find#OutsideRooms` names the rooms of a list that agents keep out of ([`rooms_without_agents`]): those people from
+//!   outside the organization are in or get, and those a guarded account is in.
 //! - `forget#UserNames` of `org.moqui.ui.WatchServices`, for a block written or lifted.
 //!
 //! An external user: `check#RecordVisible` answers false for them before any hook is asked (so no record room is read,
@@ -55,6 +57,7 @@ use moqui_lib::sync::lock;
 use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::entity::{Condition, EntityFacade};
 use crate::screen::sri::{theme_resource_values, user_theme_id, DEFAULT_QUASAR_THEME, QUASAR_THEME_TYPE};
+use crate::user::KeptFrom;
 
 pub(in crate::service) fn register(
     map: &mut BTreeMap<&'static str, crate::service::rust_services::RustServiceFn>,
@@ -62,6 +65,7 @@ pub(in crate::service) fn register(
     rust_service!(map, push_signal)?;
     rust_service!(map, check_record_visible)?;
     rust_service!(map, get_external_users)?;
+    rust_service!(map, get_guarded_users)?;
     rust_service!(map, find_outside_rooms)?;
     rust_service!(map, get_refused_users_as)?;
     rust_service!(map, forget_user_names)?;
@@ -263,17 +267,39 @@ fn get_external_users(
     ]))
 }
 
-/// `find#OutsideRooms`: the rooms of `chatRoomIdList` with outside people ([`outside_rooms`]), as `outsideRoomIdList`.
+/// `get#GuardedUsers`: the users of `userIdList` whose words may reach no model through others either
+/// ([`crate::user::no_models_around`]), as `guardedUserIdList`, and `anyGuarded`. A user whose rows cannot be read is one.
+fn get_guarded_users(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let guarded: Vec<Value> = super::shell::user_ids(parameters.get("userIdList"))
+        .iter()
+        .filter(|user| crate::user::no_models_around(user))
+        .map(Value::string)
+        .collect();
+    Ok(BTreeMap::from([
+        ("anyGuarded".to_string(), Value::Bool(!guarded.is_empty())),
+        ("guardedUserIdList".to_string(), Value::List(guarded)),
+    ]))
+}
+
+/// `find#OutsideRooms`: the rooms of `chatRoomIdList` agents keep out of ([`rooms_without_agents`]): those with a guarded
+/// account as `guardedRoomIdList`, the others, with outside people, as `outsideRoomIdList`.
 fn find_outside_rooms(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     let rooms = super::shell::user_ids(parameters.get("chatRoomIdList"));
-    let outside = outside_rooms(facade, &rooms)?;
-    Ok(BTreeMap::from([(
-        "outsideRoomIdList".to_string(),
-        Value::List(outside.into_iter().map(Value::string).collect()),
-    )]))
+    let kept = rooms_without_agents(facade, &rooms)?;
+    let of = |why: KeptFrom| {
+        let rooms = kept.iter().filter(|(_, kept)| **kept == why);
+        Value::List(rooms.map(|(room, _)| Value::string(room)).collect())
+    };
+    Ok(BTreeMap::from([
+        ("outsideRoomIdList".to_string(), of(KeptFrom::Outside)),
+        ("guardedRoomIdList".to_string(), of(KeptFrom::Guarded)),
+    ]))
 }
 
 /// The name the user of a conversation with someone on another XMPP server gave that contact, for a text that goes to
@@ -333,8 +359,8 @@ pub fn contact_name(facade: &EntityFacade, room_id: &str, actor_id: &str) -> Opt
         .filter(|name| !name.trim().is_empty())
 }
 
-/// The rooms of `room_ids` that people from outside the organization are in or get, the one rule for all who ask (an
-/// agent keeps out of them: `find#AgentHiddenRooms`, the chat agents and a call's assistant):
+/// The rooms of `room_ids` that agents keep out of, and why: the one rule for all who ask (`find#AgentHiddenRooms`, the
+/// chat agents and a call's assistant). Agents keep out of a room that people from outside the organization are in or get:
 ///
 /// - a current member is from outside: an outside user ([`crate::user::is_external_user`]) or an outside actor (a member
 ///   with no user);
@@ -344,12 +370,19 @@ pub fn contact_name(facade: &EntityFacade, room_id: &str, actor_id: &str) -> Opt
 ///   the room, which may be a user's own) says nothing more than their membership does, and neither does a federated
 ///   room's own address (the bridge `XMPP_FEDERATION`), as the people of other servers are members from joining.
 ///
+/// And of a room where a current member is a guarded account ([`crate::user::agents_kept_from`]), whose words would go to a
+/// model. That is the reason of a room with both, as it is the stricter one: with outside people alone a call's presenter
+/// still takes requests there.
+///
 /// # Errors
 ///
 /// The rows cannot be read.
-pub fn outside_rooms(facade: &EntityFacade, room_ids: &[String]) -> Result<BTreeSet<String>, LibError> {
+pub fn rooms_without_agents(
+    facade: &EntityFacade,
+    room_ids: &[String],
+) -> Result<BTreeMap<String, KeptFrom>, LibError> {
     if room_ids.is_empty() {
-        return Ok(BTreeSet::new());
+        return Ok(BTreeMap::new());
     }
     let field = |row: &crate::entity::EntityValue, name: &str| row.get(name).map(to_plain_string).unwrap_or_default();
     let of_rooms = |entity: &str, current: Option<&str>| {
@@ -362,7 +395,7 @@ pub fn outside_rooms(facade: &EntityFacade, room_ids: &[String]) -> Result<BTree
         }
         find.disable_authz().list()
     };
-    let mut outside = BTreeSet::new();
+    let mut kept = BTreeMap::new();
     let mut federated = BTreeSet::new();
     for link in of_rooms("moqui.chat.ChatRoomBridge", Some("thruDate"))?.iter() {
         if !field(link, "memberChatActorId").is_empty() {
@@ -372,7 +405,7 @@ pub fn outside_rooms(facade: &EntityFacade, room_ids: &[String]) -> Result<BTree
         if field(link, "chatBridgeId") == XMPP_FEDERATION {
             federated.insert(room_id);
         } else {
-            outside.insert(room_id);
+            kept.insert(room_id, KeptFrom::Outside);
         }
     }
     if !federated.is_empty() {
@@ -380,26 +413,29 @@ pub fn outside_rooms(facade: &EntityFacade, room_ids: &[String]) -> Result<BTree
             let room_id = field(room, "chatRoomId");
             // a conversation with one person of another server, and not a room of ours open to other servers
             if federated.contains(&room_id) && field(room, "roomTypeEnumId") == "CrtExternal" {
-                outside.insert(room_id);
+                kept.insert(room_id, KeptFrom::Outside);
             }
         }
     }
-    let mut known: BTreeMap<String, bool> = BTreeMap::new();
+    let mut known: BTreeMap<String, Option<KeptFrom>> = BTreeMap::new();
     for member in of_rooms("moqui.chat.ChatRoomMember", Some("leftDate"))?.iter() {
         let room_id = field(member, "chatRoomId");
-        if outside.contains(&room_id) {
+        if kept.get(&room_id) == Some(&KeptFrom::Guarded) {
             continue;
         }
         let user_id = field(member, "userId");
-        if user_id.is_empty()
-            || *known
+        let why = if user_id.is_empty() {
+            Some(KeptFrom::Outside)
+        } else {
+            *known
                 .entry(user_id)
-                .or_insert_with_key(|user_id| crate::user::is_external_user(user_id))
-        {
-            outside.insert(room_id);
+                .or_insert_with_key(|user_id| crate::user::agents_kept_from(user_id))
+        };
+        if let Some(why) = why {
+            kept.insert(room_id, why);
         }
     }
-    Ok(outside)
+    Ok(kept)
 }
 
 /// `ChatInviteServices.get#RefusedUsersAs` (plans/archive/Comms-Messaging.md §18.3 phase 17): `get#RefusedUsers` of `userIdList`

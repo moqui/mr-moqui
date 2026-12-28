@@ -81,7 +81,8 @@ along with this software (see the LICENSE.md file). If not, see
             the current user last opened in any app under appsRoot (the apps root's location), newest first, at most limit (15),
             each checked as get#RecentRecords checks it, with its app's root (the apps root's subscreen of the record's app, kept 10
             minutes in moqui.home.pin.paths) as the screen root, so the palette and an app home's recent-records share the kept
-            answers. A record of an app not under appsRoot is left out. Each {app, recordEntity, recordId, title, path (under the
+            answers. A record of an app not under appsRoot is left out, and one of an app of another suite than the page's
+            (ShellServices.get#OtherSuiteApps) before the limit. Each {app, recordEntity, recordId, title, path (under the
             app's root), parameters, lastViewedDate}. Begins no transaction of its own (each check renders in one it rolls back),
             so a listing holds none open while it renders. Adds no error.</description>
         <in-parameters>

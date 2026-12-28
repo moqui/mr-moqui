@@ -922,7 +922,7 @@ test("the tray refreshes a tab's screen in place when it has shellRefresh, and l
     assert.deepEqual(calls.slice(3), ["logged"]);
     // the tray's reload of a tab goes through it
     const tray = qvt.components["m-shell-tray"].methods;
-    tray.reload.call({ containers: { chat: { shellRefresh: () => calls.push("tray"), reload: () => calls.push("tray reload") } } }, "chat");
+    tray.reload.call({ idOf: (key) => key + " 1", containers: { "chat 1": { shellRefresh: () => calls.push("tray"), reload: () => calls.push("tray reload") } } }, "chat");
     assert.equal(calls[4], "tray");
 });
 

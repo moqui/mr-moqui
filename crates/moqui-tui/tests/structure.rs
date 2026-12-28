@@ -17,7 +17,9 @@
 
 use std::collections::BTreeMap;
 
-use moqui_tui::{layout_levels, outline_of, Breakpoints, FakeLink, Key, KeyPress, LinkCall, Overlay, Session};
+use moqui_tui::{
+    layout_levels, outline_of, Breakpoints, FakeLink, Key, KeyPress, LinkCall, Overlay, Session, TransitionOutcome,
+};
 
 const TREE_JSON: &str = r#"{
   "v": 1,
@@ -686,6 +688,142 @@ fn a_code_editor_sets_its_form_field_checks_after_typing_and_submits_with_ctrl_s
         _ => None,
     });
     assert_eq!(saved.expect("the form is submitted")["body"], "<a/>b");
+}
+
+/// A form-bound code editor over a text that another user saved meanwhile: the reload asks, and the editor shows what its
+/// field holds, the user's own while it is kept and the other's once it is taken.
+#[test]
+fn a_code_editor_shows_what_its_field_holds_after_a_reload_brings_another_text() {
+    let screen = |text: &str| {
+        let json = r#"{"v":1,"screen":{"path":"/edit","title":"Edit"},"c":[{"t":"form","id":"EditFile","name":"EditFile","transitionUrl":"/edit/save","c":[
+            {"t":"field","id":"EditFile.body","name":"body","w":{"kind":"hidden","value":"TEXT"}},
+            {"t":"component","id":"Editor","name":"code","base":"/edit","props":{"text":"TEXT","form":"EditFile","field":"body"}}]}]}"#;
+        FakeLink::from_json(&[&json.replace("TEXT", text)]).unwrap()
+    };
+    for (answer, shown) in [("Keep mine", "mine one"), ("Take theirs", "one theirs")] {
+        let (link, theirs) = (screen("one"), screen("one theirs"));
+        let mut session = Session::start("/edit");
+        session.run_now(&link);
+        focus(&mut session, &link, "Editor");
+        for typed in "mine ".chars() {
+            press(&mut session, &link, Key::Char(typed));
+        }
+        let text = |session: &Session| session.component_state("Editor").unwrap().local["text"].clone();
+        press(&mut session, &theirs, Key::F(5));
+        assert_eq!(text(&session), "mine one");
+        if answer == "Take theirs" {
+            press(&mut session, &theirs, Key::Right);
+        }
+        press(&mut session, &theirs, Key::Enter);
+        assert_eq!(session.buffer("EditFile.body"), shown);
+        // the next key goes on from it
+        focus(&mut session, &theirs, "Editor");
+        press(&mut session, &theirs, Key::End);
+        press(&mut session, &theirs, Key::Char('!'));
+        assert_eq!(text(&session), format!("{shown}!"));
+        assert_eq!(session.buffer("EditFile.body"), format!("{shown}!"));
+    }
+}
+
+const EDIT: &str = "/apps/app/files/edit";
+
+/// A screen under a parent, with a form-bound code editor over `text`, in its own level or in the container `Tui`, whose
+/// body is then another level.
+fn editor_link(contained: bool, text: &str) -> FakeLink {
+    let form = r#"{"t":"form","id":"EditFile","name":"EditFile","transitionUrl":"/edit/save","c":[
+        {"t":"field","id":"EditFile.body","name":"body","w":{"kind":"hidden","value":"TEXT"}},
+        {"t":"component","id":"Editor","name":"code","base":"/edit","props":{"text":"TEXT","form":"EditFile","field":"body"}}]}"#;
+    let form = form.replace("TEXT", text);
+    let level = |path: &str, nodes: &str| {
+        let list = serde_json::json!(path.split('/').skip(1).collect::<Vec<_>>());
+        format!(r#"{{"v":1,"screen":{{"path":"{path}","pathList":{list},"title":"Edit"}},"c":[{nodes}]}}"#)
+    };
+    let part = r#"{"t":"dynamicContainer","id":"Tui","url":"/part"}"#;
+    let levels = if contained {
+        [level(EDIT, part), level("/part", &form)]
+    } else {
+        [level(EDIT, &form), level("/part", "")]
+    };
+    let link = FakeLink::from_json(&[&levels[0], &levels[1], &level("/apps/app/files", "")]).unwrap();
+    let mut saved = TransitionOutcome::saved("Saved");
+    saved.screen_url = EDIT.to_string();
+    link.answer_transition("/edit/save", saved);
+    link
+}
+
+/// The editor of a text just saved goes on where it was, whether the screen brings it or a container of it, also after F5;
+/// and it shows the text that came where that is not the one it sent.
+#[test]
+fn a_code_editor_keeps_its_place_over_a_save_and_a_reload() {
+    for contained in [false, true] {
+        let (before, after) = (editor_link(contained, r"a\nb\nc"), editor_link(contained, r"a\nb\nxc"));
+        let id = |id: &str| if contained { format!("Tui/{id}") } else { id.to_string() };
+        let editor = id("Editor");
+        let mut session = Session::start(EDIT);
+        session.run_now(&before);
+        focus(&mut session, &before, &editor);
+        press(&mut session, &before, Key::Down);
+        press(&mut session, &before, Key::Down);
+        press(&mut session, &before, Key::Char('x'));
+        session.press(&KeyPress::with_ctrl(Key::Char('s')), &after);
+        assert_eq!(session.message(), "Saved", "contained {contained}");
+        let kept = |session: &Session, name: &str| session.component_state(&editor).unwrap().local[name].clone();
+        assert_eq!(
+            (session.focus_id(), kept(&session, "cursor")),
+            (editor.as_str(), 5.into())
+        );
+        press(&mut session, &after, Key::F(5));
+        press(&mut session, &after, Key::Char('y'));
+        assert_eq!(kept(&session, "text"), "a\nb\nxyc", "contained {contained}");
+        // the edits before the save are undone as well
+        for _ in 0..2 {
+            session.press(&KeyPress::with_ctrl(Key::Char('z')), &after);
+        }
+        assert_eq!(kept(&session, "text"), "a\nb\nc", "contained {contained}");
+        assert_eq!(session.buffer(&id("EditFile.body")), "a\nb\nc");
+        // a save that did not take, whose answer has the text as it was: the editor has no other than its field
+        session.press(&KeyPress::with_ctrl(Key::Char('s')), &after);
+        press(&mut session, &after, Key::Char('z'));
+        assert_eq!(kept(&session, "text"), "za\nb\nxc", "contained {contained}");
+        assert_eq!(session.buffer(&id("EditFile.body")), "za\nb\nxc");
+        // saved, and the screen does not come: the editor and its field have one text
+        let down = FakeLink::from_json(&[]).unwrap();
+        session.press(&KeyPress::with_ctrl(Key::Char('s')), &down);
+        assert_eq!(session.buffer(&id("EditFile.body")), "a\nb\nxc");
+        press(&mut session, &down, Key::Down);
+        assert_eq!(kept(&session, "text"), "a\nb\nxc", "contained {contained}");
+    }
+}
+
+/// A text typed in a code editor stays on screen when its container comes again with no form for it: the file is gone, or may
+/// not be edited any more. It can still be saved.
+#[test]
+fn a_text_typed_in_a_code_editor_stays_when_its_container_comes_without_the_form() {
+    let link = editor_link(true, "one");
+    let gone = FakeLink::from_json(&[
+        r#"{"v":1,"screen":{"path":"/apps/app/files/edit","title":"Edit"},"c":[{"t":"dynamicContainer","id":"Tui","url":"/part"}]}"#,
+        r#"{"v":1,"screen":{"path":"/part"},"c":[{"t":"text","id":"Note","text":"This file is not there"}]}"#,
+    ])
+    .unwrap();
+    let mut session = Session::start(EDIT);
+    session.run_now(&link);
+    focus(&mut session, &link, "Tui/Editor");
+    press(&mut session, &link, Key::Char('x'));
+    press(&mut session, &gone, Key::F(5));
+    assert!(
+        session.message().starts_with("What you typed has no place"),
+        "{}",
+        session.message()
+    );
+    assert_eq!(session.component_state("Tui/Editor").unwrap().local["text"], "xone");
+    session.press(&KeyPress::with_ctrl(Key::Char('s')), &gone);
+    let saved = gone.calls().into_iter().find_map(|call| match call {
+        LinkCall::Transition { fields, .. } => Some(fields["body"].clone()),
+        _ => None,
+    });
+    assert_eq!(saved.as_deref(), Some("xone"));
+    // saved, there is nothing to keep: what the server shows takes its place
+    assert!(!session.index().components.contains_key("Tui/Editor"));
 }
 
 /// CG3.4: while the loop sends frames, each sheet joins its room's topic, a frame pushed on a topic goes to the sheet

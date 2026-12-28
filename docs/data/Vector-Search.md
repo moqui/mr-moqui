@@ -80,7 +80,8 @@ Applications manage the meaning and compatibility of the vectors they supply.
 
 With this, on a search store that has `pgvector`, the seeded job `embed_PendingDocuments_frequent` embeds documents as
 they are indexed or changed (`org.moqui.search.SearchServices.embed#PendingDocuments`; `get#EmbeddingBacklog` says how
-many wait and the current stamp). A changed `dimensions` or `representation` changes the vector column in place and the
+many wait and the current stamp). With `allow-remote` and a model outside this server, documents wait and searches go by words
+while the server has a [guarded account](../ai/Guarded-Accounts.md). A changed `dimensions` or `representation` changes the vector column in place and the
 documents are embedded again.
 
 `search#DataDocuments` takes `retrieval`: `lexical` (the default) finds by the words of `queryString`; `hybrid` also
@@ -157,7 +158,8 @@ from the application's source, verify the results and switch consumers before re
 With no `default` profile in the conf there is one of 1024 dimensions, `halfvec`, with the search facade's embedder.
 Entity vectors use local embedders only: a profile whose embedder calls out of the server (a gateway endpoint) is
 refused at start, with an error in the log, unless it says `allow-remote="true"`, because a row's text would leave the
-server. A profile that is not well formed stops startup. A changed profile takes a restart.
+server. Even then nothing is sent while the server has a [guarded account](../ai/Guarded-Accounts.md): the rows wait, and a find
+or a write by text is an error that says so. A profile that is not well formed stops startup. A changed profile takes a restart.
 
 **The fill job.** The seeded job `embed_PendingVectors_frequent` runs
 `org.moqui.EntityServices.embed#PendingVectors` every two minutes: for each framework-filled field that is available,

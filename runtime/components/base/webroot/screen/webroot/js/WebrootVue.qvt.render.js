@@ -9993,6 +9993,95 @@
               }, 16, ["use-chips", "counter", "label", "model-value", "onUpdate:modelValue", "name", "for", "size", "multiple", "accept", "form", "disable", "bg-color"]))
             }
         } },
+        "m-file-openers": { hash: "69f2ab03", make: function (Vue) {
+            const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, resolveComponent: _resolveComponent, createVNode: _createVNode, withCtx: _withCtx, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives, mergeProps: _mergeProps } = Vue
+
+            return function render(_ctx, _cache) {
+              const _component_q_icon = _resolveComponent("q-icon")
+              const _component_q_item_section = _resolveComponent("q-item-section")
+              const _component_q_item = _resolveComponent("q-item")
+              const _component_q_tooltip = _resolveComponent("q-tooltip")
+              const _component_m_file_openers = _resolveComponent("m-file-openers")
+              const _component_q_list = _resolveComponent("q-list")
+              const _component_q_menu = _resolveComponent("q-menu")
+              const _component_q_btn = _resolveComponent("q-btn")
+              const _directive_close_popup = _resolveDirective("close-popup")
+
+              return (_ctx.as === 'items')
+                ? (_openBlock(true), _createElementBlock(_Fragment, { key: 0 }, _renderList(_ctx.openers, (opener) => {
+                    return _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                      key: opener.name,
+                      "data-file-opener": opener.name,
+                      clickable: "",
+                      onClick: $event => (_ctx.open(opener))
+                    }, {
+                      default: _withCtx(() => [
+                        (opener.icon)
+                          ? (_openBlock(), _createBlock(_component_q_item_section, {
+                              key: 0,
+                              avatar: ""
+                            }, {
+                              default: _withCtx(() => [
+                                _createVNode(_component_q_icon, {
+                                  name: opener.icon
+                                }, null, 8, ["name"])
+                              ]),
+                              _: 2
+                            }, 1024))
+                          : _createCommentVNode("", true),
+                        _createVNode(_component_q_item_section, null, {
+                          default: _withCtx(() => [
+                            _createTextVNode(_toDisplayString(opener.label), 1)
+                          ]),
+                          _: 2
+                        }, 1024)
+                      ]),
+                      _: 2
+                    }, 1032, ["data-file-opener", "onClick"])), [
+                      [_directive_close_popup]
+                    ])
+                  }), 128))
+                : (_ctx.openers.length)
+                  ? (_openBlock(), _createBlock(_component_q_btn, _mergeProps({
+                      key: 1,
+                      flat: "",
+                      dense: "",
+                      "no-caps": "",
+                      icon: "sym_o_file_open",
+                      "aria-label": _ctx.openWith + ' ' + _ctx.name
+                    }, _ctx.$attrs), {
+                      default: _withCtx(() => [
+                        _createVNode(_component_q_tooltip, null, {
+                          default: _withCtx(() => [
+                            _createTextVNode(_toDisplayString(_ctx.openWith) + " · " + _toDisplayString(_ctx.name), 1)
+                          ]),
+                          _: 1
+                        }),
+                        _createVNode(_component_q_menu, null, {
+                          default: _withCtx(() => [
+                            _createVNode(_component_q_list, {
+                              dense: "",
+                              style: {"min-width":"210px"}
+                            }, {
+                              default: _withCtx(() => [
+                                _createVNode(_component_m_file_openers, {
+                                  as: "items",
+                                  source: _ctx.source,
+                                  name: _ctx.name,
+                                  onOpen: $event => (_ctx.$emit('open', $event))
+                                }, null, 8, ["source", "name", "onOpen"])
+                              ]),
+                              _: 1
+                            })
+                          ]),
+                          _: 1
+                        })
+                      ]),
+                      _: 1
+                    }, 16, ["aria-label"]))
+                  : _createCommentVNode("", true)
+            }
+        } },
         "m-float": { hash: "730d6f8f", make: function (Vue) {
             const { normalizeClass: _normalizeClass, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createBlock: _createBlock, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, renderList: _renderList, Fragment: _Fragment, createVNode: _createVNode, normalizeStyle: _normalizeStyle } = Vue
 
@@ -13953,7 +14042,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-qapps-root": { hash: "92cbf5d9", make: function (Vue) {
+        "m-qapps-root": { hash: "3767c0ae", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, withKeys: _withKeys, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, resolveDynamicComponent: _resolveDynamicComponent, vShow: _vShow } = Vue
 
             return function render(_ctx, _cache) {
@@ -15129,7 +15218,7 @@
                         (_ctx.assistOn)
                           ? (_openBlock(), _createBlock(_component_m_assist_canvas, { key: 0 }))
                           : _createCommentVNode("", true),
-                        (_ctx.trayTabs.length)
+                        (_ctx.trayScreens.length)
                           ? (_openBlock(), _createBlock(_component_m_shell_tray, { key: 1 }))
                           : _createCommentVNode("", true),
                         (_ctx.callsOn)
@@ -16652,7 +16741,7 @@
               }, 8, ["model-value", "onUpdate:modelValue", "title", "onOnShow", "onOnHide"]))
             }
         } },
-        "m-shell-tray": { hash: "785abc82", make: function (Vue) {
+        "m-shell-tray": { hash: "6ebbbfec", make: function (Vue) {
             const { normalizeClass: _normalizeClass, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createVNode: _createVNode, createElementVNode: _createElementVNode, vShow: _vShow, withDirectives: _withDirectives, Teleport: _Teleport, normalizeStyle: _normalizeStyle } = Vue
 
             return function render(_ctx, _cache) {
@@ -16815,20 +16904,20 @@
                                 : _createCommentVNode("", true)
                             ]),
                             _createVNode(_component_q_separator),
-                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.$root.trayTabs, (tab) => {
+                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.$root.trayScreens, (tab) => {
                               return (_openBlock(), _createBlock(_Teleport, {
-                                key: tab.key,
+                                key: tab.id,
                                 to: _ctx.$root.trayFloatTarget(tab.key) || 'body',
                                 disabled: !_ctx.$root.trayFloatTarget(tab.key)
                               }, [
                                 _withDirectives(_createElementVNode("div", {
                                   ref_for: true,
-                                  ref: (el) => { _ctx.bodies[tab.key] = el; },
+                                  ref: (el) => { _ctx.bodies[tab.id] = el; },
                                   class: "col scroll q-pa-sm m-tray-body",
-                                  "data-tray-tab": tab.key,
-                                  onScroll: $event => (_ctx.onScroll(tab.key, $event))
+                                  "data-tray-tab": tab.current ? tab.key : undefined,
+                                  onScroll: $event => (_ctx.onScroll(tab, $event))
                                 }, [
-                                  (tab.key === 'dialer' && _ctx.$root.missedCalls)
+                                  (tab.current && tab.key === 'dialer' && _ctx.$root.missedCalls)
                                     ? (_openBlock(), _createBlock(_component_q_item, {
                                         key: 0,
                                         id: "m-tray-missed-calls",
@@ -16871,17 +16960,17 @@
                                         _: 1
                                       }, 8, ["onClick"]))
                                     : _createCommentVNode("", true),
-                                  (_ctx.$root.trayLoaded[tab.key])
+                                  (tab.loaded)
                                     ? (_openBlock(), _createBlock(_component_m_dynamic_container, {
                                         key: 1,
                                         ref_for: true,
-                                        ref: (vm) => { _ctx.containers[tab.key] = vm; },
-                                        id: 'm-tray-' + tab.key,
+                                        ref: (vm) => { _ctx.containers[tab.id] = vm; },
+                                        id: tab.containerId,
                                         url: tab.loadUrl
                                       }, null, 8, ["id", "url"]))
                                     : _createCommentVNode("", true)
                                 ], 40, ["data-tray-tab", "onScroll"]), [
-                                  [_vShow, _ctx.$root.trayTab === tab.key || _ctx.$root.trayFloating[tab.key]]
+                                  [_vShow, tab.current && (_ctx.$root.trayTab === tab.key || _ctx.$root.trayFloating[tab.key])]
                                 ])
                               ], 8, ["to", "disabled"]))
                             }), 128))
@@ -18455,7 +18544,7 @@
               ], 40, ["onFocusin"]))
             }
         } },
-        "m-text-area": { hash: "25a95597", make: function (Vue) {
+        "m-text-area": { hash: "17b4e17f", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createElementBlock: _createElementBlock, createVNode: _createVNode, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, mergeProps: _mergeProps } = Vue
 
             return function render(_ctx, _cache) {
@@ -18500,13 +18589,14 @@
                         "model-value": _ctx.local,
                         "onUpdate:modelValue": _ctx.onInput,
                         language: _ctx.language,
+                        "file-name": _ctx.fileName,
                         "read-only": _ctx.readonly || _ctx.disable,
                         name: _ctx.name,
                         form: _ctx.form,
                         "aria-label": _ctx.label || undefined,
                         "min-height": "8rem",
                         "max-height": "32rem"
-                      }, null, 8, ["model-value", "onUpdate:modelValue", "language", "read-only", "name", "form", "aria-label"])
+                      }, null, 8, ["model-value", "onUpdate:modelValue", "language", "file-name", "read-only", "name", "form", "aria-label"])
                     ]))
                   : (_ctx.editorType === 'html')
                     ? (_openBlock(), _createElementBlock("div", {

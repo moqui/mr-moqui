@@ -1485,6 +1485,12 @@ body.m-density-handheld .q-checkbox__inner, body.m-density-handheld .q-radio__in
 body.m-density-handheld .q-table--dense .q-table .tbody .tr, body.m-density-handheld .q-table--dense .q-table .tbody .td { height:48px; }
 body.m-density-handheld .q-header .q-toolbar { min-height:48px; }
 
+/* style="m-touch" on a link or a container: a control a thumb finds, 48 px high on a phone and as the others elsewhere */
+@media (max-width: 599.98px) {
+    .q-btn.m-touch, .m-touch .q-btn { min-height:48px; min-width:48px; }
+    a.m-touch, .m-touch > a.m-link-text { display:inline-flex; align-items:center; min-height:48px; }
+}
+
 /* scan-input (m-scan-input): the code in the monospace face; the line under the field that names the match or the failure */
 .m-scan-input .m-scan-text { font-family:var(--m-font-mono); }
 .m-scan-input .m-scan-message { padding:2px 4px 0; }

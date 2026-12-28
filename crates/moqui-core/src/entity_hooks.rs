@@ -33,6 +33,7 @@ moqui_entity::hooks::submit! {
         in_group: crate::user::is_in_group,
         has_permission: crate::user::has_permission,
         narrow_credential: crate::user::withhold::acts_by_narrow_credential,
+        outside_embedding_refused: crate::user::outside_embedding_refused,
         origin: crate::watch::origin,
         locale: crate::l10n::locale,
         time_zone: crate::l10n::time_zone,

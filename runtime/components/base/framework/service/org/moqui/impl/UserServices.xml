@@ -269,7 +269,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="endCredentials" type="Boolean" default="false"><description>Also end the account's login keys
                 (device keys, access tokens, connected MCP clients), app passwords and linked mesh radios, but for the device
                 key the change is made with; SSH keys and phones are left, as revoke#OwnAccess leaves them. They always end when a mailed reset
-                password makes the change and when an administrator sets another account's password. The pages where a user
+                password or a sign-in code makes the change and when an administrator sets another account's password. The pages where a user
                 changes their own password offer it ticked; a caller that leaves it out ends none.</description></parameter>
         </in-parameters>
         <out-parameters>
@@ -338,7 +338,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <service-call name="org.moqui.impl.UserServices.get#UserAuthcFactorRequired" out-map="context">
                     <field-map field-name="userId"/></service-call>
                 <set field="codeVerified" from="false"/>
-                <!-- what stood for the account's own proof: its password, or a mailed reset password -->
+                <!-- what stood for the account's own proof: its password, a mailed reset password, or a sign-in code -->
                 <set field="proof" from="null"/>
                 <if condition="secondFactorRequired">
                     <!-- NOTE: don't check for missing code here, do that after oldPassword verify so if it verifies we can pre-auth -->
@@ -367,7 +367,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <if condition="!oldPassword">
                         <return message="Please enter current password" public="true" type="danger"/></if>
 
-                    <!-- The old password (the current one, or the reset password while in date) behind the gate of a
+                    <!-- The old password (the current one, or a reset password or sign-in code while in date) behind the gate of a
                         password login, in Rust: an account in a lock window or terminated is refused whatever password
                         is given, one check of the user runs at a time, a wrong password counts as a failed login and
                         every refusal is noted for the web protection (SEC-WEB-02, SEC-ADM-02). So the second factor's
@@ -399,18 +399,26 @@ along with this software (see the LICENSE.md file). If not, see
                 <if condition="accountNow == null || ['passwordSetDate', 'accessEndedDate'].some(name =&gt;
                         ec.user.timestampMillis(accountNow.get(name)) !== ec.user.timestampMillis(userAccount.get(name)))">
                     <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
+                <!-- so does the end of the sign-in code it stands on, which end#SignInCode makes holding the same row -->
+                <if condition="proof === 'signInCode'">
+                    <set field="signInCode" from="ec.resource.script('component://framework/service/org/moqui/impl/SignInCode.js').open(userId)"/>
+                    <if condition="!signInCode"><return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
+                </if>
             </if>
 
             <service-call name="org.moqui.impl.UserServices.update#PasswordInternal" out-map="context"
                     in-map="{userId: userId, newPassword: newPassword, newPasswordVerify: newPasswordVerify}"/>
             <if condition="updateSuccessful &amp;&amp; !ec.message.hasError()">
                 <!-- in this change's transaction: when they cannot be ended the password is not changed either -->
-                <if condition="endCredentials || adminPath || proof === 'resetPassword'">
+                <if condition="endCredentials || adminPath || proof === 'resetPassword' || proof === 'signInCode'">
                     <set field="endedCount" from="ec.resource.script('component://framework/service/org/moqui/admin/Identity.js')
                             .endKeysOnPasswordChange(userId, adminPath ? 'Password set by an administrator' :
-                                proof === 'resetPassword' ? 'Password changed with a reset password' : 'Asked for with a password change')"/>
+                                proof === 'resetPassword' ? 'Password changed with a reset password' :
+                                proof === 'signInCode' ? 'Password changed with a sign-in code' : 'Asked for with a password change')"/>
                     <if condition="endedCount"><message public="true" type="success">Keys, app passwords, connected AI clients and mesh radios ended: ${endedCount}</message></if>
                 </if>
+                <!-- the account is told who made the code, and when -->
+                <if condition="signInCode"><script>ec.resource.script('component://framework/service/org/moqui/impl/SignInCode.js').used(userId, signInCode)</script></if>
                 <message public="true" type="success">Password updated for user ${userAccount.get('username')}</message></if>
         </actions>
     </service>
@@ -483,7 +491,11 @@ along with this software (see the LICENSE.md file). If not, see
                 out in a mail (OWASP ASVS v5.0.0-6.4.1). Always argon2; an empty hash matches nothing. -->
             <entity-find entity-name="moqui.security.UserResetPassword" list="earlierResetList">
                 <econdition field-name="userId"/></entity-find>
-            <if condition="[userAccount, ...earlierResetList].some(row =&gt;
+            <if condition="ec.resource.script('component://framework/service/org/moqui/impl/SignInCode.js').isCode(newPassword, earlierResetList)">
+                <message public="true" type="danger">New password is the sign-in code; choose one of your own</message>
+                <set field="passwordIssues" from="true"/>
+            </if>
+            <if condition="[userAccount, ...Array.from(earlierResetList).filter(row =&gt; !row.get('issuedByUserId'))].some(row =&gt;
                     ec.user.passwordsMatch(newPassword, row.get('resetPassword'), 'argon2', '', false))">
                 <message public="true" type="danger">New password is the reset password that was sent; choose one of your own</message>
                 <set field="passwordIssues" from="true"/>
@@ -577,7 +589,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="end" noun="IssuedAccess" authenticate="false" allow-remote="false">
         <description>End what was mailed or handed out for an account and lets its holder in later: the reset passwords, the
-            codes sent for its factors, the verification links of a registration, an app's or a client's one-use codes. The
+            sign-in codes its user made for others, the codes sent for its factors, the verification links of a registration, an app's or a client's one-use codes. The
             UserAccountIssuedAccess rule calls it when the account is closed (disabled for good, or past its terminateDate),
             when it opens again (without the invitations) and when its email address changes; a service that revokes an account's access calls it too. An application's rule on this
             service ends its own (Mantle's invitations). It decides no authority: the caller has. Each kind ends on its own; one
@@ -660,13 +672,15 @@ along with this software (see the LICENSE.md file). If not, see
 
             <!-- The reset passwords mailed before stay good for their own time (email-expire-hours): anyone may ask, and a
                 request by someone else does not end the one the owner has. While three are in date the owner has those,
-                and no more is mailed. -->
+                and no more is mailed. A sign-in code somebody made for the account is no mailed one: it is neither counted
+                nor ended here, and changes nothing of what is answered. -->
             <set field="maxInDate" from="3"/>
             <script><![CDATA[
                 const inDate = date => date &&
                     ec.user.timestampMillis(date) + ec.user.loginRules.emailExpireHours * 3600000 >= ec.user.timestampMillis(ec.user.nowTimestamp)
                 let earlierCount = 0
                 for (const row of ec.entity.find('moqui.security.UserResetPassword').condition('userId', userAccount.userId).list()) {
+                    if (row.issuedByUserId) continue
                     if (inDate(row.fromDate)) earlierCount++
                     else row.delete()
                 }
@@ -705,6 +719,35 @@ along with this software (see the LICENSE.md file). If not, see
             </service-call>
             <message public="true" type="success">${resetPublicMsg}</message>
         </actions>
+    </service>
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="issue" noun="SignInCode" allow-remote="false">
+        <description>Make a sign-in code for another account and answer it, this once: who made it hands it over, and the
+            account's user gives it as the old password of a password change (update#Password) and chooses a new one. One at a
+            time, good for fifteen minutes and one change; it signs nobody in, and a second factor is still asked for. It
+            decides no authority: the caller asked who may, by a recent sign-in, and calls it with authorization disabled, which
+            it needs. The signed-in user is kept as its maker, and is refused their own account, a closed one, and one that holds
+            access they lack (heldBeyond). None is made while user-facade/password@sign-in-codes is false, as it ships. The code
+            ends with its maker's account.</description>
+        <in-parameters><parameter name="userId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="username"/>
+            <parameter name="signInCode"><description>Sixteen digits in four groups</description></parameter>
+            <parameter name="expireDate" type="Timestamp"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/SignInCode.js').issue(userId))</script></actions>
+    </service>
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="end" noun="SignInCode" authenticate="false" allow-remote="false">
+        <description>End the account's sign-in code (issue#SignInCode), if it has one, and what a session proved with it. It decides
+            no authority: the caller has, and calls it with authorization disabled, which it needs.</description>
+        <in-parameters>
+            <parameter name="userId" required="true"/>
+            <parameter name="issuedByUserId"><description>Only a code this user made, who may make none for the account any
+                more.</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="ended" type="Boolean"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/SignInCode.js').end({userId, issuedByUserId}))</script></actions>
     </service>
 
     <service verb="get" noun="TestLoginOffered" authenticate="anonymous-view" allow-remote="false">

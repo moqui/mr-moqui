@@ -31,6 +31,9 @@
 // (transcriptStartedDate); one kept by calls/captions@store alone is not. The rows expire by
 // calls/captions@retention-days (CallRecordings.js expireItem); a document saved from them belongs to the one who saved
 // it (CallTranscripts.js).
+//
+// A guarded account (docs/ai/Guarded-Accounts.md) in the call: nobody turns any of this on (guardedInCall), and when one
+// joins, all of it goes off before their media comes (guardedJoined). Nothing starts again by itself when they leave.
 
 const SESSION = 'moqui.call.CallSession'
 const PARTICIPANT = 'moqui.call.CallParticipant'
@@ -58,6 +61,7 @@ const ASSIST_OFF = { assistOn: 'N', assistLegId: null, assistStartedByUserId: nu
 const SERVER_READABLE = ['', 'dtls-srtp']
 
 const {find, one, toMillis: ms} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const guardedCalls = ec.resource.script('component://framework/service/org/moqui/call/CallGuarded.js')
 
 function refuse(reasonCode, text) {
   ec.message.addError(ec.l10n.localize(text))
@@ -118,6 +122,17 @@ function isExternal(userId) {
   return out?.anyExternal !== false
 }
 
+/** Whether no model works for the current user: from outside, or a guarded account, whatever its policy allows around it. */
+function modelsRefused() {
+  return isExternal(ec.user.userId) || ec.user.hasPermission('GUARDED_ACCOUNT')
+}
+
+/** The refusal while somebody in the call is a guarded account, or null. */
+function guardedRefusal(session) {
+  return guardedCalls.inCall(session.callSessionId).length === 0 ? null
+    : { refusal: refuse('guardedInCall', 'Someone in this call has an account without AI, so it has no captions or transcript') }
+}
+
 /** The checks shared by start and stop; a refusal, or the locked session. */
 function check(callSessionId, forStart) {
   if (!enabled()) return { refusal: refuse('captionsOff', 'Captions are turned off on this server') }
@@ -127,9 +142,11 @@ function check(callSessionId, forStart) {
   if (!session || !inCall(session, userId)) return { refusal: refuse('notFound', 'Call not found') }
   if (session.statusId === 'CssEnded') return { refusal: refuse('callEnded', 'The call has ended') }
   // the models are the organization's: whoever starts captions is whom the transcription counts for
-  if (forStart && isExternal(userId)) {
+  if (forStart && modelsRefused()) {
     return { refusal: refuse('notAllowed', 'Captions are not available to your account: ask someone of the organization in the call to turn them on') }
   }
+  const guarded = forStart ? guardedRefusal(session) : null
+  if (guarded) return guarded
   if (forStart && !serverReadable(session)) {
     return { refusal: refuse('encrypted', 'This call is end-to-end encrypted, so it cannot have captions') }
   }
@@ -150,13 +167,14 @@ function control(session, message) {
 }
 
 /** Tells everyone in the call, on chatUser:<userId> after the commit: their tabs show the notice or take it down. */
-function pushState(session, captions) {
+function pushState(session, captions, stoppedReason = null, quiet = []) {
   const userIds = Array.from(find(PARTICIPANT).condition('callSessionId', session.callSessionId).list())
     .map((p) => p.userId).filter((id) => id)
   for (const userId of new Set(userIds)) {
     ec.service.sync().name('org.moqui.chat.ChatServices.push#Signal').parameters({
       topic: 'chatUser:' + userId, userIdList: [userId],
-      message: { kind: 'call', action: 'captions', callSessionId: session.callSessionId, captions },
+      message: { kind: 'call', action: 'captions', callSessionId: session.callSessionId,
+        captions: stoppedReason && !quiet.includes(userId) ? Object.assign({ stoppedReason }, captions) : captions },
     }).disableAuthz().call()
   }
 }
@@ -216,6 +234,9 @@ function legJoined({ callSessionId, callLegId }) {
  */
 function turnOn(session, userId, assist) {
   const callSessionId = session.callSessionId
+  // asked here too, as a room's default transcript comes without check
+  const guarded = guardedRefusal(session)
+  if (guarded) return guarded
   const speech = provider()
   if (!speech.available) {
     return { refusal: refuse('noProvider', 'Captions need a speech to text provider: ' + (speech.errorText || 'none is set up')) }
@@ -445,8 +466,8 @@ function getState({ callSessionId }) {
   if (!session || !inCall(session, userId)) return { captions: { allowed: false, on: false }, reasonCode: 'notFound' }
   const current = state(session)
   const reasonCode = !enabled() ? 'captionsOff' : !serverReadable(session) ? 'encrypted'
-    : session.statusId === 'CssEnded' ? 'callEnded' : null
-  const mayStart = !reasonCode && !isExternal(userId)
+    : session.statusId === 'CssEnded' ? 'callEnded' : guardedCalls.inCall(callSessionId).length ? 'guardedInCall' : null
+  const mayStart = !reasonCode && !modelsRefused()
   // the Assist button: a host, where captions may be on, with a chat room and a voice
   const host = isHost(session, userId)
   const assistAllowed = mayStart && !!session.chatRoomId && voiceSet() && host
@@ -482,6 +503,30 @@ function assistLeft({ callSessionId, callLegId }) {
   ec.service.special().name('org.moqui.call.CallCaptionServices.tell#CaptionsNode')
     .parameters({ callSessionId }).registerOnCommit()
   return {}
+}
+
+/**
+ * stop#GuardedCaptions (Calls.js, in its transaction, before the agent legs leave): a guarded account's leg joined a call whose
+ * captions are on: they go off with Assist and the transcript, as nobody's act, and the others' pages are told why. The rows of a
+ * transcript kept until then stay: they have none of the words of the one who joined.
+ */
+function guardedJoined({ callSessionId }) {
+  const session = callSessionId ? one(SESSION, { callSessionId }) : null
+  const row = session ? one(CAPTIONS, { callSessionId }) : null
+  if (!row || row.captionsOn !== 'Y') return {}
+  ec.logger.info(`Call ${callSessionId}: a guarded account joined, so its captions are off`)
+  // told first, so that a fault below leaves no media node listening
+  if (session.mediaNodeId && session.statusId !== 'CssEnded') control(session, { action: 'stopCaptions' })
+  const added = row.assistOn === 'Y' && row.assistAddedMember === 'Y'
+  if (row.assistOn === 'Y') tellLook(callSessionId, row)
+  row.setFields(Object.assign({ captionsOn: 'N', stoppedByUserId: null, stoppedDate: ec.user.nowTimestamp }, TRANSCRIPT_OFF,
+    ASSIST_OFF), true, null, null)
+  row.update()
+  clearNamed(callSessionId)
+  if (added) removeAssistMember(session.chatRoomId)
+  // the others lost them and are told why; not the one who joined
+  pushState(session, state(session), 'guardedInCall', guardedCalls.inCall(callSessionId))
+  return { stopped: true }
 }
 
 /**
@@ -859,6 +904,8 @@ function storeCaption(p) {
   const row = one(CAPTIONS, { callSessionId: p.callSessionId })
   const forTranscript = !!row && transcriptAllows(row, leg)
   if (!forTranscript && !(p.captionsStore === true || p.captionsStore === 'true')) return { kept: false }
+  // a caption of a media node that has not heard yet that they are off
+  if (guardedCalls.inCall(p.callSessionId).length) return { kept: false }
   const caption = ec.entity.makeValue(TRANSCRIPT)
   caption.setSequencedIdPrimary()
   caption.setFields({ callSessionId: p.callSessionId, callLegId: leg.callLegId, segment: p.segment ?? null,
@@ -891,7 +938,8 @@ function setRoomTranscript({ chatRoomId, keep }) {
   return { keep: flag === 'Y' }
 }
 
-const operations = { start, stop, getState, legJoined, startAssist, stopAssist, setAssistDirector, setAssistLook, assistLeft, tellNode,
+const operations = { start, stop, getState, legJoined, startAssist, stopAssist, setAssistDirector, setAssistLook, assistLeft, guardedJoined,
+  tellNode,
   startTranscript, stopTranscript, ackTranscript, withdrawTranscript, legAckTranscript, transcriptChange, setRoomTranscript,
   storeCaption }
 

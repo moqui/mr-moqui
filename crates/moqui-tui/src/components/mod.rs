@@ -29,7 +29,7 @@ mod board;
 mod calc;
 mod calendar;
 mod chart;
-mod code;
+pub(crate) mod code;
 mod lanes;
 mod map;
 pub(crate) mod report;

@@ -108,7 +108,7 @@ fn start_chat_command_assist(parameters: &Parameters, facade: &EntityFacade) -> 
     }
     // the run is the user's: they must be allowed to use the agents, as in any room
     let may_use = moqui_core::user::user_has_permission(&user_id, "AgentUse").unwrap_or(false);
-    if !may_use || moqui_core::user::is_external_user(&user_id) {
+    if !may_use || moqui_core::user::models_refused(&user_id, moqui_core::user::ModelUse::Agent) {
         return not_started("notAllowed", "Assist is not available to you here.");
     }
     if !crate::chat::is_node_room(facade, &room_id)? {

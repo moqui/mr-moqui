@@ -236,6 +236,9 @@ pub struct ParameterDef {
     pub required: bool,
     pub from: Option<String>,
     pub value: Option<String>,
+    /// `required-on-write` of an app root's page parameter: the condition under which a write under the root has to name it
+    /// ([`super::root_parameters`]). None or `false` asks for nothing.
+    pub required_on_write: Option<String>,
 }
 
 impl ParameterDef {
@@ -246,6 +249,10 @@ impl ParameterDef {
             required: node.attribute_is("required", "true"),
             from: node.attribute("from").filter(|text| !text.is_empty()),
             value: node.attribute("value").filter(|text| !text.is_empty()),
+            required_on_write: node
+                .attribute("required-on-write")
+                .map(|text| text.trim().to_string())
+                .filter(|text| !text.is_empty()),
         })
     }
 }

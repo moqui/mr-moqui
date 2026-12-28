@@ -108,7 +108,8 @@ pub struct VectorStatus {
     pub profile: String,
     pub dimensions: usize,
     pub framework_filled: bool,
-    /// Whether text can be embedded for it (a nearest find by text, the fill job): an embedder is installed.
+    /// Whether text can be embedded for it (a nearest find by text, the fill job): an embedder is installed, and
+    /// may have a text now.
     pub embeds_text: bool,
 }
 
@@ -134,13 +135,22 @@ pub(crate) struct VectorTarget {
     pub field: VectorField,
     pub profile: EmbeddingProfile,
     pub embedder: Option<SharedEmbedder>,
+    /// The profile has an embedder, whose model is outside this server, and no text goes to one now.
+    pub outside_refused: bool,
     pub version: (u32, u32, u32),
 }
 
 impl VectorTarget {
-    /// The embedder, or the error of a profile with none installed.
+    /// The embedder, or the error of a profile with none installed, or with none that may have a text now.
     pub fn embedder(&self) -> Result<&SharedEmbedder, Error> {
         self.embedder.as_ref().ok_or_else(|| {
+            if self.outside_refused {
+                return Error::new(format!(
+                    "the model of embedding-profile {} is outside this server, and an account here is kept from such \
+                     models, so no text is embedded by it (docs/ai/Guarded-Accounts.md)",
+                    self.profile.name
+                ));
+            }
             Error::new(format!(
                 "no embedder is installed for embedding-profile {}, so no text can be embedded for it \
                  (docs/data/Vector-Search.md)",
@@ -290,6 +300,16 @@ impl EntityFacade {
         Ok(())
     }
 
+    /// The embedder of a profile that may have a text now, and whether the one installed may not: a model outside this
+    /// server while the framework keeps every text from such models.
+    fn embedder_now(&self, profile: &str) -> (Option<SharedEmbedder>, bool) {
+        let installed = self.vectors(|state| state.embedders.get(profile).cloned());
+        let refused = installed
+            .as_ref()
+            .is_some_and(|embedder| !embedder.is_local() && (crate::hooks::get().outside_embedding_refused)(self));
+        (installed.filter(|_| !refused), refused)
+    }
+
     /// Every vector field of the model: entity name and field name, in the entities' order.
     pub fn vector_fields(&self) -> Vec<(String, String)> {
         self.with_model(|model| {
@@ -381,7 +401,7 @@ impl EntityFacade {
             };
         };
         let profile = self.embedding_profile(&vector.profile);
-        let embeds_text = self.vectors(|state| state.embedders.contains_key(&vector.profile));
+        let embeds_text = self.embedder_now(&vector.profile).0.is_some();
         let outcome = self.vector_target(&full_name, field);
         VectorStatus {
             available: outcome.is_ok(),
@@ -443,7 +463,7 @@ impl EntityFacade {
         })?;
         let group = group.unwrap_or_else(|| self.inner.default_group.clone());
         let key = (full_name.clone(), field.to_string());
-        let (ready, problem, version, embedder) = self.vectors(|state| {
+        let (ready, problem, version) = self.vectors(|state| {
             (
                 state.ready.contains(&key),
                 state
@@ -452,7 +472,6 @@ impl EntityFacade {
                     .filter(|(_, at)| at.elapsed() < RECHECK)
                     .map(|(reason, _)| reason.clone()),
                 state.support.get(&group).copied(),
-                state.embedders.get(&vector.profile).cloned(),
             )
         });
         if let Some(reason) = problem {
@@ -483,10 +502,12 @@ impl EntityFacade {
                 }
             }
         };
+        let (embedder, outside_refused) = self.embedder_now(&vector.profile);
         Ok(VectorTarget {
             field: vector,
             profile,
             embedder,
+            outside_refused,
             version,
         })
     }

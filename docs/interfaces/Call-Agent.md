@@ -24,6 +24,9 @@ the agent bridge; the messages and events are the same either way.
 7. The agent leaves with `leave#AgentLeg`, when the worker goes, or when the call ends. The call ends when the last
    person leaves. An agent leg is not a person.
 
+No agent joins a call that a [guarded account](../ai/Guarded-Accounts.md), or a member of its room who is one, is in
+(`guardedInCall`), and an agent that is in leaves when one joins.
+
 All three services are internal (`allow-remote="false"`).
 
 ## Settings

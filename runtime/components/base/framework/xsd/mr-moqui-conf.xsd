@@ -1373,6 +1373,10 @@ along with this software (see the LICENSE.md file). If not, see
                     included: they have a reset password mailed to its address, which nobody else sees, and the screens
                     offer that alone. A user's change of their own password, a registration and the first administrator's
                     setup are as before</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="sign-in-codes" type="boolean" default="false">
+                <xs:annotation><xs:documentation>Whether sign-in codes are made here: a code that somebody who helps a user with
+                    no mailbox hands them, to set one new password with (org.moqui.impl.UserServices issue#SignInCode). The
+                    application that makes them sets it; the password form then says where a code goes</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="email-expire-hours" type="xs:nonNegativeInteger" default="48">
                 <!-- TODO use in impl -->
                 <xs:annotation><xs:documentation>How long will the new password be valid from the password reset email?</xs:documentation></xs:annotation></xs:attribute>

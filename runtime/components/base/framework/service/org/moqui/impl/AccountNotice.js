@@ -2,7 +2,8 @@
 //
 // - attempts: a lock after wrong attempts, a right password with no second factor after it, a sign-in after wrong attempts;
 // - changes: a new password, username, email address or provider link, a second factor added or ended, a new key;
-// - endings: printed codes, tokens, keys and passwords that end soon.
+// - endings: printed codes, tokens, keys and passwords that end soon;
+// - a password set with a sign-in code: who made the code and when (SignInCode.js), in the application alone.
 //
 // Everything comes here, is a row of moqui.security.AccountNotice and goes out by one template (ACCOUNT_NOTICE). The rules of
 // Security.eecas.xml say what changed; its row is written once the change is committed, in a transaction of its own, so what
@@ -79,6 +80,8 @@ const priorDays = () => Math.min(atLeast("prior-address-days", 30, 0), KEEP_DAYS
 const attempt = {period: () => atLeast("attempt-hours", 24, 1) * HOUR}
 const change = {period: () => atLeast("change-minutes", 15, 1) * MINUTE, everyAddress: true}
 const reminder = {period: () => 0}
+// told in the application alone, each as it happens: it names another person
+const inside = {period: () => 0, inApplication: true}
 const CHANGE_ADVICE =
     "If this was not you, act now: set a new password, sign out your other sessions, and tell an administrator if you cannot sign in any more."
 const KINDS = {
@@ -115,6 +118,12 @@ const KINDS = {
         group: change,
         title: "A new key to your account was made",
         says: "It opens a part of your account without your password."
+    },
+    AnkSignInCode: {
+        group: inside,
+        title: "The password of your account was set with a sign-in code",
+        says: "Somebody who helps you sign in made the code. Your other sessions were ended.",
+        advice: "If you did not use a code, tell somebody you trust, and set a new password."
     },
     // its title is the credential's
     AnkEnding: {group: reminder}
@@ -294,8 +303,9 @@ function wasInUse({userId, eventDate, visitId, isSetUp}) {
 // What a rule found changed, handed over to be written after the commit: who made it when that was somebody else, and from
 // where when it was not. Nothing is read or written here, in the transaction of the change: a statement that fails in it, or
 // waits for a lock, would take the change along. What goes wrong is logged, and the change goes on.
-function afterChange(userId, notices, more = {}) {
-    if (!notices.length || untoldHere()) return
+// isAlways: also with the notices turned off.
+function afterChange(userId, notices, {isAlways, ...more} = {}) {
+    if (!notices.length || (!isAlways && untoldHere())) return
     const me = ec.user.userId
     const byUserId = me && me !== userId ? me : null
     ec.message.pushErrors()
@@ -333,7 +343,7 @@ function writeNotices(changed) {
     if (!wasInUse(changed)) return
     for (const {kind, clientId, once, ...said} of Array.from(changed.notices)) {
         const name = clientId ? one("moqui.agent.AgentMcpOAuthClient", {mcpOAuthClientId: clientId})?.clientName : said.label
-        const label = kind === "AnkUsername" ? accountName(name) : named(name)
+        const label = kind === "AnkUsername" ? accountName(name) : kind === "AnkSignInCode" ? name : named(name)
         const fields = {eventDate, byUserId, visitId, ...said, label}
         // printed codes come and go several at once
         if (once && rows(NOTICE, {userId, noticeKindEnumId: kind, detail: said.detail}).some(row => toMillis(row.eventDate) > eventDate - MINUTE)) continue
@@ -368,6 +378,15 @@ function accountChanged(value, before) {
     }
     const found = Object.keys(kinds).filter(kind => kinds[kind])
     afterChange(before.get("userId"), found.map(kind => ({kind, ...fields[kind]})), {isSetUp: !!before.get("externalUserId") || hasOldPassword(before, nowMillis())})
+}
+// After the account's password was set with a sign-in code: who made that and when. It is what keeps such help from going
+// unnoticed, so it is told whatever the settings of the others.
+function codeUsed(userId, {issuedByUserId, fromDate}) {
+    const maker = accountOf(issuedByUserId)
+    const label = named(maker?.userFullName) || accountName(maker?.username)
+    afterChange(userId, [{kind: "AnkSignInCode", label}], {
+        isAlways: true, isSetUp: true, eventDate: toMillis(fromDate), byUserId: issuedByUserId, visitId: ec.user.visitId
+    })
 }
 // After a second factor's row was made, changed or deleted. A code that was sent or used is no factor of its own.
 function factorChanged(value, before, operation) {
@@ -546,7 +565,8 @@ function claim(userId) {
         const waits = notices.every(row => row.noticeKindEnumId === "AnkLocked") ? lockMailsWait(true) : ""
         for (const row of notices) set(row, {toldDate: now, toldWithId: notices[0].accountNoticeId, mailDueDate: waits === "later" ? now : null})
         // a reminder's mail is its topic's
-        told.push({group, notices, first: true, mails: group === reminder || waits ? [] : mailsOf(account, group, notices)})
+        const mails = group === reminder || group.inApplication || waits ? [] : mailsOf(account, group, notices)
+        told.push({group, notices, first: true, mails})
     }
     if (late.length && !lockMailsWait(false))
         for (const row of late) {
@@ -636,19 +656,20 @@ function shown(notice, account, withNames) {
     const from = placeOf(notice)
     const count = Number(notice.eventCount || 1)
     const provider = notice.noticeKindEnumId === "AnkProvider"
+    const code = notice.noticeKindEnumId === "AnkSignInCode"
     const flow = provider && account.externalAuthFlowId ? one("moqui.security.sso.AuthFlow", {authFlowId: account.externalAuthFlowId}) : null
     const lines = [
-        [ends ? "" : count > 1 ? "First" : "When", ec.l10n.format(new Date(toMillis(notice.eventDate)), "yyyy-MM-dd HH:mm z")],
+        [ends ? "" : code ? "Code made" : count > 1 ? "First" : "When", ec.l10n.format(new Date(toMillis(notice.eventDate)), "yyyy-MM-dd HH:mm z")],
         ["Times", count > 1 ? String(count) : ""],
         ["Wrong attempts before it", notice.failedCount ? String(notice.failedCount) : ""],
         ["What", known ? localize(known.name) + (scope ? " (" + scope + ")" : "") : ""],
-        [notice.noticeKindEnumId === "AnkUsername" ? "Username before" : "Name", withNames ? text(notice.label) : ""],
+        [notice.noticeKindEnumId === "AnkUsername" ? "Username before" : code ? "Code made by" : "Name", withNames ? text(notice.label) : ""],
         ["New address", notice.noticeKindEnumId === "AnkEmail" ? masked(text(account.emailAddress)) || localize("None") : ""],
         ["Provider", provider ? (account.externalUserId ? text(flow?.description) || localize("Another one") : localize("None")) : ""],
         ["Ends", ends ? dayText(notice.endDate) : ""],
         ["Device", from.device],
         ["Network", from.network],
-        ["By", notice.byUserId ? localize("Another user, such as an administrator") : ""]
+        ["By", notice.byUserId && !code ? localize("Another user, such as an administrator") : ""]
     ]
     const says = [kind.says, notice.detail === "locked" ? "Wrong attempts followed, so the account was locked for a while." : null]
     return {
@@ -864,6 +885,8 @@ const operations = {noteSignIn, noteChange, writeChange, send, run, remind}
     accountChanged: logged(accountChanged),
     factorChanged: logged(factorChanged),
     keyMade: logged(keyMade),
+    // codeUsed(userId, code): a sign-in code set the password (SignInCode.js)
+    codeUsed: logged(codeUsed),
     // tellsByMail(): whether changes are told here by mail (UserServices send#AuthcCodeEmail tells of an added address otherwise)
     tellsByMail: () => enabled() && canMail([TEMPLATE]),
     enabled,

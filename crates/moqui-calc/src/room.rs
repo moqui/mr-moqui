@@ -227,6 +227,9 @@ pub struct Room {
     /// The saved document this is, when it is one, and the version it was read or saved at.
     pub definition_id: Option<String>,
     pub version: Option<i64>,
+    /// Opened from a file that Assist may not open: no agent is given the room (service.rs `open_room`), until its person
+    /// saves it as a document.
+    pub kept_from_agents: bool,
     pub title: String,
     pub data_sheets: Vec<DataSheet>,
     pub charts: Vec<Json>,
@@ -297,6 +300,8 @@ pub struct Opening {
     pub profile_id: Option<String>,
     pub definition_id: Option<String>,
     pub version: Option<i64>,
+    /// [`Room::kept_from_agents`].
+    pub kept_from_agents: bool,
     pub title: String,
     pub data_sheets: Vec<DataSheet>,
     pub charts: Vec<Json>,
@@ -340,6 +345,7 @@ impl Room {
             profile_id: opening.profile_id,
             definition_id: opening.definition_id,
             version: opening.version,
+            kept_from_agents: opening.kept_from_agents,
             title: opening.title,
             data_sheets: opening.data_sheets,
             charts: opening.charts,
@@ -406,6 +412,7 @@ impl Room {
             profile_id: None,
             definition_id: None,
             version: None,
+            kept_from_agents: false,
             title: text(&head["title"]),
             data_sheets: head["dataSheets"]
                 .as_array()

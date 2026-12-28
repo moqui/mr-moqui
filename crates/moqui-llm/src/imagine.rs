@@ -415,7 +415,7 @@ pub(crate) struct Asker<'a> {
     pub allow_in_transaction: bool,
 }
 
-/// The model bound to the asker's feature, once the user may use it: there is one, theirs is no external account and has
+/// The model bound to the asker's feature, once the user may use it: there is one, the models are not refused to them and they have
 /// the permission, their words may go to that model, no transaction is in the way, and their quota has room.
 pub(crate) fn admit_user(
     factory: &ExecutionContextFactory,
@@ -426,7 +426,7 @@ pub(crate) fn admit_user(
     if asker.user_id.is_empty() {
         return refuse("it is made for a user, and there is none");
     }
-    if moqui_core::user::is_external_user(asker.user_id)
+    if moqui_core::user::models_refused(asker.user_id, moqui_core::user::ModelUse::Picture)
         || !moqui_core::user::user_has_permission(asker.user_id, asker.permission).unwrap_or(false)
     {
         return refuse(&format!(

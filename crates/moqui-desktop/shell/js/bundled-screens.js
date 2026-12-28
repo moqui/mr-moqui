@@ -1210,6 +1210,21 @@ const countOf = (counts, key) => {
     if (moqui.isPlainObject(value)) return Number(value.total !== undefined ? value.total : value.count) || 0;
     return Number(value) || 0;
 };
+// The suite of apps this shell is of (docs/ui/Qvt-Client.md, "Suites"): that of the comms app, whose screens it shows, else the
+// user's only one; '' where no app says one, as on a server from before suites.
+const suiteOf = (data, commsPath) => {
+    const apps = data && Array.isArray(data.apps) ? data.apps : [];
+    const comms = apps.find((app) => app.name === String(commsPath || '').replace(/^\/apps\/?/, '').split('/')[0]);
+    const suites = Array.from(new Set(apps.map((app) => app.suite).filter(Boolean)));
+    return (comms && comms.suite) || (suites.length === 1 ? suites[0] : '');
+};
+// what a suite with a shell of its own has in place of the theme's: its screens (shell) and its counts
+const ownShell = (data, suite) => (suite && data && data.suites && data.suites[suite]) || null;
+// the counts of an answer or a push ({counts, suites}) for the shell of that suite; null for none
+const countsFor = (own, counts, suites) => {
+    const found = own ? suites && suites[own] : counts;
+    return moqui.isPlainObject(found) ? found : null;
+};
 // The comms app's screens the shell shows itself (bundled, js/shell.js names them under the account's comms root), by
 // their path under that root, and the screen path each is shown as; the host routes the same paths here
 // (src/client/windows.rs SHELL_SCREENS). Any other path is the server's page, in an app window (Calls' History, its
@@ -1282,7 +1297,11 @@ module.exports = {
     },
     data() {
         const data = this.shellData || {};
+        const suite = suiteOf(data, this.commsPath);
+        const own = ownShell(data, suite);
         return {
+            // the suite this shell is of, and the one whose own counts it shows ('' for the theme's)
+            pageSuite: suite, shellSuite: own ? suite : '',
             // the room open on the home (ChatPanel's room event): on a phone the room's own header replaces the shell's
             homeRoom: null, homePanel: null,
             drawer: false,
@@ -1295,7 +1314,7 @@ module.exports = {
             // the server's key is not one the app was built for (js/shell.js noteRefusal)
             wrongKey: false,
             apps: Array.isArray(data.apps) ? data.apps : [],
-            shellCounts: moqui.isPlainObject(data.counts) ? data.counts : {},
+            shellCounts: countsFor('', own ? own.counts : data.counts) || {},
             chatPanel: moqui.bundledComponent(this.chatPath),
             devicesOpen: false, devices: [], devicesLoaded: false,
             // the comms screen shown (chat, mail, compose; null for the panel), its path under basePath and its query, and the
@@ -1638,11 +1657,13 @@ module.exports = {
         shareTaskItem() { return this.quickCreateItems.find((item) => item.kind === 'task') || null; },
         // a share's files of which one at least is of a type Files keeps (moqui-mobile share.rs FILE_TYPES)
         shareFilesKept() { return this.shareBox.files.some((file) => file.files); },
+        // the apps of this shell's suite and of every one, whose providers it offers; the drawer lists them all
+        suiteApps() { return this.apps.filter((app) => !app.suite || !this.pageSuite || app.suite === this.pageSuite); },
         // the + menu's kinds of the apps (m-qapps-root quickCreateItems, with no record of a screen here)
         quickCreateItems() {
             const seen = {};
             const out = [];
-            this.apps.forEach((app) => ((app.providers && app.providers.quickCreate) || []).forEach((item) => {
+            this.suiteApps.forEach((app) => ((app.providers && app.providers.quickCreate) || []).forEach((item) => {
                 if (!item.url || seen[item.url] || item.requiresRecord) return;
                 seen[item.url] = true;
                 out.push(Object.assign({ key: app.name + ':' + (item.kind || item.url), app: app.name }, item));
@@ -1662,17 +1683,17 @@ module.exports = {
         commsAppName() { return this.commsRel.split('/')[0]; },
         paletteSources() {
             const out = [];
-            this.apps.forEach((app) => ((app.providers && app.providers.paletteSources) || []).forEach((source) => {
+            this.suiteApps.forEach((app) => ((app.providers && app.providers.paletteSources) || []).forEach((source) => {
                 if (!out.some((other) => other.group === source.group)) out.push(source);
             }));
             return out;
         },
-        paletteLead() { return moqui.shellPalette ? moqui.shellPalette.leadGroups(this.apps, this.commsAppName) : []; },
-        paletteScreens() { return moqui.shellPalette ? moqui.shellPalette.screens(this.apps) : []; },
+        paletteLead() { return moqui.shellPalette ? moqui.shellPalette.leadGroups(this.suiteApps, this.commsAppName) : []; },
+        paletteScreens() { return moqui.shellPalette ? moqui.shellPalette.screens(this.suiteApps) : []; },
         paletteActions() {
             const seen = {};
             const out = [];
-            this.apps.forEach((app) => ((app.providers && app.providers.paletteActions) || []).forEach((action) => {
+            this.suiteApps.forEach((app) => ((app.providers && app.providers.paletteActions) || []).forEach((action) => {
                 if (!action.url || seen[action.url]) return;
                 seen[action.url] = true;
                 out.push({ title: action.label, subtitle: app.title, icon: action.icon || 'sym_o_bolt', url: action.url });
@@ -1708,7 +1729,7 @@ module.exports = {
         // there, one button is for mail and messages where the theme has both screens: it opens the mail screen, the unified
         // inbox, its badge is the two counts added up and its label tells each. With one of the two the button is that one's
         countItems() {
-            const shell = (this.shellData && this.shellData.shell) || {};
+            const shell = (ownShell(this.shellData, this.shellSuite) || this.shellData || {}).shell || {};
             const commsRoot = String((this.config.calls && this.config.calls.appRoot) || '/qapps/BasicComms');
             const count = (key) => countOf(this.shellCounts, key);
             const counted = (key, label) => (count(key) ? label + ': ' + count(key) : label);
@@ -2609,12 +2630,15 @@ module.exports = {
             if (!message || message.topic !== 'shellCounts') return;
             let counts = message.message;
             if (moqui.isString(counts)) { try { counts = JSON.parse(counts); } catch (err) { counts = null; } }
-            if (moqui.isPlainObject(counts)) this.shellCounts = counts;
+            const shown = moqui.isPlainObject(counts) && countsFor(this.shellSuite, counts, counts.suites);
+            if (shown) this.shellCounts = shown;
         }
     },
     created() {
         // the root the client's helpers talk to (toasts, links, a 401), as m-qapps-root is on /qapps
         moqui.webrootVue = this;
+        // with the requests whose path says no suite (the palette's search)
+        moqui.pageSuite = this.pageSuite;
         if (this.layoutEnabled) {
             moqui.floats.bindAccount(this.currentId + '.' + this.userId);
             moqui.floats.register('homeChat', { title: t('Chat'), icon: 'sym_o_chat', defaultSize: { w: 480, h: 560 },
@@ -2711,7 +2735,7 @@ module.exports = {
         this.countsTimer = setInterval(() => {
             if (this.notificationClient && this.notificationClient.isOpen()) return;
             moqui.request('/shellCounts').then((result) => {
-                const counts = result.json && moqui.isPlainObject(result.json.counts) ? result.json.counts : null;
+                const counts = result.json && countsFor(this.shellSuite, result.json.counts, result.json.suites);
                 if (counts) this.shellCounts = counts;
             }, () => {});
         }, 5 * 60 * 1000);
@@ -10948,7 +10972,7 @@ const chatRoom = {
                 form.append('chatAttachmentId', json.chatAttachmentId);
                 if (moqui.sessionToken) form.append('moquiSessionToken', moqui.sessionToken);
                 const type = kept && kept.contentType ? kept.contentType : json.contentType;
-                const fetched = fetch(this.url('viewOnceFile'), { method: 'POST', body: form, credentials: 'same-origin', cache: 'no-store' }).then((response) => {
+                const fetched = fetch(this.url('viewOnceFile'), { method: 'POST', body: form, headers: moqui.tabHeaders(), credentials: 'same-origin', cache: 'no-store' }).then((response) => {
                     if (!response.ok) throw new Error('status ' + response.status);
                     return response.arrayBuffer();
                 }).then((data) => (this.sealed && kept && kept.sealed ? moqui.crypto.decryptFile(data, kept.sealed) : data));
@@ -12133,7 +12157,7 @@ const chatRoom = {
             const content = moqui.chat.stickers.clean(sticker);
             if (!threadRoot) this.replyTo = null;
             if (this.sealed) {
-                return fetch(this.stickerUrl(sticker.chatStickerId, false), { credentials: 'same-origin' }).then((answer) => {
+                return fetch(this.stickerUrl(sticker.chatStickerId, false), { credentials: 'same-origin', headers: moqui.tabHeaders() }).then((answer) => {
                     if (!answer.ok) throw new Error(t('The sticker could not be read'));
                     return answer.blob();
                 }).then((blob) => moqui.chat.sealFile(new File([blob], 'sticker', { type: blob.type || sticker.contentType || 'image/png' })).then((sealed) => {
@@ -27355,6 +27379,7 @@ module.exports = {
                   const _component_q_skeleton = _resolveComponent("q-skeleton")
                   const _component_m_ext_actions = _resolveComponent("m-ext-actions")
                   const _component_m_html_view = _resolveComponent("m-html-view")
+                  const _component_m_file_openers = _resolveComponent("m-file-openers")
                   const _component_m_dynamic_container = _resolveComponent("m-dynamic-container")
                   const _component_m_dialog = _resolveComponent("m-dialog")
                   const _component_q_spinner = _resolveComponent("q-spinner")
@@ -30838,7 +30863,13 @@ module.exports = {
                                                                         ]),
                                                                         _: 1
                                                                       }, 8, ["aria-label", "onClick"]))
-                                                                    : _createCommentVNode("", true)
+                                                                    : _createCommentVNode("", true),
+                                                                  _createVNode(_component_m_file_openers, {
+                                                                    source: { kind: 'mail', store: item.message.store, attachmentId: String(file.id) },
+                                                                    name: file.name,
+                                                                    round: "",
+                                                                    size: "sm"
+                                                                  }, null, 8, ["source", "name"])
                                                                 ]))
                                                               }), 128))
                                                             ]))

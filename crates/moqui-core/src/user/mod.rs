@@ -22,6 +22,7 @@ mod factor;
 mod filter;
 pub(crate) mod kept;
 mod login;
+mod models;
 mod password;
 pub(crate) mod policy;
 mod pre_authc;
@@ -103,6 +104,10 @@ pub use login::{make_presenter_key, sign_in_presenter_key, PRESENTER_KEY_SCOPE};
 pub(crate) use login::{note_tool_opened, tool_opened, OPENED_SHELL, OPENED_SQL};
 pub use login::{now_effective_millis, value_millis};
 pub use login::{now_effective_value, now_millis};
+pub use models::{
+    agents_kept_from, is_guarded_user, models_refused, no_models_around, outside_embedding_refused, KeptFrom, ModelUse,
+    GUARDED_ACCOUNT,
+};
 pub use moqui_entity::period::period_range;
 pub use password::{hash_login_key, hash_password, scram_sha256_verifier};
 pub use policy::{log_sign_in_settings, password_acceptable};
@@ -110,8 +115,8 @@ pub(crate) use pre_authc::{keep_password_proof, open_enrolment, pre_authenticate
 pub use pre_authc::{PreAuthenticated, Proof};
 pub use preference::{
     assert_own_preference, current_user_external, get_preference, get_preference_for, get_preferences, has_permission,
-    is_external_user, is_in_group, set_preference, user_group_ids, user_has_permission, EXTERNAL_USER,
-    EXTERNAL_WITHHELD,
+    is_external_user, is_in_group, set_preference, user_group_ids, user_has_permission, AGENT_PERMISSIONS,
+    EXTERNAL_USER,
 };
 pub use screen::password_refused;
 pub(crate) use session::Memory;
