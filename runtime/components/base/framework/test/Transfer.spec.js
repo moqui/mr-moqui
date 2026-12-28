@@ -229,6 +229,37 @@ feature("an attended transfer completes once the target answered: the far end co
     }
 })
 
+feature("who transfers a call from two tabs leaves with both, also when the one they asked in has left before it completes", {
+    when() {
+        const calls = "org.moqui.call.CallServices."
+        const run = (mode, leaves) => {
+            endAll()
+            const call = inbound()
+            const first = lastLeg(call.callSessionId, A)
+            as(A, calls + "bind#Connection", {callSessionId: call.callSessionId, callLegId: first.callLegId})
+            const second = as(A, calls + "join#Call", {callSessionId: call.callSessionId, tab: "9b7e00000002"})
+            as(A, calls + "bind#Connection", {callSessionId: call.callSessionId, callLegId: second.callLegId})
+            const asked = transfer(call, "user", B, mode)
+            if (mode === "attended") {
+                as(B, calls + "answer#Call", {callSessionId: call.callSessionId})
+                const {fromLegId} = transferRow(asked.callTransferId)
+                if (leaves) as(A, calls + "leave#Call", {callSessionId: call.callSessionId, callLegId: fromLegId})
+                as(A, "complete#CallTransfer", {callTransferId: asked.callTransferId})
+            }
+            return {first, second, legs: legsOf(call.callSessionId, A), row: transferRow(asked.callTransferId), far: leg(call.phoneLegId), status: session(call.callSessionId).statusId}
+        }
+        return {blind: run("blind"), attended: run("attended"), left: run("attended", true)}
+    },
+    then({blind, attended, left}) {
+        [blind, attended, left].every(one => one.second.callLegId && one.second.callLegId != one.first.callLegId && one.legs.length == 2)
+        blind.legs.every(l => l.statusId == "ClsLeft" && l.endReasonEnumId == "CerTransferred")
+        attended.legs.every(l => l.statusId == "ClsLeft" && l.endReasonEnumId == "CerTransferred")
+        left.legs.map(l => l.statusId) == ["ClsLeft", "ClsLeft"]
+        left.legs.map(l => l.endReasonEnumId).sort() == ["CerHangup", "CerTransferred"]
+        [attended, left].every(one => one.row.statusId == "CtsCompleted" && one.far.statusId == "ClsAnswered" && one.status == "CssActive")
+    }
+})
+
 feature("blind: the user leaves at once; the target's answer and the far end hanging up race to one outcome; no answer goes to voicemail", {
     when() {
         endAll()

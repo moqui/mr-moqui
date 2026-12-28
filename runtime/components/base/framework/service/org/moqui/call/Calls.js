@@ -3547,21 +3547,23 @@ function closePhoneLeg(p) {
 }
 
 /**
- * Internal (CallTransfers.js): the transferring user leaves (CerTransferred), with this leg and those of their tabs: a tab's,
- * or a phone's, which the engine hangs up. The call goes on with its far end while the transfer's target rings or a queue holds it.
+ * Internal (CallTransfers.js): the transferring user leaves (CerTransferred) with every leg they are in the call with: their
+ * tabs', and their phones', which the engine hangs up. The leg given says who: the one the transfer was asked for from, which may
+ * have left since while another of theirs stayed. The call goes on with its far end while the transfer's target rings or a queue holds it.
  */
 function transferLeave(p) {
   const leg = p.callLegId ? one(LEG, { callLegId: p.callLegId }) : null
   const session = leg ? lockSession(leg.callSessionId) : null
-  if (!session || leg.statusId !== 'ClsAnswered') return {}
-  const participant = one(PARTICIPANT, { callParticipantId: leg.callParticipantId })
-  // who gives the call away is out of it with their other tabs too
-  for (const theirs of [leg].concat(tabLegs(participant).filter((other) => other.callLegId !== leg.callLegId))) {
-    if (isDeviceLeg(theirs)) sipLegControl(session, theirs.callLegId, 'hangup')
-    else mediaControl(session, { action: 'closeLeg', callLegId: theirs.callLegId })
-    closeLeg(theirs, 'ClsLeft', 'CerTransferred')
+  const participant = session ? one(PARTICIPANT, { callParticipantId: leg.callParticipantId }) : null
+  const theirs = participant ? rows(LEG, { callParticipantId: participant.callParticipantId, statusId: 'ClsAnswered' })
+    .filter((other) => isTabLeg(other) || isDeviceLeg(other) || isForwardLeg(other)) : []
+  if (!theirs.length) return {}
+  for (const other of theirs) {
+    if (isTabLeg(other)) mediaControl(session, { action: 'closeLeg', callLegId: other.callLegId })
+    else sipLegControl(session, other.callLegId, 'hangup')
+    closeLeg(other, 'ClsLeft', 'CerTransferred')
   }
-  const userId = participant?.userId || null
+  const userId = participant.userId || null
   if (session.kindEnumId === 'CskPhone' ? phoneCallOver(session) : answeredLegCount(session.callSessionId) === 0) {
     endSession(session, 'CerTransferred')
   } else {

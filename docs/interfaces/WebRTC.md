@@ -133,7 +133,7 @@ picture and hand. There is still one `CallParticipant` a user.
   captions, hands, the stage), and the user's own other tab as "Your tab a3f2". Counts are of people. The terminal's list has
   a row for each tab too, and its Leave leaves with all of the user's, as it is none of them.
 - **Leaving.** Leave leaves with that tab only, a direct call too. A host's removal closes every leg of the person, and so does
-  their transfer of the call. The status "in a call" ends with the last leg. A move goes from the leg it names
+  their transfer of the call, their phones' too, whichever of them they asked for it from and whether that one is still there. The status "in a call" ends with the last leg. A move goes from the leg it names
   (`fromLegId`) and no other leaves; Hold is of one leg, and `onHold` of the person is true when all of theirs are held.
 - **Two people.** Someone with two tabs in a direct call takes it off the direct path for good, and neither the video prompt
   nor another thing for a call of two is shown while either person has two.
