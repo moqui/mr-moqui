@@ -403,7 +403,7 @@ module.exports = {
             this.openWith(Object.assign(source, { title: this.newTitle || datasetId || entityName.split('.').pop() }));
         },
         // a spreadsheet over no data: one sheet to type in
-        openBlank() { this.closeRoom(); this.openWith({ blank: true, title: this.newTitle || '' }); },
+        openBlank() { this.closeRoom(); this.openWith({ blank: true, title: this.newTitle || t('Spreadsheet') }); },
         newFileRejected() { moqui.notifyMessages(null, t('A workbook to open is an XLSX, XLSM, XLSB, ODS, CSV or TSV file of at most 32 MB')); },
         // a new document from the workbook chosen, alone or over the entity chosen (calcUpload, multipart): opened as calcOpen opens one
         openUpload(file, source) {
