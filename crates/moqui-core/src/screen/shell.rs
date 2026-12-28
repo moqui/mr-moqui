@@ -832,12 +832,17 @@ pub(super) fn mounted(factory: &Arc<crate::context::ExecutionContextFactory>) ->
 }
 
 /// The providers of `hook` that the app roots the current user may open declare ([`root_with_apps`]), in `sequence` order (ties in
-/// the apps' menu order). On a page of a suite only those of the suite and of the apps of no suite ([`suites::of_page`]); of a
+/// the apps' menu order). On a page of a suite only those of the suite and of the apps of no suite ([`suites::of_page`]), or with
+/// `every_suite` all, but for a hook that refuses: whom a page may reach is its suite's to say. Of a
 /// [`REFUSAL_HOOKS`] hook that the suite has no provider of, every one. A provider of the same `name` declared by two apps is
 /// the first app's; of a refusal hook the first app's in each suite, so that none stands in for another suite's. Empty when
 /// there is no apps root or no provider.
 #[must_use]
-pub fn declared_providers(factory: &Arc<crate::context::ExecutionContextFactory>, hook: &str) -> Vec<DeclaredProvider> {
+pub fn declared_providers(
+    factory: &Arc<crate::context::ExecutionContextFactory>,
+    hook: &str,
+    every_suite: bool,
+) -> Vec<DeclaredProvider> {
     let facade = super::ScreenFacade::of(factory);
     let Some(root) = root_with_apps(factory, &facade) else {
         return Vec::new();
@@ -851,7 +856,7 @@ pub fn declared_providers(factory: &Arc<crate::context::ExecutionContextFactory>
             .is_some_and(|providers| providers.providers.iter().any(|provider| provider.hook == hook))
     };
     let page = suites::of_page(apps.iter().map(|app| suites::suite_of(&app.def)))
-        .filter(|_| !HOOKS_OF_EVERY_SUITE.contains(&hook))
+        .filter(|_| !HOOKS_OF_EVERY_SUITE.contains(&hook) && (refuses || !every_suite))
         .filter(|page| {
             !refuses
                 || apps

@@ -292,7 +292,7 @@ fn item_json(
     }
     if !item.hook.is_empty() {
         let _authz = crate::context::ExecutionContext::with_current(crate::context::ExecutionContext::require_authz);
-        if super::shell::declared_providers(factory, &item.hook).is_empty() {
+        if super::shell::declared_providers(factory, &item.hook, false).is_empty() {
             return Ok(None);
         }
     }

@@ -672,7 +672,8 @@ The shell of a page is that of the suite of its app. An app root says which it i
 **What the server leaves out.** On a page of a suite, the apps of another are left out of `getShellData` and `getShellProviders` as a screen reads
 them, of `/shellSearch`, of `/apps/recentRecords` (`get#OtherSuiteApps`), and of the providers `call#Providers` and `get#Providers` find, before what two apps register is taken once. `/shellData`
 itself lists every app with its `suite`, for the client that goes from one to the other. `sms-consent` asks every suite: what the owner of a number
-agreed to is the same in each.
+agreed to is the same in each. So does `call#Providers` with `everySuite` true, for what is of no suite itself, as the events a meeting is for; not for
+`chat-target` and `call-target`.
 A notification topic that only apps of the other shell register is neither listed, counted nor marked read on a page of this one
 (`get#OtherSuiteTopics`), nor set up there; one of both, or of no app, is in both. So a user whose other suite has no shell of its own finds its topics here. `/shellCounts` and the `shellCounts` push have the theme's counts as ever, and
 each suite's own under `suites`.
