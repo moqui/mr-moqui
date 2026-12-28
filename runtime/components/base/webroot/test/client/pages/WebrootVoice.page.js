@@ -279,6 +279,7 @@ test("it goes off by itself, its device too, and no word of the server's turns i
             () => (isHidden = false)
         ],
         hush: [({voice}) => voice.hush(), "door", true],
+        nowhere: [({voice}) => voice.hush("notShown"), "notShown", true],
         rest: [({voice}) => voice.rest(true), "rest", false, ({voice}) => voice.rest(false)],
         lost: [
             ({socket}) => socket("closed"),
@@ -320,6 +321,16 @@ test("it goes off by itself, its device too, and no word of the server's turns i
         plugged = [{kind: "audiooutput", deviceId: "default", groupId: "headset", label: "Headset"}]
         voice.close()
     }
+    // the server says "door" for each place's sound that ends, also for who did not move
+    for (const why of ["notShown", "call", "noSound"]) {
+        const page = await talking()
+        page.state({state: "wait", why, in: 2, micWhy: "door", line: undefined})
+        assert.deepEqual(
+            [page.voice.state.mic, page.voice.state.micWhy, microphones[0].isStopped, page.did()],
+            [false, why, true, []]
+        )
+        page.voice.close()
+    }
 })
 
 test("a call comes first: nothing is asked for while one rings, and none of its state is written", async () => {
@@ -350,15 +361,34 @@ test("through a door: silent before the server knows, whichever word comes first
     voice.volumes({7: 1})
     page.state()
     assert.equal(page.volume(0), 0)
-    // pressed at once: not for where one was
+    // pressed at once: not for where one was. The server counts the end of the one sound and the beginning of the next
     voice.speak(true)
     await page.later(300)
     assert.deepEqual(page.did(), [])
     page.state({state: "wait", why: "crossing", in: 2})
-    page.state({in: 2})
-    assert.deepEqual([page.did(), page.volume(0), voice.state.slots[0]], [["mic true 2"], 0, 0])
+    page.state({in: 3})
+    assert.deepEqual([page.did(), page.volume(0), voice.state.slots[0]], [["mic true 3"], 0, 0])
     page.says({line: line(1), slots: [7, 0, 0, 0, 0, 0, 0, 0]})
     assert.equal(page.volume(0), 1)
+    // pressed between the two, and gone on to another place before the browser gave the microphone
+    for (const isMoved of [false, true]) {
+        const between = await listening()
+        between.voice.hush()
+        between.state({state: "wait", why: "crossing", in: 2})
+        await between.later(500)
+        let let_
+        allow = () => new Promise(done => (let_ = done))
+        const pressed = between.voice.speak(true)
+        await settle()
+        between.state({in: 3})
+        if (isMoved) between.state({in: 5})
+        let_()
+        allow = async () => {}
+        await settle()
+        assert.deepEqual(between.did(), isMoved ? [] : ["mic true 3"])
+        if (isMoved) assert.deepEqual(await pressed, {ok: false, why: "moved"})
+        between.voice.close()
+    }
 
     // the server's word first
     const other = await talking()
@@ -478,8 +508,8 @@ test("a lost path: new credentials, then another line, asked for later each time
     await page.later(100)
     assert.deepEqual([page.did(), connection.connectionState], [["again " + line(1)], "closed"])
     assert.deepEqual(
-        [voice.state.why, voice.state.mic, voice.state.micWhy, microphones[0].isStopped],
-        ["later", false, "lost", false]
+        [voice.state.why, voice.state.mic, voice.state.micWhy, voice.state.isReturning, microphones[0].isStopped],
+        ["later", false, "lost", true, false]
     )
     // a word from before that names the line still
     page.state({mic: true})
@@ -490,14 +520,20 @@ test("a lost path: new credentials, then another line, asked for later each time
     await page.connects(line(2))
     assert.equal(sending(), null)
     page.state({line: line(2), mic: true})
-    assert.deepEqual([sending(), voice.state.mic, page.did()], [microphones[0].track, true, ["begin " + line(2)]])
+    assert.deepEqual(
+        [sending(), voice.state.mic, voice.state.isReturning, page.did()],
+        [microphones[0].track, true, false, ["begin " + line(2)]]
+    )
     // lost once more, for longer than ten seconds
     page.says({line: line(2), is: "lost"})
     time += 10000
     page.state({line: line(3), mic: true})
     assert.equal(voice.state.mic, false)
     await page.later(0)
-    assert.deepEqual([microphones[0].isStopped, voice.state.mic, sending()], [true, false, null])
+    assert.deepEqual(
+        [microphones[0].isStopped, voice.state.mic, voice.state.isReturning, voice.state.micWhy, sending()],
+        [true, false, false, "lost", null]
+    )
     // each new line fails: at once, then 5, 15 and 60 seconds later
     page.did()
     const waits = [0, 5000, 15000, 60000, 60000]
@@ -514,6 +550,20 @@ test("a lost path: new credentials, then another line, asked for later each time
         page.state({line: line(4 + n)})
     }
     voice.close()
+
+    // turned off while it is to come back: the server is told, and what it said before that does not turn it on
+    const other = await talking()
+    other.says({line: line(1), is: "lost"})
+    other.voice.speak(false)
+    assert.deepEqual(
+        [other.voice.state.isReturning, other.voice.state.micWhy, microphones[0].isStopped, other.did()],
+        [false, "", true, ["mic false 1"]]
+    )
+    other.state({line: line(2), mic: true})
+    await settle()
+    await other.connects(line(2))
+    assert.deepEqual([other.voice.state.mic, sending(), microphones.length], [false, null, 1])
+    other.voice.close()
 })
 
 test("what the server has no time for is asked again later, and a line it does not know is wanted anew", async () => {

@@ -1893,7 +1893,7 @@ await moqui.loadScript("/js/WebrootVoice.js", null, () => !!moqui.voice);
 const voice = moqui.voice.open({ client });     // null: this browser cannot
 const end = voice.on((state, was) => draw(state, was));
 listenSwitch.onclick = async () => { const { ok, why } = await voice.listen(!voice.state.listen); };
-micSwitch.onclick = async () => { const { ok, why } = await voice.speak(!voice.state.mic); };
+micSwitch.onclick = async () => { const { ok, why } = await voice.speak(!(voice.state.mic || voice.state.isReturning)); };
 // ten times a second while somebody's card says `speaks`: all who are to be heard, by the ids of their cards
 voice.volumes({ 7: 1, 12: 0.25 });
 ```
@@ -1904,15 +1904,18 @@ voice.volumes({ 7: 1, 12: 0.25 });
 | `listen(on)` | Resolves `{ok, why}`: `ok` once voices can come. With `ok: false` the choice holds, and they come as soon as they can, unless `state.listen` is false again. Call it within a press |
 | `speak(on)` | Resolves `{ok, why}`: `ok` once the server has the microphone on. Within a press: the browser is asked for the device first, and the server is told nothing if it is refused. It is the device chosen under Calls, and no other if that is missing |
 | `volumes({[id]: 0..1})` | The whole of who is heard and how loud; who is not in it is silent. It is of this page alone, and the server is not told |
-| `hush()` | The person goes through a door or into another part of the place, which the server does not know yet: the microphone goes off, and nobody is heard until the next `volumes()`, at the earliest once the server put the page into another place's sound, or a second later where it did not |
+| `hush(micWhy)` | The person goes through a door or into another part of the place (`door`, without `micWhy`), or is not shown to the others any more (`notShown`), which the server does not know yet: the microphone goes off, and nobody is heard until the next `volumes()`, at the earliest once the server put the page into another place's sound, or a second later where it did not |
 | `rest(on)` | All of it off for a while; listening comes back, the microphone does not |
 | `on(listener)` | `listener(state, was)` after each change; `was` is a copy of the state before. Answers the function that ends it |
 | `close()` | As the place goes from the page |
 
-`state` is Vue reactive: `{state, why, listen, mic, micWhy, isSilent, slots}`.
+`state` is Vue reactive: `{state, why, listen, mic, micWhy, isReturning, isSilent, slots}`.
 
 - `state` is `off`, `wait` (it comes by itself once `why` is over), `joining` or `on`. `listen` is the person's choice, which holds in
   `wait` too; `mic` is whether the microphone is on now. `slots` are the ids of those whose voices come now, at most eight, 0 for nobody.
+- `isReturning`: the microphone's line was lost, and it goes on again without a press if that is back within ten seconds. `mic` is
+  false and `micWhy` is `lost` meanwhile. Say so, and leave the person a way to turn it off: `speak(false)` ends it. With `lost` and
+  no `isReturning` it stays off.
 - `isSilent`: the browser does not let the page play yet. It is silent, and the next press anywhere on the page plays all.
 
 | `why` | |
@@ -1924,9 +1927,10 @@ voice.volumes({ 7: 1, 12: 0.25 });
 | `refused`, `noDevice`, `moved`, `hidden`, `lost` | Of `speak` alone: the browser gives no microphone; there is none, or it went away; the person is in another place meanwhile; the page is hidden; the line was lost for more than ten seconds |
 
 **The microphone goes off by itself, and stays off** (`micWhy`): `door`, `elsewhere` (turned on in another tab), `lost` (the socket or the
-line), `call`, `rest`, `hidden` (the page), `device` (it ended, or what the voices come out of is another: a headset that is unplugged
+line), `call`, `notShown` and `noSound` (as `why`: the person did not move), `rest`, `hidden` (the page), `device` (it ended, or what the voices come out of is another: a headset that is unplugged
 leaves them to the loudspeaker). The device is let go, so its lamp goes out. Only a line that was lost and is back within ten seconds in
-the same place's sound has the microphone on again; until then the device stays open and nothing of it is sent.
+the same place's sound has the microphone on again (`isReturning`); until then the device stays open and nothing of it is sent. A
+press in the second after a door counts for the place behind it.
 
 - **One connection** goes through all doors: nine audio lines in one offer, the first for what the page says and eight for what it hears.
   Another speaker or the microphone changes no SDP. The page sends no candidates, as the media server learns its address from its checks.

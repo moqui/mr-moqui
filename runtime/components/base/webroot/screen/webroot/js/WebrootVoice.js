@@ -16,7 +16,7 @@
  *     the page play yet, and the second after a door (hush).
  *   - The microphone's track is in the connection only while the server says that it is on, for the stay in the place it was pressed in.
  *     Whatever turns it off stops the device, and only a press turns it on again. The one exception is a line that was lost: the device
- *     waits for ten seconds, unheard, for the server to say that it goes on.
+ *     waits for ten seconds, unheard, for the server to say that it goes on (state.isReturning), and speak(false) ends that too.
  *   - What the page knows first it does first. An answer to what it said earlier changes nothing.
  *   - A call that rings, is entered or has its lobby open comes first (moqui.call, of which only the state, constraints and withDtx are
  *     read).
@@ -42,6 +42,8 @@
     /** The longest a press is waited for, and a microphone whose line was lost. */
     const ANSWERS = 10000
     const PRESSES = ["pointerdown", "pointerup", "touchend", "click", "keydown"]
+    /** Why somebody is not heard any more who did not move. The server says "door" of the microphone for each place's sound that ends. */
+    const UNMOVED = ["call", "notShown", "noSound"]
 
     const nothing = () => null
     const silence = () => Array(SLOTS).fill(0)
@@ -160,7 +162,16 @@
 
     class Voice {
         constructor({client, now}) {
-            const state = {state: "off", why: "asked", listen: false, mic: false, micWhy: "", isSilent: false, slots: silence()}
+            const state = {
+                state: "off",
+                why: "asked",
+                listen: false,
+                mic: false,
+                micWhy: "",
+                isReturning: false,
+                isSilent: false,
+                slots: silence()
+            }
             Object.assign(this, {
                 client,
                 now,
@@ -245,7 +256,7 @@
             if (why) return Promise.resolve({ok: false, why})
             if (this.mic && this.mic.stage !== "lost") return this.mic.promise
             this.endMic("lost")
-            const mic = {stage: "asking", in: this.isAtDoor() ? 0 : this.inNow(), stream: null, output: null, since: null}
+            const mic = {stage: "asking", in: this.stayNow(), stream: null, output: null, since: null}
             mic.promise = new Promise(settle => (mic.settle = settle))
             this.mic = mic
             this.micWhy = ""
@@ -275,13 +286,13 @@
             this.before = silence()
             this.play()
         }
-        /** The person goes through a door, of which the server does not know yet. */
-        hush() {
+        /** The person goes through a door, or is not shown to the others any more ("notShown"), of which the server does not know yet. */
+        hush(micWhy = "door") {
             this.doorAt = this.now()
             this.doorIn = this.inNow()
             this.volumeOf = new Map()
             this.play()
-            this.endMic("moved", "door")
+            this.endMic(micWhy === "door" ? "moved" : micWhy, micWhy)
             this.refresh()
         }
         rest(isResting) {
@@ -583,25 +594,23 @@
         heardMic(frame) {
             const {mic} = this,
                 stay = this.inNow()
+            if (mic && !mic.in) mic.in = this.stayNow()
+            if (mic && mic.in && stay && stay !== mic.in) {
+                const isUnmoved = frame.state === "wait" && UNMOVED.includes(frame.why),
+                    micWhy = frame.micWhy === "elsewhere" ? "elsewhere" : isUnmoved ? frame.why : "door"
+                this.endMic(micWhy === "door" ? "moved" : micWhy, micWhy, true)
+            }
             if (!this.holdsMic()) {
-                if (mic && mic.in && stay && stay !== mic.in) this.endMic("moved", "door")
-                // it is on there and not here: what was said was not heard, or is on its way
+                // it is on there and not here: what was said was not heard, or is on its way, or it is for a stay it was not pressed in
                 if (frame.mic && !this.isMicOff) this.micOff(stay)
                 return
             }
-            if (mic.in && stay && stay !== mic.in) {
-                this.endMic("moved", frame.micWhy || "door", true)
-                // it is never on for a stay it was not pressed in
-                if (frame.mic) this.micOff(stay)
-                return
-            }
             const isPassing = frame.state === "on" || frame.why === "crossing"
-            if (isPassing && !mic.in && !this.isAtDoor()) mic.in = stay
             const isLate = mic.stage === "lost" && this.now() - mic.since >= ANSWERS
             if (frame.mic && mic.stage !== "waiting" && !isLate) this.micOn(mic)
             else if (mic.stage === "on") {
                 if (frame.micWhy === "lost") this.loseMic()
-                else this.endMic(frame.micWhy || frame.why || "", frame.micWhy || "", true)
+                else this.endMic(frame.micWhy || frame.why || "", frame.micWhy || frame.why || "", true)
             } else if (mic.stage === "lost") {
                 if (frame.micWhy && frame.micWhy !== "lost") this.endMic(frame.micWhy, frame.micWhy, true)
             } else if (!isPassing) this.endMic(frame.why, "", true)
@@ -634,7 +643,7 @@
             this.mic = null
             this.micWhy = micWhy
             if (mic.stream) mic.stream.getTracks().forEach(track => track.stop())
-            if (mic.stage === "on" || mic.stage === "sent") {
+            if (["on", "sent", "lost"].includes(mic.stage)) {
                 this.unplug()
                 // without listening the line goes as well (sync), which says it too
                 if (!isSaid && this.told && this.wantsListen && !this.asideWhy) this.micOff(mic.in)
@@ -666,6 +675,11 @@
 
         inNow() {
             return (this.frame && this.frame.in) || 0
+        }
+        /** The number of the stay a press is for; 0 while that is not known: at a door the server counts one up as the sound of the one
+         *  place ends, and one more as that of the next begins. */
+        stayNow() {
+            return this.isAtDoor() || (this.frame && this.frame.why === "crossing") ? 0 : this.inNow()
         }
         isAnswered() {
             return !!this.told && !!this.frame && this.frame.no >= this.no
@@ -702,6 +716,7 @@
                     listen: this.wantsListen,
                     mic: !!mic && mic.stage === "on",
                     micWhy: !mic ? this.micWhy : mic.stage === "lost" ? "lost" : "",
+                    isReturning: !!mic && mic.stage === "lost",
                     isSilent: this.wantsListen && is === "on" && this.player.isBlocked,
                     slots: this.slots
                 },
