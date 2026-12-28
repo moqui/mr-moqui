@@ -451,11 +451,32 @@ half-open interval from zero. Use `limit` for fewer parts and `maxChars` for les
 | Plain text, Markdown, source, JSON, XML, YAML, logs, CSV and TSV | `lines:[1,10]` or logical delimited `rows:[1,10]`. HTML and EPUB skip directly hidden content. They do not evaluate external stylesheets. |
 | PDF, PNG, JPEG, WebP, GIF, BMP, TIFF, HEIC and HEIF | `pages:[2,3]` for PDF. PDF requires the server's PDF engine, pictures require image support and HEIC/HEIF require `heic`. First frame or image only. |
 | XLSX, XLSM, XLSB, ODS | `sheet:"Prices"` or visible `sheetIndex:1`, `cells:"A2:E10"`. Saved values, no recalculation. Requires `xlsx`. |
-| DOCX, ODT, RTF, EPUB, PPTX, ODP | `section` and `paragraphs` for body text (paragraphs only for RTF), `slides` for slide text. Slide notes and hidden slides require `includeNotes` and `includeHidden` respectively. Layout and embedded graphics can be omitted. |
+| DOCX, ODT, RTF, EPUB, PPTX, ODP | `section` and `paragraphs` for body text (paragraphs only for RTF), `slides` for slide text. Slide notes and hidden slides require `includeNotes` and `includeHidden` respectively. Layout, embedded graphics, headers, footers and notes can be omitted. A protected file gives `encrypted`; a book that only obscures its fonts is read. |
 | EML, MBOX, ZIP, TAR, GZIP, TGZ | Select `message` or one listed `member` ID, then pass `childRange` for the member. No extraction to disk. |
 | ICS, VCF, transcript text, EDI | `section` for an event or contact, `timeMs` for timestamped text, `segments` for X12, EDIFACT and iTrade. No imports or transcription. |
 | SQLite | With `sqlite`, select an ordinary `table` by name from the outline and optionally `rows`. The preview omits blobs and inspects at most 10,000 rows. |
 | DOC, PPT, XLS, MSG | Export a copy as DOCX, PPTX, XLSX or EML respectively. See the [decision](../../plans/archive/Document-Legacy-Review.md). |
+
+#### A user's file in another screen
+
+A screen that opens or imports a file the user has on the server takes one parameter, `fileSource`: the keys of a
+`drive`, `mail` or `wiki` source with an `attachment`, as JSON text. The script that uses it resolves it as the user
+each time, with authorization on:
+
+```js
+const {fileFor} = ec.resource.script("component://framework/service/org/moqui/resource/DocumentSources.js")
+const file = fileFor(fileSource, {maxBytes: 32 * 1024 * 1024})
+if (file.reasonCode) { ec.message.addError(file.message); return }
+const text = ec.resource.getLocationText(file.location)
+```
+
+It answers `fileName`, `contentType`, `size`, `location` and `versionName`, and for a drive file `driveId`, `path` and
+`canWrite`; or `reasonCode` (`unavailable`, `limit`) with a localized `message`. `maxBytes` is
+`document-reader@max-bytes` when not given. `infoOnly` leaves `location` out, to show what would be opened. Its rules are
+those of a download, and those of Assist's reads as well in an agent's run
+([Attack surface](../security/Attack-Surface-Files.md#a-file-opened-or-imported-in-another-screen)). Never send the
+location to a client, and write nothing when the screen is only opened. A `file-opener` puts the screen in the menus of files
+([Qvt-Client](../ui/Qvt-Client.md#openers-of-a-file)).
 
 The default `resource-facade/document-reader` settings allow 16 MiB, 30 seconds, two concurrent reads per
 user and four per server. Results have at most 12,000 characters, 100 parts or 20 hits, 26 columns per tabular part and five
@@ -473,7 +494,8 @@ A drive is a tree of files with members and permissions; every user has a person
 | `list#Folder` | `driveId*`, `path` → `fileList`, `folder`, `drive`, `breadcrumbList` |
 | `get#ResourceInfo` | `driveId*`, `path*`, `versionName` → `resource`, with the location to read it from |
 | `find#Resources` | `text`, `driveId`, `path`, `fileType`, `modifiedFrom`, `tagId`, `limit` → `resultList` |
-| `upload#Resource` | `driveId*`, `path`, `file` or `fileList`, `versionNote`, `conflictPolicy` → `uploadedList`, `versionName` |
+| `upload#Resource` | `driveId*`, `path`, `file` or `fileList`, `versionNote`, `conflictPolicy`, `expectedDigest` → `uploadedList`, `versionName`, `conflict`, `gone`, `currentDigest`. With `expectedDigest`, for one file with `conflictPolicy` `replace`, the right to edit is asked of that file (a share of it alone is enough), and a file that is not as it was read is left as it is, and `conflict`, `gone` and `currentDigest` say so as `save#Text`'s do; `uploadedList` is then empty |
+| `convert#ImageFile` | `driveId*`, `path*` → `newPath`, `name`, `size`: a picture (HEIC, TIFF, BMP, ...) as a PNG beside it, under a free name |
 | `save#Text` | `driveId*`, `path*`, `text`, `versionNote`, `expectedDigest` → `versionName`, `conflict`, `gone`, `currentDigest`, `diff`; refused past the drive's quota. With `expectedDigest`, the `ec.resource.digest` of the file taken before its text was read, nothing is written when the file is not that any more: `conflict` is true (no error), and `gone`, `currentDigest` and `diff` are as `get#TextDiff` answers them. A file that has exactly `text` already is no conflict: nothing is written, and `versionName` is its present one. It has its own transaction, begun after the malware scan: call it with none in place |
 | `create#Folder` | `driveId*`, `path`, `name*` → `newPath` |
 | `rename#Resource` | `driveId*`, `path*`, `newName*` → `newPath` |
@@ -483,6 +505,8 @@ A drive is a tree of files with members and permissions; every user has a person
 | `get#Versions`, `get#VersionDiff`, `restore#Version` | `driveId*`, `path*` → `versionList` |
 | `share#Resource` | `driveId*`, `path`, `sharedWithUserId` (or a group, party, email, or `isLink`), `permissionEnumId`, `expireDate`, `password` → `shareId`, `linkToken`, `linkPath` |
 | `download#Zip` | `driveId*`, `path` or `pathList` → `zipLocation`, `zipFilename`, `fileCount` |
+
+What a file is by its name (`fileType`, `icon`, `isEditableText`), and what to do with one of an older Office format, is `kindOf(name, isDirectory)` and `adviceFor(name)` of `component://framework/service/org/moqui/resource/FileKinds.js`.
 
 Also members and ownership, favorites, tags, activity, previews, public share links (`open#PublicShare`, `list#PublicShare`, ...) and the index jobs.
 

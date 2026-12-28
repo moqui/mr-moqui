@@ -761,6 +761,8 @@ macro_rules! tools_js {
     };
     // `ResourceReference.isTextFilename(filename)` (static): the file name's content type is text
     ec.resource.isTextFilename = (filename) => host.isTextFilename(filename == null ? "" : String(filename));
+    // a file name a person may edit as text: wider than isTextFilename (moqui_lib::resource::TEXT_EXTENSIONS)
+    ec.resource.isEditableTextFilename = (filename) => host.isEditableTextFilename(filename == null ? "" : String(filename));
     globalThis.ResourceReference = { isTextFilename: ec.resource.isTextFilename };
     ec.resource.getLocationReference = (location) => makeRef(String(location));
     // Java's getUriReference takes a URI; a location is one here
@@ -1416,6 +1418,14 @@ static METHODS: &[Method] = &[
     method!("tools", "resourcePutText", [Text, Text], resource_put_text),
     method!("tools", "resourceStream", [Text], resource_stream),
     method!("tools", "isTextFilename", [Text], None, leaf, is_text_filename),
+    method!(
+        "tools",
+        "isEditableTextFilename",
+        [Text],
+        None,
+        leaf,
+        is_editable_text_filename
+    ),
     method!("tools", "resourcePutBytes", [Text, Value], resource_put_bytes),
     method!("tools", "resourceDelete", [Text], resource_delete),
     method!("tools", "resourceEntries", [Text], resource_entries),
@@ -2726,6 +2736,11 @@ fn is_text_filename(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(moqui_lib::resource::content_type_for_name(&filename)
         .is_some_and(moqui_lib::resource::is_text_content_type)
         .into())
+}
+
+/// `isEditableTextFilename`: a file of this name is one to edit as text.
+fn is_editable_text_filename(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    Ok(moqui_lib::resource::is_editable_text_name(&call.text_or_empty(0)).into())
 }
 
 /// `putBytes`: a `Uint8Array` or `ArrayBuffer`, written as `putText` writes.

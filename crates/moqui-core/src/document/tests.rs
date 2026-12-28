@@ -73,6 +73,20 @@ fn row_boundaries_and_visible_text() {
     );
 }
 
+/// Every name a person may edit as text is read as text, but for those with a reader of their own.
+#[test]
+fn every_editable_text_name_is_read() {
+    for ext in moqui_lib::resource::TEXT_EXTENSIONS {
+        let own = matches!(*ext, "ics" | "vcf" | "edi" | "x12" | "edifact" | "itrade");
+        if !own {
+            let result = ask(&format!("a.{ext}"), b"<p>visible</p>", json!({}));
+            assert!(result.unwrap().to_string().contains("visible"), "{ext}");
+        }
+        assert!(ask(&format!("a.{ext}"), b"\0binary", json!({})).is_err(), "{ext}");
+    }
+    assert_eq!(ask("a.unknown", b"visible", json!({})), Err("unsupportedFormat"));
+}
+
 #[test]
 fn times_and_edi_segments() {
     let transcript = b"00:00:00 Anna: One\n00:00:04 Tim: Two\n";

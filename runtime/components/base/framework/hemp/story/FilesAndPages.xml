@@ -26,6 +26,10 @@ along with this software (see the LICENSE.md file). If not, see
     <activity id="ahdfj" actors="User">
         <action>writes a page or a file, together with others at the same time if they are there</action>
     </activity>
+    <activity id="akf7q" actors="User">
+        <condition>If an application takes a file of its kind</condition>
+        <action>opens the file there, or brings what is in it into the application</action>
+    </activity>
     <activity id="acv9h" actors="User">
         <action>reviews earlier versions, what changed, and takes one back</action>
     </activity>

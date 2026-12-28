@@ -301,8 +301,9 @@ by its owner, or with `DRIVE_OWNER_CHANGE` when the owner leaves; the new owner 
 version and note, shared, favorite, tags, content and file type; a video or audio file's duration and size once a probe
 of its version is kept, never a media job while listing), `get#ResourceInfo`, `find#Resources` (through the `MoquiDriveFile`
 search document when search is available, else a walk), `find#Recent`, `upload#Resource` (one change set, a version note,
-conflicts replace, keepBoth or skip, the quota; with `media@variants-at-upload`, its video and audio probed and given a
-web variant by `make#DriveMediaVariant`, one call a file once the upload commits), `save#Text` (the quota too; with
+conflicts replace, keepBoth or skip, the quota; with `expectedDigest`, one file only over the one it was made of, else a
+`conflict` as `save#Text` answers it; with `media@variants-at-upload`, its video and audio probed and given a
+web variant by `make#DriveMediaVariant`, one call a file once the upload commits), `convert#ImageFile` (a picture as a PNG beside it), `save#Text` (the quota too; with
 `expectedDigest`, only over the file it was made of, else a `conflict` with the file's present digest and the diff, which
 `get#TextDiff` also gives without a save; a file that has the same text already counts as saved; the
 file is not locked, so of two saves in the same instant both may pass, the first then an earlier version),
@@ -311,7 +312,8 @@ change set; a move across drives is a copy and a trash; at most 100,000 files an
 once, and what is left of the quota, else nothing is copied), `download#Zip`,
 `get#Activity` (versions or commits under the path, shares, trash), `get#Preview` (made once per version under
 `runtime://tmp/preview`: an image thumbnail; a PDF's first page and page count, drawn by the vendored pdf.js in the PDF
-engine's Chromium page, nothing without an engine; a spreadsheet's first rows by sheet; a text excerpt; a video's poster,
+engine's Chromium page, nothing without an engine; a spreadsheet's first rows by sheet; a text excerpt; what to save an older Office
+format as; a video's poster,
 duration and size and an audio file's duration and waveform peaks, by the media helper, kind none without one),
 `get#PlaybackVariant` (the state of the `web-video` or `web-audio` variant of a file a browser cannot play, made once
 per version on a service worker when `start` asks, never in the request; the original stays the download; [Media-Helper](../interfaces/Media-Helper.md#the-servers-side)), `extract#DriveFileText`

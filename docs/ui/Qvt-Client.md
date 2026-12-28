@@ -191,7 +191,7 @@ color, so a `text-<color>` class picks it, not `color=`, whose `bg-*` class woul
 | `m-form-list` | a list drawn by the client from rows it fetches, with sort, pages, selection (the `m-sel` column) and sub rows (see below); the page buttons are written again under a list of more than one page, after the table |
 | `m-form-paginate`, `m-form-go-page`, `m-form-column-config` | page buttons, jump to a page, the column picker |
 | `m-scope`, `m-static-form-list` | written by `ScreenQvtStatic.js` only: a scope over a form-single's map, and the form-list of a server-static screen (see Server-static screens) |
-| `m-text-line`, `m-text-area` | text input. `m-text-line` takes `autocomplete` (`off` by default; the `password` widget writes its `autocomplete` attribute, `new-password` unless it says `current-password`, so the browser does not fill the user's sign-in password into an app password or another user's new one). `m-text-area` with `editor-type` `html` is `QEditor`, `md` is a text area with a Marked preview, and `rich` and `rich-light` are `m-rich-text` (with `mention-url` and `mention-parameters` from `mention-transition`, and `record-url` and `record-parameters` from `record-transition`). Both take `required`, refused at the field while it is empty (a text area with `editor-type` `html`, `rich`, `rich-light` or `code` does not: the server refuses it). Both take a `default-transition`: a text line has its answer as the value each time a field it depends on changes, a text area only while it is empty or still has the answer before, so what was typed stays |
+| `m-text-line`, `m-text-area` | text input. `m-text-line` takes `autocomplete` (`off` by default; the `password` widget writes its `autocomplete` attribute, `new-password` unless it says `current-password`, so the browser does not fill the user's sign-in password into an app password or another user's new one). `m-text-area` with `editor-type` `html` is `QEditor`, `md` is a text area with a Marked preview, and `rich` and `rich-light` are `m-rich-text` (with `mention-url` and `mention-parameters` from `mention-transition`, and `record-url` and `record-parameters` from `record-transition`), and `code` is the CodeMirror editor of `js/WebrootCode.js`, a text area until it loads, in the `language` given or that of `file-name`. Both take `required`, refused at the field while it is empty (a text area with `editor-type` `html`, `rich`, `rich-light` or `code` does not: the server refuses it). Both take a `default-transition`: a text line has its answer as the value each time a field it depends on changes, a text area only while it is empty or still has the answer before, so what was typed stays |
 | `m-rich-text` | the Tiptap editor (see Rich text below): the `m-*` model contract (`v-model` or `model-value`, `name`, the change tint and field errors in an `m-form`, a hidden input), `light`, `placeholder`, `rows`, `enter` (`newline`, or `submit`: Enter submits the form and emits `submit`, Shift+Enter is a line break; Ctrl+Enter always submits), `mention-url`, `mention-parameters`, `record-url`, `record-parameters`, `plain` (`v-model:plain`, the plain-text toggle), `plain-toggle`, `autofocus`, `disable`, `readonly`, `ai-opt-out` (no Assist text actions; also inside any `[data-ai-opt-out]`, [Assist, AI opt-out](../ai/Assist.md#ai-opt-out)); emits `mention` with the `{id, label}` picked |
 | `m-coedit` | `m-rich-text` on a shared Yjs document (see Collaborative editing below): `doc-key` (required, `WikiPage:100023`), `placeholder`, `rows`, `light`, `readonly`, `user-name` (the page's `userFullName`), `user-color` (`#rrggbb`, else one of the user id); other attributes go to the editor. Emits `status`, `saved` and `fallback`; `html()` is the editor's HTML |
 | `m-scan-input` | the `scan-input` element (see Scan input below): `resolve-url` (the screen's `scanResolve`), `resolve-parameters`, `depends-on`, `allowed-types`, `scan-id-field`, `auto-submit`, `confirm`, `placeholder`; in an `m-form` it fills `name`, `name_type`, `name_scanText` and the scan id field; emits `update:modelValue` and `resolved` (`{match, parsed, scanId, scanText}`) |
@@ -453,7 +453,8 @@ once per page load:
               paletteSources:   [ { group, label, icon, prefix, idPattern, sequence } ],   // no service name
               notificationTopics: [ topic ],
               keymaps:          [ { scope, keys: [ { keys, label, url, action } ] } ],
-              accountMenuItems: [ { label, icon, url, sequence } ] },
+              accountMenuItems: [ { label, icon, url, sequence } ],
+              fileOpeners:      [ { name, label, icon, url, extensions: [ ext ], dialog, sequence } ] },
             recordScreens: { chatter: { url, renderModes } | null,     // the theme's record panels this app root mounts (R5)
                              recordFiles: { url, renderModes } | null } } ],
   shell: { trayToday, trayChat, trayNotifications, quickCreate, mailScreen, messagesScreen,   // links, or null
@@ -474,10 +475,10 @@ once per page load:
   authorization and entity filters, a transaction of its own) with `kind`, answers `offer` true for the session's user
   (`org.moqui.ui.ShellServices.offer#QuickCreate`); false, no answer, or a service that fails or is missing leaves out that kind alone,
   and a failure is logged with the app, kind and service. It runs on each `getShellData`, and `getShellProviders` keeps its answer as
-  it keeps the rest (below).
+  it keeps the rest (below). A `file-opener` may have one too, asked with its `name` as `kind`.
   `action` of a key is a client action of the shell (`palette`, `quickCreate`) for a key with no `url`.
 - Another component adds to an app root's providers with a `screen-extend` of it: each child merges by its element and key (a
-  quick-create by `kind`, a palette source by `group`, a key of a keymap by `keys`, a provider hook by `name`; the XSD's
+  quick-create by `kind`, a palette source by `group`, a key of a keymap by `keys`, a file opener and a provider hook by `name`; the XSD's
   `screen-extend` lists them). An equal key is replaced where it was, a new one is added at the end, and labels never key.
 - The provider hooks (`inbox-source`, `record-link` and the others of plans/archive/Comms-Framework.md §3.3) are not in the shell data: the
   server calls them through `org.moqui.ui.ShellServices.call#Providers`, each as the app that declares it, and combines what they
@@ -503,7 +504,7 @@ once per page load:
 **`sri.getShellProviders(kind)`**, for a screen that only reads the providers (the tray's Today panel reads `todaySources`, the
 Notifications panel `notificationTopics`): `{apps: [{name, title, image, imageType, path, providers}]}`, the apps and providers of
 `getShellData` without the menus, record screens, theme values and counts; with `kind` (`quickCreate`, `todaySources`,
-`paletteActions`, `paletteTypes`, `paletteSources`, `notificationTopics`, `keymaps`, `accountMenuItems`) each app's `providers` holds
+`paletteActions`, `paletteTypes`, `paletteSources`, `notificationTopics`, `keymaps`, `accountMenuItems`, `fileOpeners`) each app's `providers` holds
 that list alone, and another kind is an error. It is kept per session (visit), user, locale and theme while the app root screens are
 current (a screen file changed in development, an app added) for up to ten minutes, and dropped on a login or logout in the session;
 no user gives no apps. `getShellData` is unchanged.
@@ -1970,6 +1971,35 @@ carries the same lists as `extActions` and `extPanels`:
   still render.
 - The terminal client lists the page screen's `screen` actions in its drawer under Actions, their parameters taken from the
   page's own.
+
+## Openers of a file
+
+A screen that opens or imports a file the user has on the server is declared in its app root's `<shell-providers>`, and is
+then in the menu of every file with one of its extensions, wherever that file is shown:
+
+```xml
+<file-opener name="page" label="Make a page" icon="sym_o_article" screen="Commons/PageImport" extensions="docx,odt" dialog="true"/>
+```
+
+`name` is its key in a `screen-extend` and what it is offered once by when two apps have it. `dialog` opens it in the shell's
+dialog, else it is the page. `condition-service` asks beyond the grant of its screen
+([Shell data and providers](#shell-data-and-providers)). The menus are in the Files rows and preview, a mail message's files
+and a page's files.
+
+- **The screen** takes the parameter `fileSource`, the file's typed keys as JSON (`{"kind": "drive", "driveId", "path"}`,
+  `{"kind": "mail", "store", "attachmentId"}`, `{"kind": "wiki", "wikiPageId", "attachment"}`), and resolves it as the user
+  with `fileFor` ([JS-Framework-Services](../dev/JS-Framework-Services.md#documentservices)). A link reaches it as well as the
+  menu, so the menu grants nothing: opening the screen writes nothing, and it checks its user again. It works as a dialog and
+  as a page, and in the terminal.
+- **`<m-file-openers :source="source" :name="file.name">`** is a button with the menu, and with `as="items"` the menu's items
+  for a `q-list`. It draws nothing when no opener takes the file. Attributes such as `label` or `round` go to the button. It
+  emits `open` before the screen opens, so a host in a dialog closes that one first (no dialog opens over another).
+- **`moqui.files`**: `openers(source, fileName)` lists those that take the file, one for a name, the current app's first, in
+  `sequence` order; `opener(name)` is one by its name whatever it takes, or null, to open with no file (for a file, find it in
+  `openers`); `open(opener, source, params)` opens it, with no `fileSource` when the source is null (a screen that asks for the
+  file itself).
+- **A server screen** (the terminal's) lists them as links with `openersFor(fileSource, fileName)` of
+  `component://framework/service/org/moqui/resource/FileOpeners.js`: `[{name, label, icon, url}]`.
 
 ## Install and Web Push
 

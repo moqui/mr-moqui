@@ -118,6 +118,14 @@ pub(super) fn read(bytes: &[u8], doc: &mut Document) -> Result {
                     i += 1
                 }
                 match word {
+                    b"header" | b"headerl" | b"headerr" | b"headerf" | b"footer" | b"footerl" | b"footerr"
+                    | b"footerf" | b"footnote" | b"ftnsep" | b"ftnsepc" | b"ftncn" | b"aftnsep" | b"aftnsepc"
+                    | b"aftncn" => {
+                        if !state.omit {
+                            doc.warn("Headers, footers and note parts were omitted");
+                        }
+                        state.omit = true;
+                    }
                     b"info" | b"fonttbl" | b"colortbl" | b"stylesheet" | b"pict" | b"object" | b"fldinst"
                     | b"deleted" | b"filetbl" | b"listtable" | b"annotation" | b"datastore" | b"xmlopen" => {
                         state.omit = true;
@@ -140,8 +148,13 @@ pub(super) fn read(bytes: &[u8], doc: &mut Document) -> Result {
                     }
                     b"line" | b"row" => text.push(10),
                     b"tab" | b"cell" => text.push(9),
-                    b"emdash" => text.push(0x2014),
-                    b"endash" => text.push(0x2013),
+                    b"emdash" => push(state, &mut skip, &mut text, 0x2014),
+                    b"endash" => push(state, &mut skip, &mut text, 0x2013),
+                    b"lquote" => push(state, &mut skip, &mut text, 0x2018),
+                    b"rquote" => push(state, &mut skip, &mut text, 0x2019),
+                    b"ldblquote" => push(state, &mut skip, &mut text, 0x201c),
+                    b"rdblquote" => push(state, &mut skip, &mut text, 0x201d),
+                    b"bullet" => push(state, &mut skip, &mut text, 0x2022),
                     b"par" if !text.is_empty() => {
                         index += 1;
                         if !doc.text(json!({"paragraphs":[index,index]}), &String::from_utf16_lossy(&text)) {

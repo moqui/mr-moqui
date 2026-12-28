@@ -434,6 +434,7 @@ const UNIT_TOOLS: &[&str] = &[
     "markdownHtml",
     "cronDescription",
     "isTextFilename",
+    "isEditableTextFilename",
     "getRuntimePath",
     "getInstanceId",
     "convertValidateCleanParameters",

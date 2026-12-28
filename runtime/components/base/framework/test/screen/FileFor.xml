@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- What DocumentSources.js fileFor answers a screen its user may open, asked by the person (the transition) and by an agent (the
+    tool), for the DocumentSources spec, which mounts it for its run (test only, never mounted). -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        require-authentication="anonymous-all" default-menu-title="File for a source">
+    <transition name="file" method="post" read-only="true">
+        <actions><script><![CDATA[
+            const {fileFor} = ec.resource.script('component://framework/service/org/moqui/resource/DocumentSources.js')
+            ec.web.sendJsonResponse({answers: JSON.parse(asked).map(([source, options]) => fileFor(source, options))})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <agent-tool name="file_for" title="File for a source" authz-action="view">
+        <description>Where the files of sources are.</description>
+        <in-parameters><parameter name="asked" required="true"/></in-parameters>
+        <actions><script><![CDATA[
+            const {fileFor} = ec.resource.script('component://framework/service/org/moqui/resource/DocumentSources.js')
+            return {answers: JSON.parse(asked).map(([source, options]) => fileFor(source, options))}
+        ]]></script></actions>
+    </agent-tool>
+    <widgets><label text="fileFor"/></widgets>
+</screen>

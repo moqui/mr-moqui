@@ -523,3 +523,79 @@ fn a_text_with_any_marks_has_one_normal_form() {
         assert_eq!(normal(&form), form, "{written:?}");
     }
 }
+
+/// A document made a page (`moqui_lib::html_md`, plans/File-Opening.md) is read by the editor with its lists, tables, marks
+/// and images, and what the editor writes of it is read the same again.
+#[test]
+fn the_markdown_of_a_document_keeps_its_structure() {
+    use moqui_lib::html_md::{convert_with, Options, Pick};
+    let html = "<h1>Terms</h1><p><b>Pr</b><b>ice:</b>net, <s>old</s> <i>new</i>, <code>a_b</code> and \
+        <a href=\"https://x.example/\">more</a>.<br>1. no list</p>\
+        <ol start=\"2\"><li><p>one</p><p>more</p><ul><li>deep</li></ul></li><li>two<pre>x = 1\n\ny</pre></li></ol>\
+        <p><img src=\"a.png\" alt=\"A pic\"></p><blockquote><p>said</p></blockquote>\
+        <table><tr><th>Name</th><th>Qty</th></tr><tr><td rowspan=\"2\"><b>Bolt</b></td><td>4|5</td></tr>\
+        <tr><td><img src=\"b.png\"></td></tr></table><hr>";
+    let resolve = |given: &str, _| Some(given.to_string());
+    let options = Options {
+        pick: Pick::All,
+        most: 10_000,
+        document: true,
+        resolve: &resolve,
+    };
+    let markdown = convert_with(html, options).unwrap().markdown;
+    let doc = Doc::new();
+    seed(&doc, &markdown);
+    let text = |text: &str| Inline::Text(text.to_string(), Marks::default());
+    let marked = |text: &str, set: &dyn Fn(&mut Marks)| {
+        let mut marks = Marks::default();
+        set(&mut marks);
+        Inline::Text(text.to_string(), marks)
+    };
+    let image = |src: &str, alt: &str| Block::Image {
+        src: src.to_string(),
+        alt: alt.to_string(),
+        title: String::new(),
+    };
+    let paragraph = |words: &str| Block::Paragraph(vec![text(words)]);
+    let blocks = vec![
+        Block::Heading(1, vec![text("Terms")]),
+        Block::Paragraph(vec![
+            marked("Price", &|marks| marks.bold = true),
+            text(":net, "),
+            marked("old", &|marks| marks.strike = true),
+            text(" "),
+            marked("new", &|marks| marks.italic = true),
+            text(", "),
+            marked("a_b", &|marks| marks.code = true),
+            text(" and "),
+            marked("more", &|marks| marks.link = Some(Arc::from("https://x.example/"))),
+            text("."),
+            Inline::HardBreak,
+            text("1. no list"),
+        ]),
+        Block::OrderedList(
+            2,
+            vec![
+                vec![
+                    paragraph("one"),
+                    paragraph("more"),
+                    Block::BulletList(vec![vec![paragraph("deep")]]),
+                ],
+                vec![paragraph("two"), Block::Code(None, "x = 1\n\ny".to_string())],
+            ],
+        ),
+        image("a.png", "A pic"),
+        Block::Blockquote(vec![paragraph("said")]),
+        Block::Table {
+            header: true,
+            rows: vec![
+                vec![vec![text("Name")], vec![text("Qty")]],
+                vec![vec![marked("Bolt", &|marks| marks.bold = true)], vec![text("4|5")]],
+                vec![vec![], vec![Inline::Image(image("b.png", ""))]],
+            ],
+        },
+        Block::Rule,
+    ];
+    assert_eq!(parse(&markdown), blocks, "{markdown}");
+    assert_eq!(parse(&text_of(&doc)), blocks, "{}", text_of(&doc));
+}

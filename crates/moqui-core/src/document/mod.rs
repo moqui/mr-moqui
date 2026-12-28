@@ -36,6 +36,8 @@ pub(crate) use service::register;
 pub use service::{resolve, Source};
 
 const MAX_CHARS: usize = 2_000_000;
+/// Raise this when what a reader of [`office_text`] gives for a file changes: a text kept from before is then read anew.
+pub const TEXT_VERSION: u32 = 1;
 type Result<T> = std::result::Result<T, &'static str>;
 
 /// An ordered, citeable result, and images to deliver through the caller's vision pipeline.

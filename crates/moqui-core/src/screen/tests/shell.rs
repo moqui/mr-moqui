@@ -160,6 +160,12 @@ const SERVICES: &str = r#"<services>
             offer = kind == 'offered' && ec.user.username == 'plain' && ec.artifactExecution.getStackNameString().includes('Apps/Open.xml')
         ]]></script></actions>
     </service>
+    <service verb="offer" noun="Opener" authenticate="false">
+        <description>a file-opener's condition, asked with its name as kind</description>
+        <in-parameters><parameter name="kind"/></in-parameters>
+        <out-parameters><parameter name="offer" type="Boolean"/></out-parameters>
+        <actions><script>offer = kind == 'note' &amp;&amp; ec.user.username == 'plain'</script></actions>
+    </service>
     <service verb="offer" noun="Down" authenticate="false">
         <in-parameters><parameter name="kind"/></in-parameters>
         <out-parameters><parameter name="offer" type="Boolean"/></out-parameters>
@@ -290,6 +296,12 @@ fn tree(name: &str) -> PathBuf {
                     <key keys="g s" label="Secret" screen="secret"/>
                 </keymap>
                 <account-menu-item label="Preferences" icon="sym_o_tune" screen="open/List"/>
+                <file-opener name="note" label="Make a note" icon="sym_o_note" screen="open/QuickNote" extensions="MD, .txt,"
+                        dialog="true" condition-service="test.Shell.offer#Opener" sequence="20"/>
+                <file-opener name="list" label="Open in the list" screen="open/List?view=all" extensions="csv" sequence="10"/>
+                <file-opener name="secret" label="Secret" screen="secret" extensions="csv"/>
+                <file-opener name="failing" label="Failing" screen="open/List" extensions="csv" condition-service="test.Shell.offer#Down"/>
+                <file-opener name="nothing" label="For no file" screen="open/List" extensions=" "/>
                 <inbox-source name="open.one" service="test.Shell.get#InboxOne" sequence="20"/>
                 <inbox-source name="open.down" service="test.Shell.get#InboxDown" sequence="10"/>
                 <inbox-source name="open.nameless" service=""/>
@@ -651,6 +663,17 @@ fn shell_data_lists_the_apps_the_user_may_open_with_their_menus_providers_theme_
         providers["accountMenuItems"],
         json!([{"label": "Preferences", "icon": "sym_o_tune", "url": "/qapps/open/List", "sequence": null}])
     );
+    // the file openers: one whose screen the user may not open, one whose condition fails and one for no file are left out
+    assert_eq!(
+        providers["fileOpeners"],
+        json!([
+            {"name": "list", "label": "Open in the list", "icon": null, "url": "/qapps/open/List?view=all", "extensions": ["csv"],
+                "dialog": false, "sequence": 10},
+            {"name": "note", "label": "Make a note", "icon": "sym_o_note", "url": "/qapps/open/QuickNote", "extensions": ["md", "txt"],
+                "dialog": true, "sequence": 20}
+        ]),
+        "{data}"
+    );
     // the theme values of DEFAULT_QUASAR: a screen the user may not open is null, a subscreen name is as written
     assert_eq!(
         data["shell"],
@@ -682,6 +705,11 @@ fn shell_data_lists_the_apps_the_user_may_open_with_their_menus_providers_theme_
         "{text}"
     );
     assert!(text.contains("shell-providers has no element frobnicate"), "{text}");
+    assert!(
+        text.contains("a file-opener needs a name, a label, a screen and extensions; skipped")
+            && text.contains("the condition service test.Shell.offer#Down of file-opener failing failed"),
+        "{text}"
+    );
 
     // ADMIN may open the secret app, and the providers and theme values that open it
     let (_, admin) = get(&world, &root, Some("admin"), "/shellData", &[]);
@@ -689,6 +717,11 @@ fn shell_data_lists_the_apps_the_user_may_open_with_their_menus_providers_theme_
     assert_eq!(
         names(&admin["apps"][0]["providers"]["quickCreate"], "kind"),
         ["secret", "task", "note", "activity"]
+    );
+    // a condition that answers false leaves its opener out
+    assert_eq!(
+        names(&admin["apps"][0]["providers"]["fileOpeners"], "name"),
+        ["secret", "list"]
     );
     assert_eq!(
         admin["apps"][0]["providers"]["keymaps"][0]["keys"][2]["url"],
@@ -2535,6 +2568,18 @@ fn a_quick_create_with_a_condition_is_offered_only_where_its_service_says_so_and
     assert!(
         text.contains("the condition service test.Shell.offer#NoSuchCondition of quick-create missing failed"),
         "{text}"
+    );
+    let (_, openers) = get(
+        &world,
+        &root,
+        Some("plain"),
+        "/shellProviders",
+        &[("kind", "fileOpeners")],
+    );
+    assert_eq!(
+        names(&openers["first"]["apps"][0]["providers"]["fileOpeners"], "name"),
+        ["list", "note"],
+        "{openers}"
     );
     // the shell providers read for the tray answer the same
     let (_, providers) = get(

@@ -964,6 +964,8 @@ interface MoquiResourceFacade {
     restoreVersion(location: string, versionName: string, note?: string | null): string | null;
     getVersionBytes(location: string, versionName: string): Uint8Array | null;
     contentTypeOf(filename: string): string | null;
+    /** Whether a file of this name is one to edit as text: wider than isTextFilename (sql, py, toml, tsv, ics, ...). By the name only. */
+    isEditableTextFilename(filename: string | null): boolean;
     /** A PNG thumbnail of an image, no side over maxSize (256); null when the bytes are not an image. */
     readonly imageAvailable: boolean;
     makeThumbnail(source: string, target: string, maxSize?: number | null): { width: number; height: number; contentType: string } | null;
@@ -2209,7 +2211,7 @@ interface MoquiScreenRenderer {
     getMenuItems(path?: string, includeNonMenu?: boolean): MoquiMenuItem[];
     getMenuData(pathNames: string[]): MoquiMap[] | null;
     /** The `<shell-providers>` of the apps the user may open, `{apps: [{name, title, image, imageType, path, providers}]}`, only `kind` in each `providers` when given; kept per session. */
-    getShellProviders(kind?: "quickCreate" | "todaySources" | "paletteActions" | "paletteTypes" | "paletteSources" | "notificationTopics" | "keymaps" | "accountMenuItems" | null): MoquiMap;
+    getShellProviders(kind?: "quickCreate" | "todaySources" | "paletteActions" | "paletteTypes" | "paletteSources" | "notificationTopics" | "keymaps" | "accountMenuItems" | "fileOpeners" | null): MoquiMap;
     appendToAfterScreenWriter(text: string): void;
     appendToScriptWriter(text: string): void;
     getAfterScreenWriterText(): string;

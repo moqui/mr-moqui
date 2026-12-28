@@ -70,8 +70,10 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ehncb" kind="table" label="Messages">
             <shows>the conversation's messages with their files; pictures from outside only after the user allowed
                 the sender's</shows>
-            <interaction>a file downloaded, saved to the user's files or given to Assist</interaction>
+            <interaction>a file downloaded, saved to the user's files, opened or imported in another application, or given
+                to Assist</interaction>
             <link type="designs" ref="story/ReadInbox#a4b08" pin="d1497fc0"/>
+            <link type="designs" ref="framework:story/FilesAndPages#akf7q" pin="c6b128e7"/>
             <link type="designs" ref="story/ReadInbox#au5he" pin="762bd276"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Inbox/MailTui.xml#MailTuiThreadMessages"/>
         </element>
