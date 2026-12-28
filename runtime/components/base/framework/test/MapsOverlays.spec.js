@@ -393,6 +393,11 @@ feature("a delimited text and a binary WKB upload are read by their own readers,
             .render("apps/maps/Browse/addOverlay", {fileSource: JSON.stringify({kind: "wiki", wikiPageId: page.wikiPageId, attachment})}, "post").output || "{}"))
         const added = {errors: [page, ...attached].map(out => out.error).join(""), pier: add(OWNER, "pier.wkb"), not: add(OWNER, "not.gpx"),
             other: add(OTHER, "pier.wkb"), none: add(OWNER, "none.wkb")}
+        // Add overlay names the file within the limit of an overlay, not of what Assist reads
+        const chosen = () => as(OWNER, () => JSON.parse(ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml")
+            .render("apps/maps/Browse/pickerData", {fileSource: JSON.stringify({kind: "wiki", wikiPageId: page.wikiPageId, attachment: "pier.wkb"})}, "get").output || "{}").chosen)
+        added.chosen = withConf("resource-facade/document-reader@max-bytes", "10", chosen)
+        added.over = withConf("maps@overlay-max-bytes", "10", chosen)
         const kept = name => ec.resource.getLocationReference(ownerDrive().rootLocation + "/Maps/overlays/" + name).getExists()
         ec.artifactExecution.disableAuthz()
         added.kept = [kept("pier.wkb"), kept("not.gpx")]
@@ -410,6 +415,9 @@ feature("a delimited text and a binary WKB upload are read by their own readers,
         out.gpkg.reasonCode == "FORMAT_UNKNOWN" && out.gpkg.reason.includes("GeoPackage")
         out.added.errors == ""
         out.added.pier.applied == true && out.added.pier.featureCount == 1
+        out.added.pier.bounds == [-71.05, 42.35, -71.05, 42.35]
+        out.added.chosen.name == "pier.wkb"
+        out.added.over.message.includes("too large")
         out.added.not.applied == false && out.added.not.reasonCode == "NOT_PARSED"
         out.added.kept == [true, false]
         // another user's page and a file that is not there read the same

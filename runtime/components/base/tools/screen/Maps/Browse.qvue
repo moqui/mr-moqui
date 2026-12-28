@@ -1154,8 +1154,11 @@ module.exports = {
                         : t('Overlay added') + ': ' + json.featureCount + ' ' + t('features') + '.';
                     moqui.notifyMessages([{ type: left ? 'warning' : 'success', message: message + left }], null);
                     this.keepView();
-                    // the link's file is done with: a reload does not ask for it again (the change of the parameters loads the map)
-                    if (this.parameters.fileSource) this.$root.setParameters({ fileSource: null });
+                    // opened to show a file ("Show on a map"), the page goes to the file's area, which the new parameters name:
+                    // they load the page again, and its view starts from them. The link's file is done with: a reload does not
+                    // ask for it again. A file added to a map the user is looking at leaves the view as it is
+                    const area = json.bounds ? this.extentParameter(json.bounds.join(',')) : null;
+                    if (this.parameters.fileSource) this.$root.setParameters(Object.assign({ fileSource: null }, area ? { extent: area.join(',') } : {}));
                     else this.load();
                 } else {
                     this.addOffer = !!json.canGeneralize;

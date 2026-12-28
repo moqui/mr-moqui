@@ -6,7 +6,7 @@
 // (plans/archive/Location-Sharing.md §3.3): a share started from Browse, sent from the page, drawn on the live layer, shown by the
 // app bar's "Sharing location" chip (a shell indicator, its label text) and stopped; a failed read hides nothing, and the
 // page once closed starts no watch again. Before that the page's link names a file of the user's (fileSource): Add overlay
-// opens with it, nothing is added until its button is pressed, and the link then names it no more.
+// opens with it, nothing is added until its button is pressed, and then the map goes to it and the link names it no more.
 const RUSSIA = "27.2865,41.1518,-169.8983,77.6975"
 
 /** The MapsBrowse component of the page, found in the shell's tree of components. */
@@ -63,7 +63,10 @@ feature("Browse is the MapsBrowse component with its map, opened on an extent ac
         const offered = page.waitFor(`(() => { const chosen = document.getElementById("MapsOverlaySource"); return chosen && chosen.textContent })()`, {timeout: 10})
         const before = page.evaluate(`window.specOverlays().then((layers) => layers.length)`)
         page.locator(".q-dialog").getByRole("button", {name: "Add overlay"}).click()
-        page.waitFor(`!document.querySelector(".q-dialog") && !location.search.includes("fileSource")`, {timeout: 10})
+        // the page goes to the file's area: its map's view, once drawn
+        const shownArea = page.waitFor(`(() => { const vm = (${browse})()
+            const box = vm && vm.lastView && vm.lastView.extent
+            return !document.querySelector(".q-dialog") && !location.search.includes("fileSource") && box && box[2] - box[0] < 1 && box[0] < box[2] ? box : null })()`, {timeout: 10})
         const added = page.evaluate(`(async () => { const vm = (${browse})()
             const layers = await window.specOverlays()
             for (const layer of layers) await vm.request("removeOverlay", { method: "POST", params: { overlayId: layer.overlayId } })
@@ -72,6 +75,7 @@ feature("Browse is the MapsBrowse component with its map, opened on an extent ac
         offered.includes("spec link") && offered.includes("36 B")
         before == 0
         added == 1
+        shownArea[0] < 1 && shownArea[2] > 1 && shownArea[1] < 2 && shownArea[3] > 2
 
         // Live location on the same render (plans/archive/Location-Sharing.md §3.3): the configuration carries the user's shares;
         // Share my location with a guest link starts one, sent from this page (the browser's position stood in for, as

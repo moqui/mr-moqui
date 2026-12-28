@@ -659,6 +659,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="featureCount" type="Integer"/>
             <parameter name="rejectedCount" type="Integer"/>
             <parameter name="notes" type="List"/>
+            <parameter name="bounds" type="List"><description>Its area in WGS84: west, south, east, north</description></parameter>
             <parameter name="canGeneralize" type="Boolean"/>
             <parameter name="generalizing" type="Boolean"/>
         </out-parameters>

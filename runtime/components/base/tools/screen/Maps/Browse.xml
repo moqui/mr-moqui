@@ -330,7 +330,7 @@ along with this software (see the LICENSE.md file). If not, see
                     generalize: String(context.generalize ?? '') === 'true'}).call()
             if (ec.message.hasError()) { const errors = ec.message.getErrorsString(); ec.message.clearErrors(); ec.web.sendJsonResponse({errors}) }
             else ec.web.sendJsonResponse({applied: out.applied, reasonCode: out.reasonCode, reason: out.reason, overlayId: out.overlayId,
-                featureCount: out.featureCount, rejectedCount: out.rejectedCount, notes: out.notes || [], canGeneralize: out.canGeneralize === true,
+                featureCount: out.featureCount, rejectedCount: out.rejectedCount, notes: out.notes || [], bounds: out.bounds || null, canGeneralize: out.canGeneralize === true,
                 generalizing: out.generalizing === true})
         ]]></script></actions>
         <default-response type="none"/>
@@ -403,7 +403,8 @@ along with this software (see the LICENSE.md file). If not, see
             if (fileSource) {
                 const {fileFor} = ec.resource.script('component://framework/service/org/moqui/resource/DocumentSources.js')
                 const {bytesText} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
-                const file = fileFor(fileSource, {infoOnly: true})
+                const {maxBytes} = ec.resource.script('component://framework/service/org/moqui/maps/MapOverlays.js')
+                const file = fileFor(fileSource, {infoOnly: true, maxBytes: maxBytes()})
                 chosen = file.reasonCode ? {message: file.message} : {name: file.fileName, sizeText: bytesText(file.size)}
             }
             if (driveError) ec.web.sendJsonResponse({hasDrive: false, driveList: [], recentList: [], chosen})

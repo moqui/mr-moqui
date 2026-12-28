@@ -424,6 +424,7 @@ function storeOverlay(p) {
         featureCount: Number(reading.featureCount) || 0,
         rejectedCount: Number(reading.rejectedCount) || 0,
         notes: Array.from(reading.notes || []),
+        bounds: Array.isArray(reading.bounds) ? reading.bounds : null,
         generalizing: tiling
     }
 }
@@ -1185,5 +1186,7 @@ const operations = {
     },
     // for saved views (MapConfig.js)
     overlayLayerReadable,
+    // for a form that names a file before it is added (Browse's pickerData)
+    maxBytes,
     PLACES_PATH
 })
