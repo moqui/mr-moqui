@@ -41,6 +41,7 @@ pub(super) static SCREEN: HostClass = HostClass {
         method!("ec.screen", "getMimeTypeByMode", [Text], mime_type_by_mode),
         method!("ec.screen", "isRenderModeText", [Text], is_render_mode_text),
         method!("ec.screen", "isRenderModeBinary", [Text], is_render_mode_binary),
+        method!("ec.screen", "isAgentRender", [], is_agent_render),
     ],
     getters: &[],
     hidden: &[],
@@ -315,6 +316,12 @@ fn mime_type_by_mode(call: &mut Call<'_>) -> Result<Ret, HostError> {
 fn is_render_mode_binary(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let mode = call.text(0).unwrap_or_default();
     Ok(with_ec(|ec| crate::screen::ScreenFacade::of(ec.factory()).is_render_mode_binary(mode))?.into())
+}
+
+/// `ec.screen.isAgentRender()`: [`crate::screen::agent_render`], for a service or library script a screen calls, which has
+/// no `sri`. False where no render is running.
+fn is_agent_render(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    Ok(crate::screen::agent_render().into())
 }
 
 /// A mode that writes text is every configured mode: the print mode is HTML until PDF exists.
