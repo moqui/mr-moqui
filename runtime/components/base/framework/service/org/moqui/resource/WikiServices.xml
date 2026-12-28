@@ -625,8 +625,8 @@ along with this software (see the LICENSE.md file). If not, see
             sets, Wiki.eecas.xml), else it is shown as text; a
             txt page and a page of any other type are shown as text, escaped. An old version (versionName) is rendered
             the same way. pageText is the page's own text, for a terminal or an editor, never HTML to write as it is.
-            A screen writes pageHtml with no template expansion of its own; a Vue template takes it with v-html or under
-            v-pre, so a {{ }} in it is not an expression.</description>
+            A screen writes pageHtml with no template expansion of its own; a Vue template takes it with v-html, never as
+            part of the template under v-pre: a &lt;/div&gt; of the page would end that, and a {{ }} after it be an expression.</description>
         <in-parameters>
             <parameter name="wikiSpaceId"/>
             <parameter name="pagePath"/>
@@ -686,8 +686,11 @@ along with this software (see the LICENSE.md file). If not, see
                 }
             } else if (wikiType === 'md' || wikiType === 'markdown') {
                 renderedAs = 'markdown'
-                const source = text.includes('[[') ? ec.resource.script('component://framework/service/org/moqui/resource/WikiBoard.js')
+                let source = text.includes('[[') ? ec.resource.script('component://framework/service/org/moqui/resource/WikiBoard.js')
                     .expandBoards(text, info.wikiPageId) : text
+                // nothing cleans the page after this in a space of any HTML: where a board's link would end a quoted value or a
+                // comment, what the text held there would be HTML, so its boards are shown as they are written
+                if (anyHtml && source !== text && StringUtilities.cleanMarkdown(source) !== source) source = text
                 const html = ec.resource.markdownHtml(source, base)
                 pageHtml = anyHtml ? html : StringUtilities.cleanHtml(html)
             } else if (wikiType === 'html') {
@@ -1538,6 +1541,8 @@ along with this software (see the LICENSE.md file). If not, see
                     if (!keptImages.some((kept) => kept.filename === filename)) keptImages.push({filename, content: given[index].content})
                     markdown = String(markdown).split('](' + written + ')').join('](_attachments/' + filename + ')')
                 })
+                // an address taken out of raw HTML may have had a quote in it
+                if (keptImages.length) markdown = StringUtilities.cleanMarkdown(markdown)
             ]]></script>
             <service-call name="org.moqui.resource.WikiServices.keep#WikiPageCapture" out-map="context" in-map="{wikiSpaceId:wikiSpaceId,
                     wikiPageId:wikiPageId, pagePath:pagePath, parentPath:parentPath, pageName:pageName, markdown:markdown,
@@ -1595,6 +1600,9 @@ along with this software (see the LICENSE.md file). If not, see
                     in-map="{wikiSpaceId:wikiSpaceId, wikiPageId:wikiPageId, pagePath:pagePath}"/>
             <if condition="ec.message.hasError()"><return/></if>
             <if condition="info.wikiPage">
+                <!-- its Markdown is neither the text of a script page, which runs on the server, nor HTML -->
+                <if condition="/(^|\.)fancy$/i.test(info.wikiType || '')"><return error="true" message="No such page to keep it in"/></if>
+                <if condition="info.wikiType == 'html'"><script>section = StringUtilities.cleanHtml(ec.resource.markdownHtml(section))</script></if>
                 <set field="wikiPageId" from="info.wikiPage.wikiPageId"/>
                 <set field="wikiSpaceId" from="info.wikiPage.wikiSpaceId"/>
                 <set field="pagePath" from="info.wikiPage.pagePath"/>
@@ -1607,11 +1615,18 @@ along with this software (see the LICENSE.md file). If not, see
                         in-map="{documentKey:'WikiPage:' + wikiPageId, markdown:section}"/>
                 <if condition="appended?.appended"><set field="coEdited" from="true"/><return/></if>
                 <if condition="ec.message.hasError()"><return/></if>
-                <set field="current" from="info.pageReference?.getText() ?? ''"/>
+                <script><![CDATA[
+                    let current = info.pageReference?.getText() ?? ''
+                    current = current.trim() ? current.replace(/\s+$/, '') + '\n\n' : ''
+                    // after a block of code or HTML that the page leaves open, the section would be read otherwise than it was
+                    // cleaned, and a space of any HTML does not clean the page: there it has no tag
+                    const html = text => ec.resource.markdownHtml(text)
+                    if (info.wikiSpace?.allowAnyHtml === 'Y' && info.wikiType !== 'html' && !html(current + section).endsWith(html(section)))
+                        section = section.replace(/</g, '&lt;')
+                    newText = current + section
+                ]]></script>
                 <service-call name="org.moqui.resource.WikiServices.update#WikiPage" out-map="updated"
-                        in-map="{wikiSpaceId:wikiSpaceId, wikiPageId:wikiPageId, pageName:info.pageName,
-                            pageText:(current.trim() ? current.replace(/\s+$/, '') + '\n\n' : '') + section,
-                            versionNote:note}"/>
+                        in-map="{wikiSpaceId:wikiSpaceId, wikiPageId:wikiPageId, pageName:info.pageName, pageText:newText, versionNote:note}"/>
                 <set field="versionName" from="updated.versionName"/>
                 <return/>
             </if>

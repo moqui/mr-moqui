@@ -92,6 +92,39 @@ feature("a page named takes the capture as a new version after its text, and a n
     }
 })
 
+// a space of any HTML does not clean its pages: what is captured is read as it was cleaned wherever it is put, and a board's link
+// makes no HTML of what is text in the page
+feature("in a space that allows any HTML a capture and a board's link bring none that runs", {
+    when() {
+        const page = {wikiSpaceId: "SPWKANY"}
+        const capture = (pagePath, markdown) => invoke("capture#WikiPage", {...page, pagePath, markdown, sourceTitle: "T"})
+        const shown = pagePath => invoke("render#WikiPage", {...page, pagePath}).pageHtml
+        const CODE = "```\n<img src=x onerror=x()>\n```"
+        invoke("create#WikiSpace", {...page, description: "Spec any HTML", allowAnyHtml: "Y"})
+        for (const [pageName, wikiType, pageText] of [["Kept", "md", "# Kept"], ["Html", "html", "<h1>Html</h1>"], ["Script", "fancy", "text"],
+            ["Plan", "excalidraw", JSON.stringify({type: "excalidraw", version: 2, elements: [], appState: {}, files: {}})]])
+            invoke("update#WikiPage", {...page, pageName, wikiType, pageText})
+        capture("Kept", "One <b>b</b>\n\n```\ncode")
+        const closed = shown("Kept")
+        capture("Kept", CODE)
+        capture("Html", CODE)
+        const script = capture("Script", "${1 + 1}").error
+        const [plain, quoted] = ["See [[Plan]].", 'See <b title="[[Plan]]<img src=x onerror=x()>">[[Plan]]</b>'].map((text, index) => {
+            invoke("import#WikiPage", {...page, pageName: "Notes " + index, file: uploadedFile("Notes.md", text)})
+            return shown("Notes " + index)
+        })
+        return {closed, kept: shown("Kept"), html: shown("Html"), script, plain, quoted}
+    },
+    then({closed, kept, html, script, plain, quoted}) {
+        closed.includes("One <b>b</b>")
+        kept.includes("&lt;img src=x") && !kept.includes("<img")
+        html.includes("<h3>T</h3>") && html.includes("&lt;img src=x") && !html.includes("<img")
+        script == "No such page to keep it in"
+        plain.includes("/Boards/Board?wikiPageId=")
+        quoted.includes('<b title="[[Plan]]<img src=x onerror=x()>">[[Plan]]</b>')
+    }
+})
+
 feature("the source's title is one line of text, and its link is kept only for http or https", {
     when() {
         const odd = invoke("capture#WikiPage", {wikiSpaceId: "SPWKCAP", pagePath: "Reading", markdown: "Body.",

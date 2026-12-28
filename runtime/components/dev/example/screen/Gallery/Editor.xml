@@ -280,8 +280,9 @@ along with this software (see the LICENSE.md file). If not, see
 
                 <section name="PageBody" condition="pageReference?.exists"><widgets>
                     <container-box><box-body>
-                        <!-- v-pre: the page's text is not a Vue template, so a {{ }} in it stays text -->
-                        <render-mode><text type="html,qvt"><![CDATA[<div v-pre>${rendered.pageHtml || ''}</div>]]></text>
+                        <!-- v-html: the page is not a Vue template, whose parser ends a v-pre at a </div> of the page -->
+                        <render-mode><text type="html"><![CDATA[<div>${rendered.pageHtml || ''}</div>]]></text>
+                            <text type="qvt"><![CDATA[<div v-html="${WebUtilities.encodeHtml(JSON.stringify(String(rendered.pageHtml || '')))}"></div>]]></text>
                             <!-- the same page rendered, as text blocks with numbered links -->
                             <text type="tui"><![CDATA[${JSON.stringify(Object.assign({t: 'html', id: 'EditorPageBody'},
                                 JSON.parse(sri.htmlText(String(rendered.pageHtml || '')))))}]]></text></render-mode>
