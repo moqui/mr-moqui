@@ -409,6 +409,57 @@ fn a_screens_page_parameters_go_with_what_is_asked_from_it() {
     assert_eq!(sent, ["", "houseId=H+2", "", "houseId=H+2", ""]);
 }
 
+/// Where an app's offers follow what a screen is opened for, the shell data is asked for that, and a screen opened for something else
+/// says that it is to be asked again.
+#[test]
+fn the_shell_data_is_asked_again_for_a_screen_opened_for_something_else() {
+    struct Opened(Arc<Mutex<Vec<String>>>);
+    impl Transport for Opened {
+        fn send(&self, ask: Ask) -> Result<RenderOutput, LinkError> {
+            let mut headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+            let body = if ask.path == "/shellData" {
+                lock(&self.0).push(ask.page_parameters);
+                serde_json::json!({ "apps": [{ "name": "house", "followsPage": true }] })
+            } else if ask.path.starts_with("/menuData") {
+                serde_json::json!([])
+            } else {
+                headers.push((
+                    moqui_core::screen::PAGE_PARAMETERS_HEADER.to_string(),
+                    format!("houseId={}", ask.parameters["houseId"]),
+                ));
+                serde_json::json!({ "v": 1, "screen": { "path": ask.path, "pathList": [] }, "c": [] })
+            };
+            Ok(RenderOutput {
+                status: 200,
+                headers,
+                body: body.to_string().into_bytes(),
+            })
+        }
+
+        fn login(&self, _username: &str, _password: &str, _code: &str) -> Result<(), LinkError> {
+            Ok(())
+        }
+
+        fn user(&self) -> Option<String> {
+            Some("fixture".into())
+        }
+    }
+
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let link = Link::over(Opened(Arc::clone(&asked)));
+    let open = |house: &str| {
+        let parameters = BTreeMap::from([("houseId".to_string(), house.to_string())]);
+        link.level("/apps/house", &parameters).unwrap().shell_again
+    };
+    assert!(!open("H1"), "not asked yet");
+    link.shell("/apps/house").unwrap();
+    assert!(!open("H1"));
+    assert!(open("H2"));
+    link.shell("/apps/house").unwrap();
+    assert!(!open("H2"));
+    assert_eq!(*lock(&asked), ["houseId=H1", "houseId=H2"]);
+}
+
 /// One request a [`Transport`] got: its path, method, parameters and whether it asked for JSON.
 type Asked = (String, String, BTreeMap<String, String>, bool);
 

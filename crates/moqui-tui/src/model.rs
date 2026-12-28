@@ -59,6 +59,10 @@ pub struct ScreenModel {
     /// What the link says of the answer it came in, of a part the session watches ([`crate::ScreenLink::call_at`]).
     #[serde(skip)]
     pub watched: Option<Box<Watched>>,
+    /// What the link says: what the shell offers follows what a screen is opened for, and this one is opened for something else than
+    /// the shell data was asked for.
+    #[serde(skip)]
+    pub shell_again: bool,
 }
 
 impl ScreenModel {

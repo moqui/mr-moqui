@@ -254,6 +254,8 @@ pub struct Link<T> {
     last_path: Arc<Mutex<String>>,
     /// The page parameters the last screen's answer told, by name.
     page_parameters: Arc<Mutex<BTreeMap<String, String>>>,
+    /// Where an app's offers follow them (`followsPage` of the shell data), those the shell data was asked with.
+    shell_page: Arc<Mutex<Option<BTreeMap<String, String>>>>,
     /// The suite of the app the shell was last asked for; an app of none stays in it.
     suite: Arc<Mutex<String>>,
 }
@@ -321,6 +323,7 @@ impl<T: Transport> Link<T> {
             transport,
             last_path: Arc::new(Mutex::new(String::new())),
             page_parameters: Arc::default(),
+            shell_page: Arc::default(),
             suite: Arc::default(),
         }
     }
@@ -389,6 +392,8 @@ impl<T: Transport> Link<T> {
                 if let Some(told) = output.header(PAGE_PARAMETERS_HEADER) {
                     lock(&self.page_parameters).extend(moqui_core::web::form_pairs(told));
                 }
+                let now = lock(&self.page_parameters).clone();
+                model.shell_again = lock(&self.shell_page).as_ref().is_some_and(|asked| *asked != now);
             }
             return Ok(NavigationReply::Screen(Box::new(model)));
         }
@@ -597,6 +602,7 @@ impl HostLink {
             },
             last_path: Arc::clone(&self.last_path),
             page_parameters: Arc::clone(&self.page_parameters),
+            shell_page: Arc::clone(&self.shell_page),
             suite: Arc::clone(&self.suite),
         }
     }
@@ -1159,8 +1165,19 @@ impl<T: Transport> ScreenLink for Link<T> {
             Err(LinkError::Auth(text)) => return Err(LinkError::Auth(text)),
             Err(err) => tracing::warn!("TUI menu for {path} failed: {err}"),
         }
-        let output = self.send(Ask::get("/shellData".to_string()))?;
-        match serde_json::from_str::<serde_json::Value>(&output.body_text()) {
+        let mut asked = lock(&self.page_parameters).clone();
+        let mut output = self.send(Ask::get("/shellData".to_string()))?;
+        let mut data = serde_json::from_str::<serde_json::Value>(&output.body_text());
+        let follows = data.as_ref().is_ok_and(follows_page);
+        let now = lock(&self.page_parameters).clone();
+        if follows && now != asked {
+            // the screen's answer came meanwhile, and says what it is opened for
+            output = self.send(Ask::get("/shellData".to_string()))?;
+            data = serde_json::from_str(&output.body_text());
+            asked = now;
+        }
+        *lock(&self.shell_page) = follows.then_some(asked);
+        match data {
             Ok(data) => {
                 tui_values(&data, &mut shell);
                 let suite = suite_at(&data, path, &lock(&self.suite));
@@ -1175,6 +1192,7 @@ impl<T: Transport> ScreenLink for Link<T> {
     fn login(&self, username: &str, password: &str, code: &str) -> Result<(), LinkError> {
         // what a screen was opened for, and its suite, are of the user who had it open
         lock(&self.page_parameters).clear();
+        *lock(&self.shell_page) = None;
         lock(&self.suite).clear();
         self.transport.login(username, password, code)
     }
@@ -1716,6 +1734,12 @@ fn tui_values(data: &serde_json::Value, shell: &mut ShellInfo) {
     }
     shell.colors = string_map(tui.get("colors"));
     shell.keys = string_map(tui.get("keys"));
+}
+
+/// Whether an app of the shell data offers what follows the page parameters.
+fn follows_page(data: &serde_json::Value) -> bool {
+    let apps = data.get("apps").and_then(serde_json::Value::as_array);
+    apps.is_some_and(|apps| apps.iter().any(|app| app["followsPage"] == true))
 }
 
 /// The suite of the screen at `path`, as the browser settles it: its app's; for an app of every suite the one `kept`, where

@@ -528,9 +528,9 @@ shell posts it, so an app home's `recent-records` lists what the user opened in 
 `recent-records` draw as a section of links ([Qvt-Client](Qvt-Client.md), Home pins and recent records). The palette's
 Recent is the same list (`/apps/recentRecords`, the records the user may still see, newest first; at most 8 rows, each the
 record's title under its app's title, to its screen), asked as the palette opens once the answer is a minute old, in the
-background: the palette shows what it has and never waits, and an answer that comes while it is open is shown from its next
+background and anew for each suite: the palette shows what it has and never waits, and an answer that comes while it is open is shown from its next
 opening. A record shown goes first at once; the record of the screen shown is left out. With no answer yet, or an empty
-one, Recent is the screens the session went to.
+one, Recent is the screens of the suite the session went to.
 
 A form-list's first, second and last rows with a transition of their own (`transition-last-row`: an entry list's add row)
 are forms after the list, their fields on one line under the columns' titles, posting to that transition with the row's
@@ -567,7 +567,8 @@ A parent that renders as itself takes the menu items' `inPath` (`sri.getMenuItem
 that screen's path, when it is on the parent's screens below it, as a render of the whole path does: a screen that marks
 its current tab by `tab.inPath` (Product 360) marks it in the terminal too. What a screen's answer says it was opened for (its
 app root's [page parameters](Qvt-Client.md#page-parameters), in `X-Moqui-Page-Parameters`) is sent in the same header with what
-is asked from there, unless the request names it itself. The menus of the shell (the palette, F6's quick create, the go-to keys, the
+is asked from there, unless the request names it itself; the shell data is asked again for a screen of other values where what an app
+offers follows them. The menus of the shell (the palette, F6's quick create, the go-to keys, the
 tray and the counters) are those of the [suite](Qvt-Client.md#suites) of the app shown, whose name goes in `X-Moqui-Suite`. Internal
 links under `/qapps` use the terminal's `/apps` mount, a download reached by following a link included; explicitly
 opening a link in the browser preserves its browser address, as do external links. A form's or transition's own

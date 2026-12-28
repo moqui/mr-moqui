@@ -2386,6 +2386,7 @@ impl Session {
             .filter(|(location, _)| location.path == model.screen.path && location.parameters == parameters)
             .map(|(_, kept)| kept);
         let app_changed = app_root(&model.screen.path) != app_root(self.path());
+        let shell_changed = app_changed || model.shell_again;
         let path_changed = model.screen.path != self.path();
         // a code editor of the same screen keeps its cursor, scroll and undo; it starts over when its text is not its own
         // (another file), as Editor::of decides. Lanes whose step was just moved keep the highlight on it
@@ -2438,7 +2439,7 @@ impl Session {
             self.shown_text.clear();
             self.given_text.clear();
             self.collapsed.clear();
-            if app_changed && !self.path().is_empty() {
+            if shell_changed && !self.path().is_empty() {
                 let path = self.path().to_string();
                 self.request_shell(&path);
             }
@@ -2578,8 +2579,11 @@ impl Session {
         if self.drawer.is_none() {
             self.drawer = shell.drawer_open;
         }
-        if !shell.counts.is_empty() {
+        // another suite's shell has its own counts, none too; none for the same one is a count that failed
+        if !shell.counts.is_empty() || shell.suite != self.shell.suite {
             self.counts.clone_from(&shell.counts);
+        }
+        if !shell.counts.is_empty() {
             self.set_timer(Timer::Counts, Instant::now() + self.counts_every());
         }
         self.shell = shell;
