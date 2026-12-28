@@ -406,7 +406,9 @@ What a person reads there is set in the authorization data, not in a document. A
   page as a new document over no data: `calcOpenFile` takes it as `fileSource`, resolved as the viewer
   (`DocumentSources.js` `fileFor`), under the same bounds as an upload, and writes nothing. It opens under the current
   access when the viewer authors under that, else under the first they author under (`calcAccess` `fileAccess`). The opener
-  is offered to one who authors under any (`offer#FileOpener`).
+  is offered to one who authors under any (`offer#FileOpener`). The sheet of a file that Assist may not open itself (one of a
+  records drive, say) is refused to agents until its user saves it as a document, and the page tells Assist nothing of it
+  (`keptFromAgents`; [Attack surface](../security/Attack-Surface-Tools.md#monitor-dashboards-and-calcgrid-grants)).
 - **Save to Files** (`calcSaveFile`) writes any open sheet as an XLSX to a drive: a copy, beside the file it was opened from
   or in My files where the viewer may not write there, or a new version of that file. A new version is offered only for
   an XLSX read whole (nothing in `leftOut`, not `asValues`), on a drive that keeps versions, that the viewer may write;

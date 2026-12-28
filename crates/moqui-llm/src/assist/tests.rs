@@ -30,7 +30,8 @@ fn the_page_state_reads_leniently_and_drops_secrets() {
     let state = DrawerState::of(
         &json!({
             "path": "/qapps/system/Security/UserAccount/UserAccountList",
-            "parameters": {"username": "john", "page": 2, "apiKey": "sk-123", "nested": {"no": 1}},
+            "parameters": {"username": "john", "page": 2, "apiKey": "sk-123", "nested": {"no": 1},
+                "fileSource": "{\"kind\":\"drive\",\"driveId\":\"HR\",\"path\":\"Dismissals.xlsx\"}"},
             "title": "User Accounts",
             "forms": [
                 {"domId": "UserAccountList", "values": {"username": "john", "newPassword": "hunter2", "disabled": "N"},

@@ -699,6 +699,23 @@ fn data_sheets(body: &Json) -> Vec<DataSheet> {
 const OTHER_ACCESS: &str = "This document is over data that this access does not offer: only its authors change it";
 const OTHERS_DOCUMENT: &str = "This document belongs to someone else: under this access you change only your own";
 
+/// The refusal to an agent of a sheet opened from a file that Assist may not open.
+const KEPT_FILE: &str = "This sheet is not shared with AI: it was opened from a file that Assist may not open";
+
+/// Whether an agent makes this call: with a tool, in a screen open for it (`agent-apps` too), or in its run.
+fn agent_asks() -> bool {
+    moqui_core::screen::agent_render() || moqui_core::user::withhold::agent_at_work().is_some()
+}
+
+/// The room `id` that `user_id` has open, None when they have none: how every service here finds a room by its id. To an
+/// agent one that is kept from them ([`Room::kept_from_agents`]) is refused, whatever tool, transition or service asks.
+fn open_room(rooms: &Rooms, user_id: &str, id: &str) -> Result<Option<SharedRoom>, &'static str> {
+    match rooms.get(user_id, id) {
+        Some(room) if agent_asks() && moqui_lib::sync::lock(&room).kept_from_agents => Err(KEPT_FILE),
+        found => Ok(found),
+    }
+}
+
 const ROOM_GONE: &str = "ROOM_GONE: this document is no longer open on the server; open it again";
 
 /// The room of the call's `roomId`: one the caller has open, opened the way the call is made (the same profile, or
@@ -711,7 +728,14 @@ fn room_of(parameters: &BTreeMap<String, Value>, access: &Access, facade: &Entit
     let for_agent = for_agent();
     let rooms = ExecutionContext::with_current(|ec| Rooms::of(ec.factory()))?;
     let id = text(parameters, "roomId");
-    let room = rooms.get(&user_id, &id).and_then(|room| {
+    let found = match open_room(&rooms, &user_id, &id) {
+        Ok(found) => found,
+        Err(reason) => {
+            add_error(reason);
+            return None;
+        }
+    };
+    let room = found.and_then(|room| {
         if let Err(err) = crate::room::mend(&room) {
             tracing::error!(room = %id, error = %err, "A CalcGrid room is closed: its workbook does not load");
             rooms.drop_room(&id);
@@ -898,6 +922,8 @@ fn room_out(facade: &EntityFacade, room: &Room, user_id: &str) -> BTreeMap<Strin
         "members".to_string(),
         Value::I64(i64::try_from(room.member_ids().len()).unwrap_or(0)),
     );
+    // the page then tells Assist nothing of the sheet
+    out.insert("keptFromAgents".to_string(), Value::Bool(room.kept_from_agents));
     out.insert("title".to_string(), Value::string(&room.title));
     out.insert(
         "definitionId".to_string(),
@@ -1138,6 +1164,8 @@ fn open_document_with(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         user_id: user_id.clone(),
         shared,
         profile_id: access.profile_id(),
+        // a saved document is under its own readers
+        kept_from_agents: definition_id.is_empty() && text(parameters, "keptFromAgents") == "true",
         definition_id: Some(definition_id).filter(|id| !id.is_empty()),
         version,
         title,
@@ -1418,6 +1446,8 @@ fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     };
     room.definition_id = Some(id.clone());
     room.version = version;
+    // what its person put in the document is its readers' from now on, as a file written from the sheet is
+    room.kept_from_agents = false;
     room.title = title.clone();
     let (scratch_id, sheets) = (room.id.clone(), room.data_sheets.clone());
     drop(room);
@@ -1566,6 +1596,9 @@ fn close_calc_document(parameters: &BTreeMap<String, Value>, _facade: &EntityFac
     // a scratch room's edits are lost with it, so a tool that changes the document does not close it either
     fence::check_effect(fence::Effect::Live, &format!("roomId {room_id}"))?;
     if let Some(rooms) = ExecutionContext::with_current(|ec| Rooms::of(ec.factory())) {
+        if let Err(reason) = open_room(&rooms, &user_id, &room_id) {
+            return refused(reason);
+        }
         rooms.close(&user_id, &room_id);
     }
     Ok(BTreeMap::new())
@@ -1900,7 +1933,11 @@ fn get_calc_room(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -
     let room_id = text(parameters, "roomId");
     let found = ExecutionContext::with_current(|ec| Rooms::of(ec.factory()))
         .filter(|rooms| rooms.has_member(&user_id(), &room_id))
-        .and_then(|rooms| rooms.get(&user_id(), &room_id));
+        .map_or(Ok(None), |rooms| open_room(&rooms, &user_id(), &room_id));
+    let found = match found {
+        Ok(found) => found,
+        Err(reason) => return refused(reason),
+    };
     let mut out = BTreeMap::new();
     out.insert("isOpen".to_string(), Value::Bool(false));
     let Some(room) = found else {
@@ -2038,7 +2075,7 @@ fn get_calc_frame(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -
             let Some(room) = opened
                 .get("roomId")
                 .and_then(Value::as_str)
-                .and_then(|id| rooms.get(&user_id, id))
+                .and_then(|id| open_room(&rooms, &user_id, id).ok().flatten())
             else {
                 return Ok(BTreeMap::new());
             };

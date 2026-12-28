@@ -136,6 +136,8 @@ test("the view's own user's other tab is named as theirs, in its chip and in wha
         { roomId: "d1", documentId: "goods", sheetTitle: "Goods", selectedRange: "Summary!B2:D7", unsavedEdits: 2 });
     assert.equal(calc.shownState({ roomId: "r1" }, cells, null).unsavedEdits, "never saved");
     assert.deepEqual(calc.shownState(null, cells, null), {});
+    // the sheet of a file that Assist may not open: neither its title nor its sheets' names
+    assert.deepEqual(calc.shownState({ roomId: "r1", title: "Dismissals", keptFromAgents: true }, cells, { name: "Names" }), {});
     // their outline is drawn as another's is
     assert.equal(calc.peerCells([Object.assign({ sheet: 0, area: { row: 2, column: 2 } }, own)], 0).get("2:2"), calc.peerColor(0));
 });

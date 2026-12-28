@@ -40,6 +40,10 @@
             <parameter name="workbookLocation"/>
             <parameter name="workbookBytes" type="byte[]"><description>An uploaded workbook's bytes (Dashboards CalcGrid calcUpload).</description></parameter>
             <parameter name="workbookName"><description>The uploaded workbook's file name, its title when none is given.</description></parameter>
+            <parameter name="keptFromAgents" type="Boolean" default="false"><description>Internal, for the script that read the
+                file, and never a parameter of a request: Assist may not open the file (DocumentSources.js fileFor
+                assistRules), so no agent is given the room, until its person saves it as a document. Nothing takes it
+                back.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="roomId"/>
@@ -64,6 +68,8 @@
             <parameter name="canUndo" type="Boolean"/>
             <parameter name="canRedo" type="Boolean"/>
             <parameter name="functions" type="List"><description>The function names a formula being typed completes to.</description></parameter>
+            <parameter name="keptFromAgents" type="Boolean"><description>The sheet is of a file that Assist may not open: each of
+                these services refuses it to an agent, and the page tells Assist nothing of it.</description></parameter>
             <parameter name="asValues" type="Boolean"><description>Of a workbook file: it was read as its values, with its formulas
                 typed over them and no style (an xlsb, an ods, an xlsx the engine does not take).</description></parameter>
             <parameter name="leftOut" type="List"><description>Of a workbook file: the names of the sheets that could not be read.</description></parameter>
@@ -117,6 +123,7 @@
             <parameter name="maxDataRows" type="Long"/>
             <parameter name="canUndo" type="Boolean"/>
             <parameter name="canRedo" type="Boolean"/>
+            <parameter name="keptFromAgents" type="Boolean"/>
         </out-parameters>
     </service>
     <!-- hemp: framework:process/CoEditWorkbook -->
@@ -256,6 +263,7 @@
             <parameter name="maxDataRows" type="Long"/>
             <parameter name="canUndo" type="Boolean"/>
             <parameter name="canRedo" type="Boolean"/>
+            <parameter name="keptFromAgents" type="Boolean"/>
             <parameter name="changed" type="List"><description>When the edits changed values only (input, paste, clear,
                 fill), the areas they and the evaluation changed, each a map of sheet, row, column, width and height: a
                 view reads those cells again and keeps the rest. Absent when anything may have changed.</description></parameter>
@@ -364,6 +372,7 @@
             <parameter name="maxDataRows" type="Long"/>
             <parameter name="canUndo" type="Boolean"/>
             <parameter name="canRedo" type="Boolean"/>
+            <parameter name="keptFromAgents" type="Boolean"/>
             <parameter name="functions" type="List"/>
         </out-parameters>
     </service>
@@ -389,6 +398,7 @@
             <parameter name="maxDataRows" type="Long"/>
             <parameter name="canUndo" type="Boolean"/>
             <parameter name="canRedo" type="Boolean"/>
+            <parameter name="keptFromAgents" type="Boolean"/>
         </out-parameters>
     </service>
     <service verb="get" noun="CalcScope" type="rust" location="moqui_calc::service::get_calc_scope" transaction="ignore">

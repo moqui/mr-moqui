@@ -89,7 +89,8 @@ password widgets.
 
 - `path` is the screen path; `/qapps/…` is read as `/apps/…` (the screen sessions' tree), and one that is not a plain
   path from the root (a scheme, a host, `..`, `//`, a backslash, a control character) is no path. Parameters are
-  flat strings (at most 50). `forms` are the registered `m-form`s of the page and its open dialogs, by the qvt
+  flat strings (at most 50), without `fileSource`: it names the file a page was opened with
+  ([Openers of a file](../ui/Qvt-Client.md#openers-of-a-file)), which may be one that Assist may not open. `forms` are the registered `m-form`s of the page and its open dialogs, by the qvt
   `domId`, with the values the user changed (`moqui.fieldChanged`) and their names in `dirty` (at most 20 forms of
   100 values of 4000 characters); `dialogs` are the open container dialogs' ids.
 - The sync-in (below) takes `path`, `parameters`, the dirty values and `dialogs`. The tail of the message (plan 7.1)
@@ -859,7 +860,10 @@ Tools › Data › Grid) Assist has three tools, defined in `Dashboards/CalcGrid
   it cannot.
 - **What a sheet may not tell.** A sheet with a data sheet whose entity has an [opted-out](#ai-opt-out) field, or one over
   SQL, is refused whole to an agent, its panels on a dashboard too: a formula beside it may hold the value. One over a search
-  dataset is not looked at so: a DataDocument that indexes such a text gives it to a sheet as it does to `search`.
+  dataset is not looked at so: a DataDocument that indexes such a text gives it to a sheet as it does to `search`. So is a
+  sheet its user opened from a file that Assist may not open itself (of a records drive, a mirror or a folder of the server, or
+  an attachment of a page of a room hidden from agents): the page tells Assist nothing of it, and offers no Ask Assist. Saved
+  as a document or to Files it is under the readers of what was saved, and Assist's rules for that.
 
 On the rows of Tools › Data › Grid, for administrators (`Tools/Data/Grid.xml`, `tools/template/GridTools.js`):
 

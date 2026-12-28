@@ -100,7 +100,8 @@ feature("fileFor places a file for the person who may download it, with no Assis
                 {kind: "location", location: ROOT + "/quote.txt"}, {kind: "constructor"}, {kind: "statement", driveId: DRIVE, path: key.path},
                 {kind: "mail", store: "email", attachmentId: "NONE"}, {kind: "wiki", wikiPageId: "NONE", attachment: "a.txt"},
                 {kind: "wiki", wikiPageId: "NONE"}, "{", "[]", "null", "", null)
-            const mine = {person: personFiles(records), assist: read(records), agent: agentFiles(records, key), program: programFiles(records, key)}
+            const rules = personFiles([records, {assistRules: true}], [key, {assistRules: true, infoOnly: true}], [key, {assistRules: true, maxBytes: 4}])
+            const mine = {rules, person: personFiles(records), assist: read(records), agent: agentFiles(records, key), program: programFiles(records, key)}
             ec.user.internalLoginUser(PLAIN)
             const plain = {person: personFiles(key, records), assist: read(key), agent: agentFiles(key), program: programFiles(key)}
             ec.user.logoutUser()
@@ -130,6 +131,8 @@ feature("fileFor places a file for the person who may download it, with no Assis
         refusedAs(mine.agent[0]) && mine.agent[0].message == GONE
         mine.agent[1].location == ROOT + "/quote.txt"
         mine.program == mine.agent
+        // a person's screen may ask what Assist would be told: refused, had, and only too large
+        refusedAs(mine.rules[0]) && mine.rules[1].fileName == "quote.txt" && refusedAs(mine.rules[2], "limit")
         // a person without AgentUse has the shared file, which their agent run and Assist have not; the records drive is not theirs
         plain.person[0].fileName == "quote.txt" && !plain.person[0].canWrite
         plain.assist.reasonCode == "unavailable" && refusedAs(plain.agent[0]) && refusedAs(plain.program[0])

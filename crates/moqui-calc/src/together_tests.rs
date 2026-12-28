@@ -35,6 +35,7 @@ fn scope_room(rooms: &Rooms, user: &str, scope: &str, rows: SheetRows) -> Shared
     rooms
         .open(Opening {
             user_id: user.to_string(),
+            kept_from_agents: false,
             shared: Some((crate::room::document_room_id("doc-1", Some("sales"), scope), 0)),
             profile_id: Some("sales".to_string()),
             definition_id: Some("doc-1".to_string()),
@@ -508,6 +509,7 @@ fn a_room_opened_after_a_save_follows_rule_edits_and_their_undo_by_its_own_ids()
     let north = rooms
         .open(Opening {
             user_id: "nina".to_string(),
+            kept_from_agents: false,
             shared: Some((
                 crate::room::document_room_id("doc-1", Some("sales"), "north"),
                 saved_seq,
