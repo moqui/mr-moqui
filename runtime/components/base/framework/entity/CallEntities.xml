@@ -45,7 +45,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="video" type="text-indicator"/>
         <field name="quiet" type="text-indicator"><description>Y: the call of a room that began by someone walking in
             (start#Call quiet): nobody was rung, and the room's kept transcript (keepCallTranscript) does not start by
-            itself</description></field>
+            itself. No more once somebody calls the room (start#Call without quiet)</description></field>
         <field name="startedByUserId" type="id"/>
         <field name="idempotencyKey" type="text-medium"><description>The starter's key for start#Call, so a repeated
             request answers the same call</description></field>

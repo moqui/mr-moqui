@@ -87,7 +87,17 @@ are not there see that it goes on. The call is the room's own, with everything a
   unread. Where a call goes on in the room already the answer is that one (`callActive`, no leg): join it with `join#Call`.
   The room's row is locked meanwhile, so of two who walk in at once one starts it and the other is told of it. A direct room
   has no quiet call (`notAllowed`). The last person in it may leave between the two answers: `join#Call` is then refused
-  `callEnded`, and the page starts quietly again.
+  `callEnded`, and the page starts quietly again. It is quiet and not secret: the room has its line that a call began and
+  ended, with who began it, and each person who was in it has it in their call history, with their times, as of any call.
+- **Calling the others to it.** `start#Call` without `quiet`, for a room whose quiet call goes on, is the room's ordinary
+  call: it rings the members who are not in it, once, puts the caller into it, and the call is quiet no more (`quiet` is
+  null, the agents asked to the room's calls join). Who is in it already is answered `callActive`.
+- **Rooms whose calls are for members alone.** With `ChatRoom.callMembersOnly` = Y nobody comes into the room's call but its
+  current members: nobody else is added or merged into it (`notAllowed`), no call link is made for the room, a link made
+  before has a meeting of its own, and a participant who is no member of the room any more sees the call no longer. It is for a room whose
+  members are kept by a rule of its own.
+- **Its name.** A call's view has `roomName`, the name of its chat room, for a user who is a member of it; null in a direct or
+  a phone call and for everybody else, such as a guest or somebody added from outside the room.
 - **One call.** Those who walk in, those who join on the call page and the guests of the room's call links are in one call: a
   link of the room leads into the call that goes on there, whoever began it ([Guests by link](#guests-by-link)).
 - **What does not start by itself.** `CallSession.quiet` stays with the call: a room that keeps transcripts

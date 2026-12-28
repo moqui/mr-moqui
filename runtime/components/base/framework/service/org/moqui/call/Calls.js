@@ -452,7 +452,7 @@ function pushState(session, action, extra) {
 
 /** The actions of pushState after which as many people are in the call as before: the room is told nothing. */
 const COUNT_KEPT = new Set(['shareMode', 'rekey', 'tab', 'held', 'resumed', 'relayed', 'moving', 'legMoved', 'screenLeg', 'screenEnded',
-  'presenterLeft', 'guestWaiting', 'denied', 'declined', 'timedOut'])
+  'presenterLeft', 'guestWaiting', 'called', 'denied', 'declined', 'timedOut'])
 
 /**
  * The members of a call's room hear that it began or ended, or how many are in it now (publish#RoomCall, which has
@@ -1278,6 +1278,8 @@ function start(p) {
   if (chatRoomId) {
     const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId).call()
     if (!access?.canPost) return refuse('notFound', 'Chat room not found')
+    const called = quiet ? null : callQuietRoom(p, chatRoomId, me)
+    if (called) return called
     // the room's row is locked until this commits: of two who start its call at once, the second finds the first's
     const room = find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).forUpdate(true).one()
     const isDirect = room.roomTypeEnumId === 'CrtDirect'
@@ -1364,6 +1366,45 @@ function start(p) {
   tellRoom(chatRoomId)
   updatePresence([me])
   return { callSessionId: session.callSessionId, callLegId: myLeg.callLegId, call: view(session, me) }
+}
+
+/**
+ * An ordinary start in a room whose call began quietly: it is a call from now on, as if it began so. Those who are in the room and not in
+ * the call are rung, once in its time, the caller is in it at once, and a room that keeps transcripts keeps one from here. It goes on
+ * with its host. Null where nobody only walked in, and start goes on. The call is locked and never the room's row before it, as
+ * whoever ends a call holds the call and then the room (append#Event).
+ */
+function callQuietRoom(p, chatRoomId, me) {
+  const going = roomSession(chatRoomId)
+  if (going?.quiet !== 'Y') return null
+  const session = lockSession(going.callSessionId)
+  if (session.statusId === 'CssEnded' || session.quiet !== 'Y' || !canSee(session, me)) return null
+  // start says why it does not take the place of an encrypted one
+  if (!isE2ee(session) && (truthy(p.requireE2ee) || roomRequiresE2ee(chatRoomId))) return null
+  const isIn = isInCall(session, me)
+  const joined = isIn ? null : join({ callSessionId: session.callSessionId, tab: p.tab, cryptoDeviceId: p.cryptoDeviceId || null,
+    scriptTransform: p.scriptTransform != null ? p.scriptTransform : null, deferDevice: true })
+  if (joined && !joined.callLegId) return joined
+  const now = ec.user.nowTimestamp
+  const known = new Map(participantsOf(session.callSessionId).filter((x) => x.userId).map((x) => [x.userId, x]))
+  const open = new Set(legsOf(session.callSessionId).filter((leg) => OPEN_LEG.includes(leg.statusId)).map((leg) => leg.callParticipantId))
+  // not who is in it, nor one the host removed
+  const absent = (userId) => userId !== me && !(known.has(userId) &&
+    (open.has(known.get(userId).callParticipantId) || (known.get(userId).admissionStatusId === 'CasRevoked' && !known.get(userId).leftRoomDate)))
+  const members = rows('moqui.chat.ChatRoomMember', { chatRoomId }).filter((m) => m.userId && !m.leftDate && absent(m.userId))
+  const invitees = withoutBlockers(members.filter((m) => m.roleEnumId !== 'CmrAgent').map((m) => m.userId), me, null).slice(0, MAX_INVITEES)
+  for (const userId of invitees) {
+    makeLeg(session, known.get(userId) || makeParticipant(session, userId, 'CprMember', 'CasInvited'), 'ClsOffered')
+    if (!one(USER_LOG, { callSessionId: session.callSessionId, userId })) setLog(session.callSessionId, userId, { roleEnumId: 'CurCallee', logDate: now })
+  }
+  session.setFields({ quiet: null, ringExpireDate: new Date(nowMs() + ringSeconds() * 1000) }, true, null, null)
+  bump(session)
+  session.update()
+  pushState(session, 'called', { calledBy: me })
+  ring(session, invitees, me)
+  offerAgents(session, members.filter((m) => m.roleEnumId === 'CmrAgent').map((m) => m.userId), me)
+  // in it already with another tab, they come into it with this one as into any call that goes on
+  return Object.assign({ callSessionId: session.callSessionId, call: view(session, me) }, isIn ? { reasonCode: 'callActive' } : { callLegId: joined.callLegId })
 }
 
 /** Rings the invitees' tabs, and their devices by Web Push (expiring with the ring). */

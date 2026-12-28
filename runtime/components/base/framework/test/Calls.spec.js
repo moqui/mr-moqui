@@ -921,6 +921,58 @@ feature("only the call of a group room starts quietly, by one who may join it", 
     }
 })
 
+feature("who calls a room in which others only walked in rings those who are not there, once, and is in that call: it is an ordinary one from then on", {
+    when() {
+        const agent = "CALLS_SPEC_AGENT"
+        const chatRoomId = roomOf(A, "Calls spec called", [B, C, D, agent])
+        sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId, userId: agent}).updateAll({roleEnumId: "CmrAgent"}))
+        const {callSessionId, callLegId} = as(A, "start#Call", {chatRoomId, quiet: true})
+        // D was in it, and the host removed them: they hear nothing of it
+        const d = as(D, "join#Call", {callSessionId}).call.participants.find(p => p.userId === D)
+        as(A, "remove#Participant", {callSessionId, callParticipantId: d.callParticipantId})
+        const rung = () => [A, B, C, D, agent].filter(id => pushedTo(id).some(m => m.kind === "call" && m.action === "ring"))
+        const out = withCapture(() => {
+            const called = as(B, "start#Call", {chatRoomId, video: false, tab: "a3f20b11c9d8"})
+            const first = rung()
+            capture.clear()
+            // a second start finds a call that rings already
+            const again = as(C, "start#Call", {chatRoomId})
+            return {called, first, again, second: rung()}
+        })
+        const answered = as(C, "answer#Call", {callSessionId})
+        const kept = session(callSessionId).quiet
+        const inIt = answered.call.participants.filter(p => p.inCall).map(p => p.userId).sort()
+        const roles = answered.call.participants.filter(p => p.role === "host").map(p => p.userId)
+        as(A, "end#Call", {callSessionId})
+        // the one who sits in it calls the others in, and is in it as before
+        const next = as(A, "start#Call", {chatRoomId, quiet: true}).callSessionId
+        const byHost = withCapture(() => {
+            const {reasonCode, callLegId: leg} = as(A, "start#Call", {chatRoomId})
+            return {reasonCode, leg: leg || null, rung: rung(), legs: legs(next).filter(l => l.statusId === "ClsAnswered").length}
+        })
+        const ringing = legs(next).filter(l => l.statusId === "ClsOffered")
+        age(LEG, {callSessionId: next, statusId: "ClsOffered"}, "offeredDate", 3600000)
+        const late = as(C, "count#MissedCalls").missedCount
+        expire()
+        const missed = as(C, "count#MissedCalls").missedCount - late
+        as(A, "end#Call", {callSessionId: next})
+        return Object.assign(out, {callSessionId, callLegId, kept, inIt, roles, byHost, ringing: ringing.length, missed})
+    },
+    then({callSessionId, called, first, again, second, kept, inIt, roles, byHost, ringing, missed}) {
+        called.callSessionId == callSessionId && !!called.callLegId && !called.reasonCode
+        called.call.participants.filter(p => p.ringing).map(p => p.userId) == [C]
+        first == [C]
+        again.reasonCode == "callActive" && !again.callLegId
+        second == []
+        kept == null
+        inIt == [A, B, C]
+        roles == [A]
+        byHost == {reasonCode: "callActive", leg: null, rung: [B, C, D], legs: 1}
+        ringing == 3
+        missed == 1
+    }
+})
+
 feature("a room's call is told to those who may join it, asked for and pushed, and to nobody else", {
     when() {
         const GROUP = "CALLS_SPEC_EXTERNAL", outside = "CALLS_SPEC_OUTSIDE"
