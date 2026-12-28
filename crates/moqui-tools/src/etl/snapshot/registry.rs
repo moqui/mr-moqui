@@ -176,7 +176,7 @@ pub static SETS: [SetDef; 45] = [
     ),
     set(
         "java-copy",
-        "java-copy-5",
+        "java-copy-6",
         "the tables that kept their shape (parties, products, accounts, facilities, users, types and the rest) under \
          their Java keys, before every set that names them",
         |i| Ok(copy::early(i.target, i.target, i.crypt).into()),
@@ -464,7 +464,7 @@ pub static SETS: [SetDef; 45] = [
         options: &[SetOption::KeyMaps],
         ..set(
             "java-copy-late",
-            "java-copy-late-5",
+            "java-copy-late-6",
             "the copied tables that are detail of the records of the sets above, and the references java-copy left \
              to them in the rows its journal (in --key-maps) says it wrote",
             |i| {
@@ -477,7 +477,7 @@ pub static SETS: [SetDef; 45] = [
         options: &[SetOption::KeyMaps],
         ..set(
             "java-audit",
-            "java-audit-2",
+            "java-audit-3",
             "the audit log of every other record, after all the sets above",
             |i| {
                 let key_maps = i

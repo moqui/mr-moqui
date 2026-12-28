@@ -79,7 +79,7 @@ function dayKey(value) {
     return millis == null ? "" : ec.l10n.format(new Date(millis), "yyyy-MM-dd")
 }
 // A time's day to read, d MMM yyyy in the session's zone; "" for null and what is not a time. Timestamps only: a date
-// field is calendarDateText.
+// field is calendarDayText.
 function dayText(value) {
     const millis = toMillis(value)
     return millis == null ? "" : ec.l10n.format(new Date(millis), "d MMM yyyy")
@@ -98,6 +98,11 @@ function calendarDateText(value) {
         String(date.getUTCMonth() + 1).padStart(2, "0"),
         String(date.getUTCDate()).padStart(2, "0")
     ].join("-")
+}
+// A date field's own day to read, d MMM yyyy, in any session zone; "" for null; a value that is not a time throws.
+function calendarDayText(value) {
+    const day = calendarDateText(value)
+    return day ? ec.l10n.format(day, "d MMM yyyy") : ""
 }
 // The day count since 1970-01-01 of a yyyy-MM-dd day; null for anything else.
 function dayNumber(key) {
@@ -300,6 +305,7 @@ function maskedAddresses(addresses) {
     dayKey,
     dayText,
     calendarDateText,
+    calendarDayText,
     dayNumber,
     active,
     rowInEffect,

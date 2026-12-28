@@ -551,6 +551,46 @@ fn a_later_pass_fills_only_what_the_first_copy_wrote_by_its_journal() {
     assert!(refused.unwrap_err().to_string().contains("--key-maps"));
 }
 
+/// Java has no such table: a target entity with a calendar day, which none of the framework's copied ones has.
+static DAY: [copy::Copied; 1] = [copy::c(
+    "comms_schedule_rule",
+    "moqui.call.CommsScheduleRule",
+    "comms_schedule_id rule_seq_id",
+)];
+
+#[test]
+fn a_time_java_kept_for_a_calendar_day_is_the_day_it_was_in_the_source_zone() {
+    let facade = moqui_core::testing::open();
+    // the start of the last day of 2026 where the company is, on each side of UTC
+    for (zone, at) in [
+        ("Pacific/Auckland", "2026-12-30T11:00:00Z"),
+        ("America/Los_Angeles", "2026-12-31T08:00:00Z"),
+    ] {
+        let table = shared::table(
+            "comms_schedule_rule",
+            "comms_schedule_id rule_seq_id",
+            "on_day thru_day",
+        );
+        let mut row = named(&table, "comms_schedule_id=S rule_seq_id=01");
+        row.insert("on_day".into(), Value::Timestamp(at.parse().unwrap()));
+        row.insert("thru_day".into(), Value::Null);
+        let set = Set {
+            snapshot: "frozen".into(),
+            revision: "java-copy-own".into(),
+            mappings: copy::mappings(&DAY),
+        };
+        let mut mapper = copy::mapper(&facade, &NOTHING, None, None, &DAY);
+        let file = File::new();
+        let mut j = file.open(&set, "own", true);
+        let mut target = Filled::default();
+        let mut source = MemorySource::new(vec![(table, vec![row])]).in_zone(zone);
+        run(&set, &mut source, &mut j, &mut mapper, &mut target, 8, |_| Ok(())).unwrap();
+        let written = target.rows.values().next().unwrap();
+        assert_eq!(written["onDay"], Value::Date(jiff::civil::date(2026, 12, 31)), "{zone}");
+        assert!(written["thruDay"].is_null());
+    }
+}
+
 #[test]
 fn a_secret_the_target_keeps_plain_a_changed_key_and_a_missing_entity_each_fail_their_rows() {
     let facade = moqui_core::testing::open();
