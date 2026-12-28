@@ -1077,7 +1077,7 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
         if !libraries.is_empty() {
             web::add_header("X-Moqui-Libraries", libraries.join(","));
         }
-        record_history(job, &state);
+        record_history(factory, job, &state);
         return Ok(());
     }
     if reads_only {
@@ -1121,7 +1121,7 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
             super::qvue_bundle::answer_render(&state, job.request);
         }
     }
-    record_history(job, &state);
+    record_history(factory, job, &state);
     Ok(())
 }
 
@@ -1279,8 +1279,9 @@ fn is_public_island(state: &RenderState) -> bool {
 
 /// A screen the user got goes on the screen history, newest first, with its query, as Java's `saveScreenHistory`: not a
 /// standalone screen, one that says `history="false"`, a fragment asked for with a negative `lastStandalone`, the rows of
-/// a list's view, or a render with no socket. A qvt screen the `/qapps` shell loads counts, as Java counted the vapps fetches.
-fn record_history(job: &Job<'_>, state: &RenderState) {
+/// a list's view, or a render with no socket. A qvt screen the `/qapps` shell loads counts, as Java counted the vapps fetches, and
+/// the shell's page at the address of a screen that says so is that screen's.
+fn record_history(factory: &ExecutionContextFactory, job: &Job<'_>, state: &RenderState) {
     let target = &state.url_info.target_screen;
     if !(job.enforce_request_checks || job.history)
         || !job.method.eq_ignore_ascii_case("get")
@@ -1309,6 +1310,9 @@ fn record_history(job: &Job<'_>, state: &RenderState) {
     ]
     .contains(&first)
     {
+        return;
+    }
+    if first == "qapps" && ScreenUrlInfo::parse_page(factory, job.root, &path).is_ok_and(|shown| !shown.target_screen.history) {
         return;
     }
     let query: Vec<(String, String)> = job

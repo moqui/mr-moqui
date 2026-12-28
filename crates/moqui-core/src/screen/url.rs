@@ -99,6 +99,20 @@ impl ScreenUrlInfo {
         Ok(info)
     }
 
+    /// Resolve the path of a page as a browser has it: a `/qapps` path is the page the shell shows, the same path under `/apps`.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`ScreenUrlInfo::parse`].
+    pub(super) fn parse_page(factory: &ExecutionContextFactory, root: &str, path: &str) -> Result<Arc<Self>, Error> {
+        match path.strip_prefix("/qapps") {
+            Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+                Self::parse(factory, root, &format!("/apps{rest}"), 0)
+            }
+            _ => Self::parse(factory, root, path, 0),
+        }
+    }
+
     /// Resolve already-split path names. A reusable walk is shared from the cache, not copied.
     ///
     /// # Errors
