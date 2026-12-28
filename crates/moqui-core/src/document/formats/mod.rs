@@ -35,6 +35,10 @@ pub(super) const UNNAMED: &str = "content.txt";
 #[cfg(feature = "xlsx")]
 pub(super) fn check_package(bytes: &[u8], doc: &mut Document) -> Result {
     let mut zip = archive::open(bytes, doc)?;
+    // a list of parts that does not read is no reason to refuse a workbook that does
+    if doc.format == "ods" && office::check_manifest(&mut zip, doc) == Err("encrypted") {
+        return Err("encrypted");
+    }
     // The streaming spreadsheet reader skips an empty cell, including a formula without
     // a saved result. Notice these before making claims about a search across sheets.
     if !doc.info && matches!(doc.format.as_str(), "xlsx" | "xlsm") {
