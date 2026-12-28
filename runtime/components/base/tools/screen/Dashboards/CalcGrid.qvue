@@ -447,9 +447,10 @@ module.exports = {
                 this.busy = false;
                 if (!out || !out.definitionId) return;
                 this.saveOpen = false;
-                // a new document's room is its room for the scope now, under the id the save answers
+                // a new document's room is its room for the scope now, under the id and at the edit the save answers
                 this.room = Object.assign({}, this.room, { definitionId: out.definitionId, version: out.version, title: out.title,
-                    roomId: out.roomId || this.room.roomId, shared: true, unsaved: 0, keptFromAgents: false });
+                    roomId: out.roomId || this.room.roomId, shared: true, seq: out.seq, unsaved: 0,
+                    keptFromAgents: false });
                 this.opened = { definitionId: out.definitionId };
                 this.loadDocuments().then(() => { this.documentId = out.definitionId; });
                 moqui.notifyMessages('Document saved');

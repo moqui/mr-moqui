@@ -148,6 +148,8 @@
             <parameter name="version" type="Long"/>
             <parameter name="title"/>
             <parameter name="roomId"><description>The room's id now: a scratch room saved is the new document's room for the saver's scope.</description></parameter>
+            <parameter name="seq" type="Long"><description>The last edit the room holds: of the document's log, which does not go on
+                with the numbers of the scratch room.</description></parameter>
         </out-parameters>
     </service>
     <service verb="export" noun="CalcDocument" type="rust" location="moqui_calc::service::export_calc_document" transaction="ignore">

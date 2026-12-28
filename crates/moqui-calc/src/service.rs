@@ -1361,7 +1361,9 @@ fn write_document(
 /// `save#CalcDocument`: the room's document saved as a report definition of type `calcgrid`. A saved document's room
 /// saves that document, under its edit log's lock, at the version the log last saved. A scratch room saves a new one
 /// under `definitionId` (or an id made from the title), and becomes the new document's room for the saver's scope
-/// (`roomId` is its new id). It is shared as it is stored, unless a `userGroupId` or `makePrivate` says otherwise.
+/// (`roomId` is its new id, `seq` the edit of the document's log it is at, which does not go on from the scratch room's
+/// own: a view that kept that number would pass over the others' first edits). It is shared as it is stored, unless a
+/// `userGroupId` or `makePrivate` says otherwise.
 fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     let Some(access) = Access::of(parameters, facade) else {
         return Ok(BTreeMap::new());
@@ -1392,12 +1394,13 @@ fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     let title = Some(text(parameters, "title"))
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| room.title.clone());
-    let out = |id: &str, version: Option<i64>, title: &str, room_id: &str| {
+    let out = |id: &str, version: Option<i64>, title: &str, room_id: &str, seq: i64| {
         let mut out = BTreeMap::new();
         out.insert("definitionId".to_string(), Value::string(id));
         out.insert("version".to_string(), version.map_or(Value::Null, Value::I64));
         out.insert("title".to_string(), Value::string(title));
         out.insert("roomId".to_string(), Value::string(room_id));
+        out.insert("seq".to_string(), Value::I64(seq));
         out
     };
     if room.shared {
@@ -1412,7 +1415,7 @@ fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         return match saved {
             Ok(version) => {
                 room.title = title.clone();
-                Ok(out(&id, version, &title, &room.id))
+                Ok(out(&id, version, &title, &room.id, room.seq))
             }
             Err(err) => {
                 if err.message().contains(REOPEN) {
@@ -1449,7 +1452,7 @@ fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     // what its person put in the document is its readers' from now on, as a file written from the sheet is
     room.kept_from_agents = false;
     room.title = title.clone();
-    let (scratch_id, sheets) = (room.id.clone(), room.data_sheets.clone());
+    let (scratch_id, scratch_seq, sheets) = (room.id.clone(), room.seq, room.data_sheets.clone());
     drop(room);
     rooms.set_document(&scratch_id, &id);
     // the room is now the document's for the saver's scope, at the start of its log (one of a document saved over
@@ -1458,7 +1461,7 @@ fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         Ok(seq) => seq,
         Err(err) => {
             tracing::warn!(document = %id, error = %err, "A saved CalcGrid document's log did not begin; its room stays its saver's");
-            return Ok(out(&id, version, &title, &scratch_id));
+            return Ok(out(&id, version, &title, &scratch_id, scratch_seq));
         }
     };
     // its rows, read when it was opened, are read again in that scope first, so the readers of the scope who join it
@@ -1468,12 +1471,12 @@ fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         .and_then(|rows| moqui_lib::sync::lock(&shared_room).refresh(rows));
     if let Err(err) = refreshed {
         tracing::warn!(document = %id, error = %err, "A saved CalcGrid document's rows were not read again; its room stays its saver's");
-        return Ok(out(&id, version, &title, &scratch_id));
+        return Ok(out(&id, version, &title, &scratch_id, scratch_seq));
     }
     let scope = crate::scope::fingerprint(facade, &sheets, &access);
     let shared_id = crate::room::document_room_id(&id, access.profile_id().as_deref(), &scope);
     rooms.make_shared(&scratch_id, &shared_id, seq);
-    Ok(out(&id, version, &title, &shared_id))
+    Ok(out(&id, version, &title, &shared_id, seq))
 }
 
 /// `get#CalcState`: the room's state as `open#CalcDocument` answers it, brought up to its document's log: what a view

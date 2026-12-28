@@ -459,6 +459,8 @@ feature("a saved document is edited together: one room, edits in its log as type
         !saved.json.errors
         String(roomId).startsWith("d")
         roomId != opened.json.roomId
+        // the document's log begins on its own, and the view that saved is told where: it had edit 1 of its scratch room
+        saved.json.seq === 0
         !edited.json.errors
         edited.json.shared === true
         edited.json.seq == 1
