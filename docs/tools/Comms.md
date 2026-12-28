@@ -107,7 +107,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   remuxed in process during the upload, never re-encoded, and Ogg Opus (Firefox's default) is kept; Safari's MP4 (AAC) is
   converted by the media helper's `voice-ogg` after the upload (the message plays it as it came until then), and stays
   as it came without a helper. A recording over 15 minutes is kept as an ordinary sound. `transcribe#VoiceNote` reads
-  the Ogg Opus as before. **Sounds and videos** in a room
+  the Ogg Opus as before; a forwarded note is still that of who recorded it. **Sounds and videos** in a room
   that is not encrypted get their media after the upload: a sound its length and waveform (a WAV's or Ogg Opus file's
   read in process, any other's from the helper), a video its length, size and a poster (a JPEG beside it, shown with a
   play button and the length; it plays in the viewer), and AMR or 3GP (MMS) a copy a browser plays (until it is made,

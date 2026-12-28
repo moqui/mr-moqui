@@ -1,7 +1,8 @@
 // A guarded account (the framework permission GUARDED_ACCOUNT, such as a child's; docs/ai/Guarded-Accounts.md): no agent comes
 // into a room it is in and one that was there is silent (find#AgentHiddenRooms); a call it joins loses its captions,
-// transcript and voice agent and gets none while it is in it; and what it said, in a voice note, a voicemail or a recorded
-// call, is not turned into text whoever asks. The same people without the permission have all of it. Its own use of a model,
+// transcript and voice agent and gets none while it is in it; and what it said, in a voice note (also one somebody forwards), a
+// voicemail or a recorded call (also one merged into another), is not turned into text, whoever asks and by the waiting job
+// either. The same people without the permission have all of it. Its own use of a model,
 // embeddings and the agents' answer in the room are in crates/moqui-llm members_tests.rs, and the grant's reading in
 // crates/moqui-core user/models_tests.rs. The media node is a row, so no audio goes anywhere.
 // Run: ./moq test framework --spec GuardedAccount
@@ -18,6 +19,11 @@ const CAPTIONS = "org.moqui.call.CallCaptionServices."
 const JOIN_AGENT = "org.moqui.call.CallAgentServices.join#AgentLeg"
 const LEG = "moqui.call.CallLeg"
 const RECORDING = "moqui.call.CallRecording"
+const TRACK = "moqui.call.CallRecordingTrack"
+const SEGMENT = "moqui.call.CallRecordingSegment"
+const ATTACHMENT = "moqui.chat.ChatAttachment"
+const USER_LOG = "moqui.call.CallUserLog"
+const TRANSCRIPTS = "org.moqui.call.CallTranscriptServices."
 const callAccess = ec.resource.script("component://framework/test/CallAccess.js")
 
 function sys(run) {
@@ -107,10 +113,78 @@ function wav() {
     return bytes
 }
 const FILES = "dbresource://moqui/guarded-spec"
+const SOUND = FILES + "/guarded-spec.wav"
+/** A recording of a call with Sam's track in it, one second of sound. */
+function recordingOf(callRecordingId, callSessionId, leg) {
+    const startedDate = new Date(Date.now() - 60000)
+    const its = {callRecordingId, callParticipantId: leg.callParticipantId, callLegId: leg.callLegId}
+    make(RECORDING, {
+        callRecordingId,
+        callSessionId,
+        ownerUserId: CAROL,
+        kindEnumId: "CrkPerTrack",
+        statusId: "CrsStopped",
+        segmentPeriod: 1,
+        startedDate,
+        endedDate: new Date()
+    })
+    make(
+        TRACK,
+        Object.assign({callRecordingTrackId: callRecordingId, trackKindEnumId: "CrtAudio", contentType: "audio/wav"}, its)
+    )
+    make(
+        SEGMENT,
+        Object.assign(
+            {
+                callRecordingSegmentId: callRecordingId,
+                callRecordingTrackId: callRecordingId,
+                segmentPeriod: 1,
+                segmentSeq: 1,
+                startOffsetMs: 0,
+                durationMs: 1000,
+                fromDate: startedDate,
+                contentLocation: SOUND,
+                contentType: "audio/wav",
+                byteSize: 32044,
+                processingStatusId: "CrgStored"
+            },
+            its
+        )
+    )
+    return {callRecordingId}
+}
+/** The recordings of the spec's calls, with what was made of them. */
+function removeRecordings() {
+    for (const entity of ["moqui.call.CallTranscript", SEGMENT, TRACK, RECORDING])
+        remove(entity, "callRecordingId", [P + "REC", P + "MERGED"])
+}
+/** The recording once the drain has made its transcript, which it does on a thread of its own after transcribe#Recording. */
+function transcribed(recording) {
+    const until = Date.now() + 10000
+    let row = rows(RECORDING, recording)[0]
+    while (["CrxPending", "CrxRunning"].includes(row.transcriptStatusId) && Date.now() < until) {
+        sleep(20)
+        row = rows(RECORDING, recording)[0]
+    }
+    return row
+}
+/** The recording's transcript job as the drain runs it once it is claimed, for Carol: the recording after it. */
+function runJob(recording) {
+    sys(() => {
+        const row = ec.entity.find(RECORDING).condition(recording).one()
+        row.setFields({transcriptStatusId: "CrxRunning", transcriptUserId: CAROL, transcriptReasonCode: null}, true, null, null)
+        row.update()
+    })
+    as(CAROL, TRANSCRIPTS + "run#RecordingTranscript", recording)
+    return rows(RECORDING, recording)[0]
+}
 function clean() {
     guard(false)
     speech(false)
     remove("moqui.agent.AgentDefinition", "agentId", [P + "AGENT"])
+    remove("moqui.call.CallTranscript", "voicemailId", [P + "MAIL"])
+    remove("moqui.call.Voicemail", "voicemailId", [P + "MAIL"])
+    removeRecordings()
     const calls = sys(() => Array.from(ec.entity.find("moqui.call.CallSession").condition("startedByUserId", CAROL).list())).map(
         s => s.callSessionId
     )
@@ -122,17 +196,16 @@ function clean() {
                 .condition("callSessionId", "in", calls)
                 .condition("statusId", "ClsAnswered")
                 .updateAll({statusId: "ClsLeft"})
-            ec.entity.find(RECORDING).condition("callSessionId", "in", calls).deleteAll()
         })
-    const attachments = sys(() =>
-        Array.from(ec.entity.find("moqui.chat.ChatAttachment").condition("fileName", "guarded-spec.wav").list())
-    ).map(row => row.chatAttachmentId)
+    const files = rows(ATTACHMENT, {fileName: "guarded-spec.wav"})
+    for (const file of files) if (file.location !== SOUND) sys(() => ec.resource.getLocationReference(file.location).delete())
+    const attachments = files.map(row => row.chatAttachmentId)
     if (attachments.length) {
         remove("moqui.call.CallTranscript", "chatAttachmentId", attachments)
-        remove("moqui.chat.ChatAttachment", "chatAttachmentId", attachments)
+        remove(ATTACHMENT, "chatAttachmentId", attachments)
     }
     sys(() => ec.entity.find("moqui.call.CallMediaNode").condition("instanceId", NODE).deleteAll())
-    sys(() => ec.resource.getLocationReference(FILES + "/guarded-spec.wav").delete())
+    sys(() => ec.resource.getLocationReference(SOUND).delete())
 }
 
 let family = null
@@ -156,6 +229,7 @@ spec({
         }
         clean()
         make("moqui.agent.AgentDefinition", {agentId: P + "AGENT", agentName: "Guarded spec agent", chatUserId: AGENT})
+        sys(() => ec.resource.getLocationReference(SOUND).putBytes(wav()))
         sys(() => call(CALL + "register#MediaNode", {instanceId: NODE, mediaAddress: "127.0.0.1:10000"}))
         family = room(CAROL, "Family", [BOB, SAM]).chatRoomId
     },
@@ -287,29 +361,38 @@ feature("what a guarded account said is not turned into text, whoever asks; the 
     when() {
         guard(true)
         speech(true)
-        const audioLocation = FILES + "/guarded-spec.wav"
-        sys(() => ec.resource.getLocationReference(audioLocation).putBytes(wav()))
         const note = uploadedByUserId =>
-            sys(() => {
-                const row = ec.entity.makeValue("moqui.chat.ChatAttachment")
-                row.setSequencedIdPrimary()
-                row.setAll({
-                    chatRoomId: family,
-                    eventSeq: 1,
-                    attachmentSeq: 1,
-                    location: audioLocation,
-                    fileName: "guarded-spec.wav",
-                    contentType: "audio/wav",
-                    fileSize: 32044,
-                    uploadedByUserId,
-                    uploadedDate: ec.user.nowTimestamp
-                }).create()
-                return row.chatAttachmentId
-            })
+            make(ATTACHMENT, {
+                chatAttachmentId: P + "NOTE_" + uploadedByUserId,
+                chatRoomId: family,
+                location: SOUND,
+                fileName: "guarded-spec.wav",
+                contentType: "audio/wav",
+                fileSize: 32044,
+                uploadedByUserId,
+                uploadedDate: new Date()
+            }).chatAttachmentId
         const text = chatAttachmentId => as(CAROL, CHAT + "transcribe#VoiceNote", {chatAttachmentId})
         const samNote = note(SAM)
-        const bobText = text(note(BOB))
+        const bobNote = note(BOB)
+        // sent, and forwarded by Carol to a room without Sam, and on from there: the voice is still theirs
+        const parents = room(CAROL, "Parents", [BOB]).chatRoomId
+        const adults = room(CAROL, "Adults", [BOB]).chatRoomId
+        const send = (userId, fields) => as(userId, CHAT + "send#Message", fields).eventSeq
+        const forward = (toRoomId, forwardOfChatRoomId, forwardOfEventSeq) => {
+            const eventSeq = send(CAROL, {chatRoomId: toRoomId, forwardOfChatRoomId, forwardOfEventSeq})
+            return {eventSeq, file: rows(ATTACHMENT, {chatRoomId: toRoomId, eventSeq})[0]}
+        }
+        const twice = (userId, chatAttachmentId) => {
+            const once = forward(parents, family, send(userId, {chatRoomId: family, chatAttachmentIdList: [chatAttachmentId]}))
+            return [once, forward(adults, parents, once.eventSeq)].map(one => one.file)
+        }
+        const samForwarded = twice(SAM, samNote)
+        const bobForwarded = twice(BOB, bobNote)
+        const bobText = text(bobNote)
         const samText = text(samNote)
+        const samForwardedText = samForwarded.map(file => text(file.chatAttachmentId))
+        const bobForwardedText = bobForwarded.map(file => text(file.chatAttachmentId))
         // a recorded call: asked for, and by the job of a recording asked for before the grant
         const session = make("moqui.call.CallSession", {
             callSessionId: P + "CALL",
@@ -337,42 +420,124 @@ feature("what a guarded account said is not turned into text, whoever asks; the 
                 answeredDate: new Date(Date.now() - 60000)
             })
         }
-        const recording = {callRecordingId: P + "REC"}
+        const recording = recordingOf(P + "REC", session, {callParticipantId: SAM, callLegId: SAM})
+        // and a message left in a call Sam was in
+        const mail = {voicemailId: P + "MAIL"}
         make(
-            RECORDING,
-            Object.assign(
-                {
-                    callSessionId: session,
-                    ownerUserId: CAROL,
-                    kindEnumId: "CrkPerTrack",
-                    statusId: "CrsStopped",
-                    segmentPeriod: 1,
-                    startedDate: new Date(Date.now() - 60000),
-                    endedDate: new Date()
-                },
-                recording
-            )
+            "moqui.call.Voicemail",
+            Object.assign({callSessionId: session, audioLocation: SOUND, folder: "inbox", statusId: "VmsStored"}, mail)
         )
-        const asked = () => as(CAROL, "org.moqui.call.CallTranscriptServices.transcribe#Recording", recording)
+        const mailText = () =>
+            withConf("voicemail@transcribe", "true", () => {
+                as(CAROL, "org.moqui.call.VoicemailServices.transcribe#Voicemail", mail)
+                return rows("moqui.call.CallTranscript", mail)[0]
+            })
+        const asked = () => as(CAROL, TRANSCRIPTS + "transcribe#Recording", recording)
         const refused = asked()
+        const refusedJob = runJob(recording)
+        const refusedMail = mailText()
         guard(false)
         const samAfter = text(samNote)
+        const mailAfter = mailText()
         const allowed = asked()
-        return {bobText, samText, refused, samAfter, allowed}
+        const job = transcribed(recording)
+        return {
+            samForwarded,
+            bobText,
+            samText,
+            samForwardedText,
+            bobForwardedText,
+            refused,
+            refusedJob,
+            refusedMail,
+            samAfter,
+            job,
+            mailAfter,
+            allowed
+        }
     },
     cleanup() {
         remove(LEG, "callLegId", [CAROL, SAM])
         remove("moqui.call.CallParticipant", "callParticipantId", [CAROL, SAM])
-        remove(RECORDING, "callRecordingId", [P + "REC"])
+        removeRecordings()
         remove("moqui.call.CallSession", "callSessionId", [P + "CALL"])
     },
-    then({bobText, samText, refused, samAfter, allowed}) {
+    then({
+        samForwarded,
+        bobText,
+        samText,
+        samForwardedText,
+        bobForwardedText,
+        refused,
+        refusedJob,
+        refusedMail,
+        samAfter,
+        job,
+        mailAfter,
+        allowed
+    }) {
         bobText.errors == ""
         bobText.text.startsWith("Fake transcript")
         samText.reasonCode == "refused"
         samText.text == null
+        samForwarded.every(file => file.uploadedByUserId === CAROL && file.firstUploadedByUserId === SAM)
+        samForwardedText.map(one => one.reasonCode).join() == "refused,refused"
+        bobForwardedText.every(one => one.text.startsWith("Fake transcript"))
         refused.reasonCode == "guardedInCall"
+        refusedJob.transcriptStatusId == "CrxFailed"
+        refusedJob.transcriptReasonCode == "refused"
+        refusedMail.statusId == "CtsFailed"
+        refusedMail.lastError.startsWith("refused")
         samAfter.text.startsWith("Fake transcript")
+        job.transcriptStatusId == "CrxDone"
+        job.transcriptTurnCount == 1
+        mailAfter.statusId == "CtsDone"
         allowed.errors == ""
+    }
+})
+
+feature("a call merged into another keeps who was in it: its recording gets no text and no summary", {
+    requires: ["llm"],
+    when() {
+        guard(true)
+        speech(true)
+        const start = chatRoomId => as(CAROL, CALL + "start#Call", {chatRoomId}).callSessionId
+        const joined = (userId, callSessionId) => as(userId, CALL + "join#Call", {callSessionId}).callLegId
+        const merge = (callSessionId, otherCallSessionId) =>
+            as(CAROL, "org.moqui.call.CallTransferServices.merge#Calls", {callSessionId, otherCallSessionId})
+        const logOf = callSessionId => rows(USER_LOG, {callSessionId, userId: SAM})[0]
+        const first = start(family)
+        const samLeg = joined(SAM, first)
+        const recording = recordingOf(P + "MERGED", first, rows(LEG, {callLegId: samLeg})[0])
+        const second = start(room(CAROL, "Second", [BOB]).chatRoomId)
+        // the second call rang for Sam before, who did not answer
+        make(USER_LOG, {
+            callSessionId: second,
+            userId: SAM,
+            roleEnumId: "CurCallee",
+            outcomeEnumId: "CuoMissed",
+            logDate: new Date()
+        })
+        const merged = merge(second, first)
+        const moved = rows(LEG, {callLegId: samLeg})[0]
+        const secondLog = logOf(second)
+        const refused = as(CAROL, TRANSCRIPTS + "transcribe#Recording", recording)
+        const refusedJob = runJob(recording)
+        sys(() => ec.entity.find(RECORDING).condition(recording).updateAll({transcriptStatusId: "CrxDone"}))
+        const summary = as(CAROL, TRANSCRIPTS + "get#TranscriptDocument", Object.assign({summary: true}, recording))
+        guard(false)
+        const job = runJob(recording)
+        as(CAROL, CALL + "end#Call", {callSessionId: second})
+        return {second, merged, moved, secondLog, refused, refusedJob, summary, job}
+    },
+    then({second, merged, moved, secondLog, refused, refusedJob, summary, job}) {
+        merged.errors == ""
+        merged.reasonCode == null
+        moved.callSessionId == second
+        secondLog.outcomeEnumId == "CuoAnswered"
+        refused.reasonCode == "guardedInCall"
+        refusedJob.transcriptReasonCode == "refused"
+        summary.reasonCode == "guardedInCall"
+        job.transcriptStatusId == "CrxDone"
     }
 })

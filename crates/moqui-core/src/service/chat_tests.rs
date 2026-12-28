@@ -3329,8 +3329,9 @@ fn the_counts_of_one_query_equal_the_counts_per_room() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Agents keep out of a room a guarded account is in and of one with people from outside, each told apart; a room without
-/// either is none of these, and nor is one the guarded account has left.
+/// Agents keep out of a room a guarded account is in and of one with people from outside, each told apart, and one with both
+/// is the guarded account's, whoever came first; a room without either is none of these, and nor is one the guarded account
+/// has left.
 #[test]
 fn agents_keep_out_of_a_room_with_a_guarded_account() {
     let (ctx, facade, dir) = setup("guarded", crate::service::ServicePools::idle());
@@ -3363,13 +3364,18 @@ fn agents_keep_out_of_a_room_with_a_guarded_account() {
     login("gdcarol");
     let family = room("private", "Family", &["gdbob", "gdsam"]);
     let parents = room("private", "Parents", &["gdbob"]);
+    let clients = room("private", "Clients", &["gdout"]);
     let everyone = room("private", "Everyone", &["gdsam", "gdout"]);
-    let rooms = [family.clone(), parents.clone(), everyone.clone()];
+    let late = room("private", "Late", &["gdout"]);
+    ok("add#Member", &[("chatRoomId", text(&late)), ("userId", text("gdsam"))]);
+    let rooms = [family.clone(), parents, clients.clone(), everyone.clone(), late.clone()];
     assert_eq!(
         super::chat::rooms_without_agents(&facade, &rooms).unwrap(),
         BTreeMap::from([
             (family.clone(), crate::user::KeptFrom::Guarded),
-            (everyone.clone(), crate::user::KeptFrom::Outside),
+            (clients, crate::user::KeptFrom::Outside),
+            (everyone, crate::user::KeptFrom::Guarded),
+            (late, crate::user::KeptFrom::Guarded),
         ])
     );
     ok(

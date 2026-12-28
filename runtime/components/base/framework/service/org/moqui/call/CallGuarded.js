@@ -51,9 +51,20 @@ function around(session) {
     )
 }
 
-/** The guarded accounts who were in the call at some time: whose voices its recording and its voicemail may have. */
+/**
+ * The guarded accounts who were in the call at some time: whose voices its recording and its voicemail may have. By its legs, and
+ * by its people's logs, which stay with the call when a merge takes the legs into another one (Calls.js mergeInto).
+ */
 function heardIn(callSessionId) {
-    return callSessionId ? guarded(usersWithLeg(callSessionId, legs => legs.condition("answeredDate", "!=", null))) : []
+    if (!callSessionId) return []
+    const logged = Array.from(
+        find("moqui.call.CallUserLog")
+            .condition("callSessionId", callSessionId)
+            .condition("outcomeEnumId", "in", ["CuoPlaced", "CuoAnswered"])
+            .selectField("userId")
+            .list()
+    ).map(log => log.userId)
+    return guarded(logged.concat(usersWithLeg(callSessionId, legs => legs.condition("answeredDate", "!=", null))))
 }
 
 ;({inCall, around, heardIn})

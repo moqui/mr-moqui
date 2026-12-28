@@ -166,13 +166,14 @@ function control(session, message) {
 }
 
 /** Tells everyone in the call, on chatUser:<userId> after the commit: their tabs show the notice or take it down. */
-function pushState(session, captions) {
+function pushState(session, captions, stoppedReason = null, quiet = []) {
   const userIds = Array.from(find(PARTICIPANT).condition('callSessionId', session.callSessionId).list())
     .map((p) => p.userId).filter((id) => id)
   for (const userId of new Set(userIds)) {
     ec.service.sync().name('org.moqui.chat.ChatServices.push#Signal').parameters({
       topic: 'chatUser:' + userId, userIdList: [userId],
-      message: { kind: 'call', action: 'captions', callSessionId: session.callSessionId, captions },
+      message: { kind: 'call', action: 'captions', callSessionId: session.callSessionId,
+        captions: stoppedReason && !quiet.includes(userId) ? Object.assign({ stoppedReason }, captions) : captions },
     }).disableAuthz().call()
   }
 }
@@ -505,7 +506,7 @@ function assistLeft({ callSessionId, callLegId }) {
 
 /**
  * stop#GuardedCaptions (Calls.js, in its transaction, before the agent legs leave): a guarded account's leg joined a call whose
- * captions are on: they go off with Assist and the transcript, as nobody's act, and everyone's view is told why. The rows of a
+ * captions are on: they go off with Assist and the transcript, as nobody's act, and the others' pages are told why. The rows of a
  * transcript kept until then stay: they have none of the words of the one who joined.
  */
 function guardedJoined({ callSessionId }) {
@@ -522,7 +523,8 @@ function guardedJoined({ callSessionId }) {
   row.update()
   clearNamed(callSessionId)
   if (added) removeAssistMember(session.chatRoomId)
-  pushState(session, Object.assign(state(session), { stoppedReason: 'guardedInCall' }))
+  // the others lost them and are told why; not the one who joined
+  pushState(session, state(session), 'guardedInCall', guardedCalls.inCall(callSessionId))
   return { stopped: true }
 }
 

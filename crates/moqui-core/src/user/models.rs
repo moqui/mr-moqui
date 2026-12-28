@@ -83,12 +83,13 @@ pub enum KeptFrom {
     Guarded,
 }
 
-/// Why agents, captions and transcripts keep away from `user_id`, whoever asks for them; `None` when they need not.
+/// Why agents, captions and transcripts keep away from `user_id`, whoever asks for them; `None` when they need not. The stricter
+/// reason of somebody who is both: around a guarded account nothing of an agent goes on.
 pub fn agents_kept_from(user_id: &str) -> Option<KeptFrom> {
-    if is_external_user(user_id) {
-        Some(KeptFrom::Outside)
-    } else if no_models_around(user_id) {
+    if no_models_around(user_id) {
         Some(KeptFrom::Guarded)
+    } else if is_external_user(user_id) {
+        Some(KeptFrom::Outside)
     } else {
         None
     }

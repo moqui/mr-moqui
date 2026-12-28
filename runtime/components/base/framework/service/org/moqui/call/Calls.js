@@ -3385,8 +3385,12 @@ function mergeInto(p) {
       }
       moved.push({ leg, userId: participant.userId || null })
     }
-    if (participant.userId && !one(USER_LOG, { callSessionId: target.callSessionId, userId: participant.userId })) {
+    const log = participant.userId ? one(USER_LOG, { callSessionId: target.callSessionId, userId: participant.userId }) : null
+    if (participant.userId && !log) {
       setLog(target.callSessionId, participant.userId, { roleEnumId: 'CurCallee', outcomeEnumId: 'CuoAnswered', logDate: now })
+    } else if (log && !['CuoPlaced', 'CuoAnswered'].includes(log.outcomeEnumId) && open.some((leg) => leg.statusId === 'ClsAnswered')) {
+      // missed or declined there before, and in it now: the log says who was in a call (CallGuarded.js heardIn)
+      setLog(target.callSessionId, participant.userId, { outcomeEnumId: 'CuoAnswered' })
     }
   }
   target.setFields({ kindEnumId: 'CskMeeting', statusId: 'CssActive', answeredDate: target.answeredDate || now }, true, null, null)

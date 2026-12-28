@@ -30,14 +30,17 @@ function `agents_allowed_around`, which now allows none.
 - **Rooms.** No agent is added to a room with a guarded account in it, made with one, or given the agent's role there
   (`ChatServices.check#AgentMembers`). A guarded account may join a room an agent is in: the agent then says once for each
   mention that someone in the room has an account without AI, and does nothing. Agents working elsewhere do not read the room
-  and do not post in it (`find#AgentHiddenRooms`, reason `guardedMember`).
+  and do not post in it (`find#AgentHiddenRooms`, reason `guardedMember`). A room that also has people from outside follows
+  this rule, the stricter one: a presenter takes no request there either.
 - **Calls.** While a guarded account is in a call nobody turns on captions, Assist or a transcript (`guardedInCall`), and no
   agent or presenter joins one that it, or a member of the call's room, is in. When it joins, the captions, the transcript and
-  the agents of the call stop before its sound comes in, and the others are told why. They do not start again by themselves
-  when it leaves.
+  the agents of the call stop before its sound comes in, and the other users in it are told why (a guest or a phone is
+  not). They do not start again by themselves when it leaves.
 - **What it said.** A voice note it recorded, a voicemail it left from its own phone here, and the recording of a call it was
   in are not turned into text, whoever asks and whichever job runs (`transcribe#Audio` `speakerUserIdList`), and no summary is
-  made of such a call. The sound itself is kept as any other is.
+  made of such a call. This goes with the sound: a voice note that somebody forwards is still that of who recorded it
+  (`ChatAttachment.firstUploadedByUserId`), and a call merged into another keeps who was in it (`CallUserLog`). The sound
+  itself is kept as any other is.
 
 ## Embeddings
 

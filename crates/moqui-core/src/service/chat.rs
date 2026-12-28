@@ -250,8 +250,8 @@ fn get_guarded_users(
     ]))
 }
 
-/// `find#OutsideRooms`: the rooms of `chatRoomIdList` agents keep out of ([`rooms_without_agents`]): those with outside
-/// people as `outsideRoomIdList`, the others, with a guarded account, as `guardedRoomIdList`.
+/// `find#OutsideRooms`: the rooms of `chatRoomIdList` agents keep out of ([`rooms_without_agents`]): those with a guarded
+/// account as `guardedRoomIdList`, the others, with outside people, as `outsideRoomIdList`.
 fn find_outside_rooms(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -336,8 +336,9 @@ pub fn contact_name(facade: &EntityFacade, room_id: &str, actor_id: &str) -> Opt
 ///   the room, which may be a user's own) says nothing more than their membership does, and neither does a federated
 ///   room's own address (the bridge `XMPP_FEDERATION`), as the people of other servers are members from joining.
 ///
-/// And of a room with no such people where a current member is a guarded account ([`crate::user::agents_kept_from`]), whose
-/// words would go to a model. A room with both is one with outside people.
+/// And of a room where a current member is a guarded account ([`crate::user::agents_kept_from`]), whose words would go to a
+/// model. That is the reason of a room with both, as it is the stricter one: with outside people alone a call's presenter
+/// still takes requests there.
 ///
 /// # Errors
 ///
@@ -385,7 +386,7 @@ pub fn rooms_without_agents(
     let mut known: BTreeMap<String, Option<KeptFrom>> = BTreeMap::new();
     for member in of_rooms("moqui.chat.ChatRoomMember", Some("leftDate"))?.iter() {
         let room_id = field(member, "chatRoomId");
-        if kept.get(&room_id) == Some(&KeptFrom::Outside) {
+        if kept.get(&room_id) == Some(&KeptFrom::Guarded) {
             continue;
         }
         let user_id = field(member, "userId");

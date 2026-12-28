@@ -91,6 +91,9 @@ fn the_models_are_refused_to_a_guarded_account_and_kept_from_around_it() {
     }
     join(&facade, "sam", "CHILDREN");
     join(&facade, "guest", "GUESTS");
+    account(&facade, "both");
+    join(&facade, "both", "CHILDREN");
+    join(&facade, "both", "GUESTS");
     grant(&facade, "FAMILY", "AgentUse");
     grant(&facade, "FAMILY", "OTHER_VIEW");
     grant(&facade, "CHILDREN", GUARDED_ACCOUNT);
@@ -118,6 +121,7 @@ fn the_models_are_refused_to_a_guarded_account_and_kept_from_around_it() {
     assert!(!is_guarded_user("guest") && !is_guarded_user("carol") && !is_guarded_user(""));
     assert_eq!(agents_kept_from("sam"), Some(KeptFrom::Guarded));
     assert_eq!(agents_kept_from("guest"), Some(KeptFrom::Outside));
+    assert_eq!(agents_kept_from("both"), Some(KeptFrom::Guarded));
     assert_eq!(agents_kept_from("carol"), None);
     assert!(no_models_around("sam") && !no_models_around("guest") && !no_models_around("carol"));
 

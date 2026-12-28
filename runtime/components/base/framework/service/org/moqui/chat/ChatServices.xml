@@ -350,11 +350,11 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="find" noun="OutsideRooms" type="rust" location="moqui_core::service::chat::find_outside_rooms"
             transaction="ignore" allow-remote="false">
         <description>Internal: the rooms of chatRoomIdList that agents keep out of, the one rule for all who ask.
-            guardedRoomIdList: a current member is a guarded account (get#GuardedUsers) and nobody is from outside.
-            outsideRoomIdList: people from outside the organization are in the room or get what is said there: a current member is an EXTERNAL_USER or has no user (an outside actor),
-            or the room is linked now to a group or conversation of another network (ChatRoomBridge), from the link on, before
-            anyone there writes. The link of one member (memberChatActorId) and a federated room's own address count by their
-            members alone.</description>
+            guardedRoomIdList: a current member is a guarded account (get#GuardedUsers), whoever else is in the room.
+            outsideRoomIdList: of the others, those that people from outside the organization are in or get what is said
+            there: a current member is an EXTERNAL_USER or has no user (an outside actor), or the room is linked now to a
+            group or conversation of another network (ChatRoomBridge), from the link on, before anyone there writes. The
+            link of one member (memberChatActorId) and a federated room's own address count by their members alone.</description>
         <in-parameters><parameter name="chatRoomIdList" type="List"/></in-parameters>
         <out-parameters>
             <parameter name="outsideRoomIdList" type="List"/>
@@ -3151,6 +3151,8 @@ along with this software (see the LICENSE.md file). If not, see
                         const remake = !!(file.posterLocation || file.variantLocation)
                         copy.setFields({chatRoomId: chatRoomId, location: location, fileName: file.fileName ?? null, contentType: file.contentType ?? null,
                             fileSize: file.fileSize ?? null, uploadedByUserId: sender, uploadedDate: ec.user.nowTimestamp,
+                            // whose file it was, also for a forward of a forward
+                            firstUploadedByUserId: file.firstUploadedByUserId ?? file.uploadedByUserId ?? null,
                             durationMs: remake ? null : file.durationMs ?? null, peaks: remake ? null : file.peaks ?? null}, true, null, null)
                         copy.create()
                         if (remake && ec.factory.hasFeature('chat-media')) {
@@ -4377,12 +4379,13 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The text of a voice note (an audio file of a message) of a room the current user may read, as a
             CallTranscript of the file (chatAttachmentId). A text already made is returned as it is; else the audio goes to
             SpeechServices.transcribe#Audio (the model bound to the transcribe feature). A note of another user goes only
-            to a local provider (get#SpeechProvider local), and the note of a guarded account to none. text: the sender's own words, given by the user who uploaded the
-            file (an agent that spoke the note), kept with no transcription. A transcription that does not work is an
+            to a local provider (get#SpeechProvider local), and the note of a guarded account to none. A forwarded note is
+            still that of who recorded it (ChatAttachment.firstUploadedByUserId). text: the sender's own words, given by who
+            recorded the note (an agent that spoke it), kept with no transcription. A transcription that does not work is an
             answer: reasonCode (notAudio, notLocal, or as transcribe#Audio) and errorText; the audio is kept.</description>
         <in-parameters>
             <parameter name="chatAttachmentId" required="true"/>
-            <parameter name="text"><description>The words of the note, from the user who uploaded it</description></parameter>
+            <parameter name="text"><description>The words of the note, from who recorded it</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="callTranscriptId"/>
@@ -4396,7 +4399,9 @@ along with this software (see the LICENSE.md file). If not, see
             const row = ec.entity.find('moqui.chat.ChatAttachment').condition('chatAttachmentId', chatAttachmentId).disableAuthz().one()
             if (!row) return
             if (!/^audio\//i.test(String(file.contentType || ''))) { reasonCode = 'notAudio'; errorText = 'The file is not a sound file'; return }
-            const own = row.uploadedByUserId === ec.user.userId
+            // a forwarded note is that of who recorded it, not of who sent it on
+            const recordedBy = row.firstUploadedByUserId ?? row.uploadedByUserId
+            const own = recordedBy === ec.user.userId
             const done = ec.entity.find('moqui.call.CallTranscript').condition('chatAttachmentId', chatAttachmentId).condition('statusId', 'CtsDone')
                     .disableAuthz().one()
             if (done) { callTranscriptId = done.callTranscriptId; text = done.text; return }
@@ -4427,7 +4432,7 @@ along with this software (see the LICENSE.md file). If not, see
             ec.message.pushErrors()
             try {
                 out = ec.service.sync().name('org.moqui.call.SpeechServices.transcribe#Audio').parameters({audioLocation: file.location,
-                    mediaType: file.contentType, speakerUserIdList: [row.uploadedByUserId], purpose: 'voice-note:' + chatAttachmentId}).requireNewTransaction(true).disableAuthz().call() || {}
+                    mediaType: file.contentType, speakerUserIdList: [recordedBy], purpose: 'voice-note:' + chatAttachmentId}).requireNewTransaction(true).disableAuthz().call() || {}
                 if (ec.message.hasError()) out = {reasonCode: 'failed', errorText: ec.message.errorsString}
             } catch (err) {
                 out = {reasonCode: 'failed', errorText: err && err.message ? err.message : String(err)}
