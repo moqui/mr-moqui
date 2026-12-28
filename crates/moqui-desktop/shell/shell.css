@@ -9,9 +9,12 @@ html, body { min-height: 100%; margin: 0; overflow-y: auto; }
 .m-shell-sign-in .q-card__actions { flex-wrap: wrap; gap: 6px; }
 .m-shell-sign-in-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .m-shell-sign-in-reason { margin-top: 8px; padding: 8px 10px; border-radius: 6px; font-size: 0.9rem; background: rgba(25, 118, 210, 0.12); border-left: 3px solid #1976d2; overflow-wrap: anywhere; }
-/* Honor dark color scheme before scripts mount so dark apps do not flash a white sign-in card. */
+:root:has(> body.body--light) { color-scheme: light; }
+:root:has(> body.body--dark) { color-scheme: dark; }
+/* Honor dark color scheme before scripts mount so dark apps do not flash a white sign-in card; Quasar's class on the body
+   says otherwise where the user chose light. */
 @media (prefers-color-scheme: dark) {
-    html, body { background: #121619; color: #e8eef0; }
+    html:not(:has(> body.body--light)), body:not(.body--light) { background: #121619; color: #e8eef0; }
     .m-shell-starting { background: #121619; color: #e8eef0; }
     .m-shell-sign-in .q-card { background: #1b2226; color: #e8eef0; border-color: #303c42; }
     .m-shell-sign-in .m-muted { color: #a8b7bd; }

@@ -324,8 +324,8 @@ test('SignIn.qvue clears password into WeakMap, shows reason, exposes overflow r
     vmInst.reportIssue();
     assert.equal(reported, true);
 
-    // shell.js exposes requireSignIn and dark: "auto"
+    // shell.js exposes requireSignIn, and is dark as the system is until the user's own choice is known
     const shellJs = fs.readFileSync(shellJsPath, 'utf8');
-    assert.match(shellJs, /dark:\s*"auto"/);
+    assert.match(shellJs, /dark: config && config\.darkMode[^\n]*"auto"/);
     assert.match(shellJs, /moqui\.shell\.pendingSignIn/);
 });

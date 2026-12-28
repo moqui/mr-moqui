@@ -106,7 +106,8 @@
         showing = root;
         const app = window.Vue.createApp(root, props);
         const quasarOptions = {
-            config: Object.assign({ dark: "auto", brand: { info: "#1e7b8e" }, notify: { progress: true, closeBtn: "X", position: "top-right" } },
+            // the user's own choice of light or dark, once their settings are here; the system's until then (sign-in)
+            config: Object.assign({ dark: config && config.darkMode != null && config.darkMode !== "auto" ? !!config.darkMode : "auto", brand: { info: "#1e7b8e" }, notify: { progress: true, closeBtn: "X", position: "top-right" } },
                 (config && config.quasar) || {}),
             plugins: qvt.quasarPlugins(window.Quasar)
         };
