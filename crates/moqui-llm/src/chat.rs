@@ -668,6 +668,17 @@ fn handle_chat_message(parameters: &Parameters, facade: &EntityFacade) -> Out {
             return Ok(BTreeMap::new());
         }
     }
+    // to a sender it is not offered to it is as a member that is no agent: nothing is said, before the run would refuse
+    let offered = quietly(|| run::AgentDef::load(facade, &prepared.agent_id))?
+        .is_some_and(|agent| agent.offered_to(&prepared.sender));
+    if !offered {
+        tracing::info!(
+            "agent {} is not offered to user {} (usePermissionId), so room {room_id} gets no answer",
+            prepared.agent_id,
+            prepared.sender
+        );
+        return Ok(BTreeMap::new());
+    }
     if let Some(why) = kept {
         post_reply(&room_id, &agent_user_id, prepared.thread_root, why_silent(why), None);
         return Ok(BTreeMap::new());

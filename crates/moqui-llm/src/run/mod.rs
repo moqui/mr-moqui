@@ -544,6 +544,9 @@ pub struct StartRequest {
     /// The tools run as the agent's `runAsUserId` instead of the user: for internal callers only (a trigger or a
     /// scheduled job), never from a service a user calls.
     pub run_as_agent_user: bool,
+    /// An `AgentTrigger` starts it. One that runs as an agent's own account asks nobody whether that account is offered
+    /// the agent: an administrator named both. Set by the trigger alone, never from a service's parameter.
+    pub by_trigger: bool,
     /// It answers what is there for all, not words its caller gives it: a trigger's record, a message of a chat room. So
     /// a run that keeps to local models and brought it about does not hold it to them ([`model::started_local`]). Set by
     /// the adapter that read those itself, never from a service's parameter.
@@ -611,10 +614,18 @@ pub struct Started {
     pub existing: bool,
 }
 
+/// Whether a run is only for a user its agent is offered to. Not a presenter's request: it runs as whoever asked in the
+/// call, and the profile's permission says who may pick it for the call. Not a worker's run: its manager's agent names
+/// it. Not a trigger's as an agent's own account (`service_user`).
+pub(crate) fn offer_asked(surface: Surface, parent_run_id: Option<&str>, service_user: impl FnOnce() -> bool) -> bool {
+    surface != Surface::Presenter && parent_run_id.is_none() && !service_user()
+}
+
 /// Start a run of `request.agent_id` for `request.user_id`, or hand the message to the conversation's active run.
-/// The caller has checked that the user may use the agent (`AgentUse`); here the agent must exist, not be disabled and
-/// serve the surface, the models must not be refused to the user, and the conversation must be the user's. A user
-/// over their daily quota gets a Rejected run.
+/// The caller has checked that the user may use agents (`AgentUse`); here the agent must exist, not be disabled, be
+/// offered to the user where that is asked ([`offer_asked`], [`AgentDef::offered_to`]) and serve the surface, the
+/// models must not be refused to the user, and the conversation must be the user's. A user over their daily quota gets
+/// a Rejected run.
 ///
 /// # Errors
 ///
@@ -652,8 +663,14 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
         &constitution_user,
     );
     let started = quietly(|| -> Result<Started, Error> {
+        // before anything else is said of the agent: one the user is not offered is as one that is not there
         let agent = AgentDef::load(&facade, agent_id)?
             .filter(|agent| !agent.disabled)
+            .filter(|agent| {
+                let service_user = || request.by_trigger && step::agent_account(&facade, &request.user_id);
+                !offer_asked(request.surface, request.parent_run_id.as_deref(), service_user)
+                    || agent.offered_to(&request.user_id)
+            })
             .ok_or_else(|| {
                 crate::refused(
                     moqui_core::context::ErrorKind::NotFound,

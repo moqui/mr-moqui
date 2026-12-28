@@ -84,6 +84,10 @@ feature("an agent is stored as the runtime reads it, and a field that would not 
             const stored = row()
             const badSurface = call({agentId: AGENT, agentName: "Renamed", surfaces: "drawer,email"})
             const fileLocation = call({agentId: AGENT, instructionsLocation: "file:///etc/passwd"})
+            // whom it is offered to, that no list shows it, and the screens it may be at
+            const offered = call({agentId: AGENT, usePermissionId: "AgentAdmin", isListed: "N", screenPaths: "/qapps/, /apps/system"})
+            const noPermission = call({agentId: AGENT, usePermissionId: "NoSuchPermission"})
+            const startOutside = call({agentId: AGENT, screenPaths: "/apps/system"})
             const badId = call({agentId: "2 agents", agentName: "Bad"})
             // an agent that acts as another account is Login as; the caller's own account is theirs to name
             const another = call({agentId: AGENT, runAsUserId: "EX_JOHN_DOE"})
@@ -92,20 +96,24 @@ feature("an agent is stored as the runtime reads it, and a field that would not 
             const read = row()
             const stale = call({agentId: AGENT, agentName: "Stale", lastUpdatedStamp: stored.lastUpdatedStamp})
             const fresh = call({agentId: AGENT, agentName: "Fresh", lastUpdatedStamp: read.lastUpdatedStamp})
-            return {made, stored, badSurface, fileLocation, badId, another, own, sfc, after: row()}
+            return {made, stored, badSurface, fileLocation, offered, noPermission, startOutside, badId, another, own, sfc, after: row()}
         })
     },
-    then({made, stored, badSurface, fileLocation, badId, another, own, sfc, after}) {
+    then({made, stored, badSurface, fileLocation, offered, noPermission, startOutside, badId, another, own, sfc, after}) {
         made.errors == "" && made.created == true
         stored.surfaces == "drawer,chat" && stored.tier == "fast" && stored.constitutionDomains == "dev" && stored.maxSteps == 8
         badSurface.errors.includes("email is not a surface")
         fileLocation.errors.includes("component's Markdown file")
+        offered.errors == ""
+        noPermission.errors.includes("there is no permission NoSuchPermission")
+        startOutside.errors.includes("not under one of screenPaths")
         badId.errors.includes("cannot name an agent")
         another.errors.includes("ADMIN_LOGIN_AS")
         own.errors == ""
         sfc.errors == "" && sfc.messages.includes("Vue SFC canvases")
         // the refused changes left the row as the accepted ones made it
         after.agentName == "Fresh" && after.surfaces == "drawer,chat" && after.instructionsLocation == null
+        after.usePermissionId == "AgentAdmin" && after.isListed == "N" && after.screenPaths == "/apps,/apps/system"
         after.runAsUserId == ADMIN_ID && after.canvasDialects == "openui,vue-sfc"
     }
 })

@@ -271,6 +271,16 @@ pub(crate) fn off_items(user_id: &str) -> Vec<String> {
     }
 }
 
+/// The capabilities the sending tab adds to a run of `agent` ([`super::page::turn_caps`]): none for an agent kept to
+/// some screens, as the `page` tool reads whatever page the user has open.
+fn page_caps(params: &Params, surface: Surface, agent: &AgentDef) -> Vec<String> {
+    if agent.screen_paths.is_empty() {
+        super::page::turn_caps(params, surface)
+    } else {
+        Vec::new()
+    }
+}
+
 /// The tail of a message sent from `state`'s page now, with the skills that may fit it when the conversation's frozen
 /// catalog does not list them (plan 7.5, answered question 7). `answers`: the tab answers for its page (the `page` tool).
 pub(crate) fn tail_of(
@@ -391,7 +401,8 @@ fn turn_answer(caller: &Caller, started: &Started) -> Answer {
     }))
 }
 
-/// The agent a turn runs: the conversation's, else the one asked for (`assist` by default); it must serve the surface.
+/// The agent a turn runs: the conversation's, else the one asked for (`assist` by default); it must serve the surface
+/// and be offered to the user.
 fn turn_agent(
     caller: &Caller,
     conversation: Option<&EntityValue>,
@@ -403,7 +414,7 @@ fn turn_agent(
         .or(asked)
         .unwrap_or_else(|| "assist".to_string());
     quietly(|| AgentDef::load(&caller.facade, &agent_id))?
-        .filter(|agent| !agent.disabled && agent.serves(surface))
+        .filter(|agent| !agent.disabled && agent.serves(surface) && agent.offered_to(&caller.user_id))
         .ok_or_else(|| DrawerError::not_found("agent", &agent_id))
 }
 
@@ -502,7 +513,7 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         conversation_id.as_deref(),
         &text,
         surface,
-        !super::page::turn_caps(params, surface).is_empty(),
+        !page_caps(params, surface, &agent).is_empty(),
     );
     if let Some(web) = web {
         tail.push_str(&web);
@@ -527,7 +538,7 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         shown_mode,
         private: super::private::of_turn(params, conversation.as_ref()),
         said: said_of(params, &text),
-        extra_caps: super::page::turn_caps(params, surface),
+        extra_caps: page_caps(params, surface, &agent),
         ..StartRequest::default()
     };
     // a turn refused (the tarpit, a bad conversation) moves neither follow nor the page; one taken makes the tab the follow
@@ -754,7 +765,7 @@ pub(super) fn retry(caller: &Caller, params: &Params) -> Answer {
             Some(&conversation_id),
             &text,
             surface,
-            !super::page::turn_caps(params, surface).is_empty(),
+            !page_caps(params, surface, &agent).is_empty(),
         )),
         None => stored["tail"].as_str().map(str::to_string),
     };
@@ -765,7 +776,7 @@ pub(super) fn retry(caller: &Caller, params: &Params) -> Answer {
     let tier = params.text("tier").and_then(|name| Tier::parse(&name));
     let request = StartRequest {
         user_id: caller.user_id.clone(),
-        agent_id: agent.agent_id,
+        agent_id: agent.agent_id.clone(),
         conversation_id: Some(conversation_id.clone()),
         surface,
         text,
@@ -776,7 +787,7 @@ pub(super) fn retry(caller: &Caller, params: &Params) -> Answer {
         defer_submit: true,
         shown_mode,
         said: stored.get(approval::auto::shown::SAID).cloned(),
-        extra_caps: super::page::turn_caps(params, surface),
+        extra_caps: page_caps(params, surface, &agent),
         ..StartRequest::default()
     };
     let started = start(caller, &request)?;

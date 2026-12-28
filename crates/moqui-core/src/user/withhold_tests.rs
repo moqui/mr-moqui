@@ -292,6 +292,12 @@ fn a_withheld_permission_is_not_held_and_other_users_are_not_affected() {
     assert!(!super::super::has_permission("W_PERM").unwrap());
     assert!(!super::super::user_has_permission("nobody", "W_PERM").unwrap());
     assert!(
+        super::granted_whatever_withheld("nobody", "W_PERM").unwrap(),
+        "which agents a person is offered goes by the grant"
+    );
+    assert!(!super::granted_whatever_withheld("nobody", "W_OTHER").unwrap());
+    assert!(!super::granted_whatever_withheld("", "W_PERM").unwrap());
+    assert!(
         super::super::user_has_permission("other", "W_PERM").unwrap(),
         "another user's permission is theirs"
     );

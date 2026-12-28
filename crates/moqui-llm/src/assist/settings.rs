@@ -238,7 +238,7 @@ struct Chosen {
 }
 
 /// The agent whose tools are listed: `agentId`, one of the agents serving `surface` (the drawer, or `tui` from the
-/// terminal), else that surface's default (`assist`, else the first); none when no agent serves it.
+/// terminal), else that surface's default ([`super::read::first_agent`]); none when no agent serves it.
 fn chosen_agent(caller: &Caller, params: &Params) -> Result<Chosen, DrawerError> {
     let surface = match params.text("surface") {
         None => Surface::Drawer,
@@ -246,7 +246,7 @@ fn chosen_agent(caller: &Caller, params: &Params) -> Result<Chosen, DrawerError>
             .filter(|surface| SURFACES.contains(surface))
             .ok_or_else(|| DrawerError::invalid("surface is drawer or tui"))?,
     };
-    let agents = super::read::surface_agents(&caller.facade, surface)?;
+    let agents = super::read::surface_agents(&caller.facade, surface, &caller.user_id)?;
     let agent = match params.text("agentId") {
         Some(wanted) => Some(
             agents
@@ -255,11 +255,7 @@ fn chosen_agent(caller: &Caller, params: &Params) -> Result<Chosen, DrawerError>
                 .find(|agent| agent.agent_id == wanted)
                 .ok_or_else(|| DrawerError::not_found("agent", &wanted))?,
         ),
-        None => agents
-            .iter()
-            .find(|(agent, _)| agent.agent_id == "assist")
-            .or_else(|| agents.first())
-            .map(|(agent, _)| agent.clone()),
+        None => super::read::first_agent(&agents).cloned(),
     };
     Ok(Chosen { agent, surface })
 }

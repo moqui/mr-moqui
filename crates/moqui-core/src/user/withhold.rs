@@ -309,6 +309,22 @@ pub(crate) fn permission_withheld(user_id: &str, user_permission_id: &str) -> bo
         .is_some_and(|current| current == user_id)
 }
 
+/// Whether the groups of `user_id` grant `user_permission_id` now, as [`super::user_has_permission`] reads them,
+/// whatever the user turned off for agents: for what decides which agents a person is offered, not what one may do for
+/// them. A run signs its user in narrowed, so by the narrowed answer an agent offered to them would start and then end.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub fn granted_whatever_withheld(user_id: &str, user_permission_id: &str) -> Result<bool, Error> {
+    if user_id.is_empty() || !super::preference::user_granted(user_id, user_permission_id, &now_effective_value())? {
+        return Ok(false);
+    }
+    // the agent permissions are never held by a user the models are refused to, as there
+    Ok(!super::AGENT_PERMISSIONS.contains(&user_permission_id)
+        || !super::models_refused(user_id, super::ModelUse::Agent))
+}
+
 /// The clause a refusal adds when the user turned off what it needed: `what` names it ("the permission X").
 pub fn turned_off(what: &str) -> String {
     format!("the user turned off {what} for agents in Assist settings")

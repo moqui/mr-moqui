@@ -61,6 +61,12 @@ pub struct AgentDef {
     /// Empty is [`DEFAULT_SURFACES`].
     pub surfaces: Vec<Surface>,
     pub start_path: Option<String>,
+    /// Who it is offered to besides those who may use agents (`usePermissionId`, [`Self::offered_to`]).
+    pub use_permission_id: Option<String>,
+    /// It is reached by its name only (`isListed` N): no list to pick from has it, and none starts with it.
+    pub unlisted: bool,
+    /// The screens its `screen` tool may be at (`screenPaths`, [`Self::may_be_at`]); empty is any.
+    pub screen_paths: Vec<String>,
     pub max_steps: Option<u32>,
     pub max_tool_calls: Option<u32>,
     pub max_tokens: Option<u64>,
@@ -114,6 +120,17 @@ impl AgentDef {
                 .map(|list| list.split(',').filter_map(Surface::parse).collect())
                 .unwrap_or_default(),
             start_path: text_of(row, "startPath"),
+            use_permission_id: text_of(row, "usePermissionId"),
+            unlisted: flag_of(row, "isListed") == Some(false),
+            screen_paths: text_of(row, "screenPaths")
+                .map(|list| {
+                    list.split(',')
+                        .map(str::trim)
+                        .filter(|path| !path.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default(),
             max_steps: positive("maxSteps").and_then(|n| u32::try_from(n).ok()),
             max_tool_calls: positive("maxToolCalls").and_then(|n| u32::try_from(n).ok()),
             max_tokens: positive("maxTokens").and_then(|n| u64::try_from(n).ok()),
@@ -157,6 +174,33 @@ impl AgentDef {
             return DEFAULT_SURFACES.contains(&surface);
         }
         self.surfaces.contains(&surface)
+    }
+
+    /// Whether `user_id` is offered it: one that names no `usePermissionId` is offered to all who may use agents, any
+    /// other to those whose groups grant that permission, whatever they turned off for agents. A grant that cannot be
+    /// read counts as none (logged). To a user it is not offered to it is as an agent that is not there.
+    pub fn offered_to(&self, user_id: &str) -> bool {
+        let Some(permission) = &self.use_permission_id else {
+            return true;
+        };
+        moqui_core::user::withhold::granted_whatever_withheld(user_id, permission).unwrap_or_else(|error| {
+            tracing::error!(
+                "whether user {user_id} is offered agent {} (the permission {permission}) could not be read, so they \
+                 are not: {error}",
+                self.agent_id
+            );
+            false
+        })
+    }
+
+    /// Whether its `screen` tool may be at `path`: under one of its `screenPaths`, by whole names; any when it has
+    /// none. It keeps the agent to its work. What the user may see is still for their own grants to say.
+    pub fn may_be_at(&self, path: &str) -> bool {
+        self.screen_paths.is_empty()
+            || self
+                .screen_paths
+                .iter()
+                .any(|above| crate::screen::is_under(above, path))
     }
 
     /// Whether it may write canvases of `dialect`: those its `canvasDialects` name, and with none named only OpenUI

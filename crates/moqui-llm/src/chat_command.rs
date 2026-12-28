@@ -61,7 +61,8 @@ fn not_started(code: &str, message: &str) -> Result<BTreeMap<String, Value>, Err
     ]))
 }
 
-/// The agent of `user_id`'s `assist`: their choice among the agents serving chat, else `assist`, else the first.
+/// The agent of `user_id`'s `assist`: their choice among the agents serving chat that are offered to them, else
+/// `assist`, else the first that is listed.
 fn agent_for(facade: &EntityFacade, user_id: &str) -> Result<Option<AgentDef>, Error> {
     let rows = facade
         .find("moqui.agent.AgentDefinition")?
@@ -73,15 +74,19 @@ fn agent_for(facade: &EntityFacade, user_id: &str) -> Result<Option<AgentDef>, E
         .values()
         .iter()
         .map(AgentDef::of)
-        .filter(|agent| !agent.disabled && agent.serves(Surface::Chat))
+        .filter(|agent| !agent.disabled && agent.serves(Surface::Chat) && agent.offered_to(user_id))
         .collect();
     let chosen = moqui_core::user::get_preference_for(AGENT_PREFERENCE, Some(user_id))
         .ok()
         .flatten();
     let at = chosen
         .and_then(|chosen| agents.iter().position(|agent| agent.agent_id == chosen))
-        .or_else(|| agents.iter().position(|agent| agent.agent_id == "assist"))
-        .or_else(|| (!agents.is_empty()).then_some(0));
+        .or_else(|| {
+            agents
+                .iter()
+                .position(|agent| agent.agent_id == "assist" && !agent.unlisted)
+        })
+        .or_else(|| agents.iter().position(|agent| !agent.unlisted));
     Ok(at.map(|at| agents.swap_remove(at)))
 }
 
