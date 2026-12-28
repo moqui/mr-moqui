@@ -273,8 +273,9 @@ fn environment_row(facade: &EntityFacade, deployment: &EntityValue) -> Option<En
 }
 
 /// Whether the caller approves `deployment`: an approver of its environment who did not ask for it, or the application
-/// (authorization disabled) for a requester other than its own user. Why not, naming no group. `permitted` asks for a
-/// right on the repository: `crate::server::permitted` for a decision, `permitted_unrecorded` for what is told of one.
+/// (authorization disabled) for a requester other than its own user; and the application that keeps the repository takes
+/// the approver's decision. Why not, naming no group. `permitted` asks for a right on the repository:
+/// `crate::server::permitted` for a decision, `permitted_unrecorded` for what is told of one.
 fn may_decide(
     facade: &EntityFacade,
     deployment: &EntityValue,
@@ -292,7 +293,7 @@ fn may_decide(
     deploy::instance_approver(facade, deployment)?;
     let group = environment_row(facade, deployment).and_then(|environment| field(&environment, "approverUserGroupId"));
     if deploy::approver_now(group.as_deref(), &repository, permitted) {
-        Ok(())
+        deploy::application_takes(&repository)
     } else {
         Err(if group.is_some() {
             "a deployment is decided only by members of the approver group its environment names".to_string()

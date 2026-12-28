@@ -167,7 +167,18 @@ fn protect_main(fixture: &Fixture, repository: &str) {
 /// A fixture whose deploy calls may reach loopback, and the repository `site`: a component with the release pipeline,
 /// pushed to main (protected) by the writer. The work tree and main's commit.
 fn site(name: &str) -> (Fixture, String, Work, String) {
-    let fixture = ci_fixture(name, "success", r#"deploy-private-network="true""#);
+    site_kept_by(name, None)
+}
+
+/// [`site`], its repository kept by the application whose services are given: `test.DeployApp.check#Write` is its
+/// `rest-write-check-service`.
+fn site_kept_by(name: &str, application: Option<&str>) -> (Fixture, String, Work, String) {
+    let keeper = r#"/><git-server rest-write-check-service="test.DeployApp.check#Write""#;
+    let conf = format!(r#"deploy-private-network="true"{}"#, application.map_or("", |_| keeper));
+    let fixture = ci_fixture(name, "success", &conf);
+    if let Some(services) = application {
+        install_application(&fixture, "DeployApp", services);
+    }
     let base = http_server(fixture.context.factory());
     define(&fixture, "site", "db");
     let work = Work::new(&fixture, &base, WRITER, "site");
@@ -1753,44 +1764,66 @@ fn as_application(fixture: &Fixture, name: &str, parameters: &[(&str, Value)]) -
     (out, errors)
 }
 
+/// An application that keeps its repositories and takes no decision from the account `git.third`.
+const DECISIONS_SERVICE: &str = r#"<services>
+    <service verb="check" noun="Write">
+        <implements service="org.moqui.git.GitServices.check#GitRestWrite"/>
+        <actions><script><![CDATA[
+            allowed = !(operation === 'deployment.approver' && userId === 'git.third')
+            if (!allowed) message = 'Confirm your email address'
+        ]]></script></actions>
+    </service>
+</services>"#;
+
 /// `find#GitDeploymentDeciders` tells the application who decides a deployment, and who is told that one waits are the
 /// same accounts: with no approver group the maintainers but the requester, with one its members who view the repository
-/// and did not ask, and no maintainer outside it. A caller with authorization on is not told.
+/// and did not ask, and no maintainer outside it; and in either case none from whom the application that keeps the
+/// repository takes no decision, who is told why. A caller with authorization on is not told.
 #[test]
 fn who_decides_a_deployment_is_told_to_the_application_and_is_told_that_it_waits() {
     if !git_available() {
         eprintln!("skipped: git is not on the PATH");
         return;
     }
-    let (fixture, _base, _work, _commit) = site("ci-deploy-deciders");
+    let (fixture, _base, _work, _commit) = site_kept_by("ci-deploy-deciders", Some(DECISIONS_SERVICE));
     let (target, _received) = fake_target(TOKEN);
     let environment_id = environment(&fixture, &target, TOKEN, true);
-    // the group: a reader, the requester, an account that does not view the repository and one that was a member before
+    // the group: a reader, the requester, an account that does not view the repository, one that was a member before and
+    // one from whom the application takes no decision, a maintainer too
     {
         let _entered = fixture.context.enter();
         let _authz = fixture.context.disable_authz();
+        crate::server::tests::user(&fixture.entity, "git.third");
         create(
             &fixture.entity,
             "moqui.security.UserGroup",
             &[("userGroupId", "SITE_APPROVERS")],
         );
         let at = |millis: i64| moqui_lib::object::basic_convert(&Value::I64(millis), "Timestamp").value;
-        for (user, thru) in [
-            (READER, None),
-            (WRITER, None),
-            ("git.nobody", None),
-            ("git.second", Some(2_000)),
+        for (user, group, thru) in [
+            (READER, "SITE_APPROVERS", None),
+            (WRITER, "SITE_APPROVERS", None),
+            ("git.nobody", "SITE_APPROVERS", None),
+            ("git.second", "SITE_APPROVERS", Some(2_000)),
+            ("git.third", "SITE_APPROVERS", None),
+            ("git.third", "GIT_WRITERS", None),
         ] {
             let mut member = EntityValue::make(&fixture.entity, "moqui.security.UserGroupMember").unwrap();
             member.set("userId", s(user));
-            member.set("userGroupId", s("SITE_APPROVERS"));
+            member.set("userGroupId", s(group));
             member.set("fromDate", at(1_000));
             member.set("thruDate", thru.map_or(Value::Null, at));
             member.create(&fixture.entity).unwrap();
         }
     }
     let name = format!("{DEPLOYMENTS}.find#GitDeploymentDeciders");
-    let everybody = || Value::List([WRITER, READER, "git.second", "git.nobody", "git.gone"].map(s).to_vec());
+    let everybody = || {
+        Value::List(
+            [WRITER, READER, "git.second", "git.third", "git.nobody", "git.gone"]
+                .map(s)
+                .to_vec(),
+        )
+    };
     let deciders = |deployment_id: &str| {
         let asked = [("deploymentId", s(deployment_id)), ("userIds", everybody())];
         let (out, errors) = as_application(&fixture, &name, &asked);
@@ -1819,6 +1852,14 @@ fn who_decides_a_deployment_is_told_to_the_application_and_is_told_that_it_waits
     );
     let waiting = requested_and_run(&fixture, "success");
     assert_eq!(deciders(&waiting), [READER]);
+    let decision = [("deploymentId", s(&waiting)), ("decision", s("refuse"))];
+    let (_, errors) = call(
+        &fixture,
+        "git.third",
+        &format!("{DEPLOYMENTS}.decide#GitDeployment"),
+        &decision,
+    );
+    assert!(errors.contains("Confirm your email address"), "{errors}");
     let mut told: Vec<String> = rows(
         &fixture,
         "moqui.security.user.NotificationMessage",

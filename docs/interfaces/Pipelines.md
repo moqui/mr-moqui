@@ -605,6 +605,11 @@ disabled only) which of those accounts decide a deployment: the rule `decide#Git
 opening of a lease its approver, each account asked as itself, whatever state the deployment is in. Smithy does, as it
 passes the decision on with authorization disabled.
 
+The application that keeps the repository has a say in it: an approver, a maintainer or a member of the group, decides
+only when [`rest-write-check-service`](Git-Hosting.md#rest) allows `deployment.approver` for that account (Smithy: a
+confirmed address, and no suspension on its site). It is asked of who decides, of who approved the lease and of who is
+told that the deployment waits, so the three are the same accounts.
+
 **The steps.** `request#GitDeployment` (the update right; a repository the caller does not view is not found) takes a
 branch (`refName`, the default branch when empty), protected or named by `allowedRefs`, and deploys its head, or
 `commitId` when given, a commit of that branch older than its head (a rollback, say). With `refName` a tag
@@ -676,8 +681,8 @@ or approval, deploying), then `success` (deployed), `failure` (failed) or `error
 page as its target. Whoever views the repository reads a status, so an ended one says only how it ended (`Deployed`,
 `Deploy failed`, `Deploy refused`, `Deploy cancelled`); why is in `errorText`. Keep users from posting it as for
 `ci/`: `git-server` `reserved-status-contexts="ci/,deploy/"`.
-The requester is told each end, and those of the approver group who decide the deployment (they view the repository and
-did not ask for it) when one is awaited or decided, on the notification topic
+The requester is told each end, and those of the approver group who decide the deployment (they view the repository, did
+not ask for it, and the application that keeps it takes their decision) when one is awaited or decided, on the notification topic
 `GitDeployment` (sub-topic the repository; `{deploymentId, repositoryId, environment, commitId, statusId}`).
 
 On moqui.org: a demo instance's environment for the protected main with no approval, which a rule or a person asks

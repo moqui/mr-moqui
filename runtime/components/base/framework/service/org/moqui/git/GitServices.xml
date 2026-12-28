@@ -990,7 +990,10 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="check" noun="GitRestWrite" type="interface">
         <description>The service git-server rest-write-check-service names: asked, with authorization off, before each
             write on a repository through the framework's REST (org.moqui.git.GitRestServices, /rest/s1/moqui/git), and
-            with operation read by resolve#RepositoryUrl and get#Repository to learn who keeps the repository. An
+            with operation read by resolve#RepositoryUrl and get#Repository to learn who keeps the repository, and with
+            deployment.approver whether the application takes a deployment's decision from userId, the current user, whom
+            the framework counts as an approver (docs/interfaces/Pipelines.md, Deployments; no write, so it is allowed
+            to an account the application's own operation takes one from). An
             application that keeps a repository (its own roles, gate and conversation, as Smithy does) answers allowed
             false for the writes it does not take this way, with a message and restUrl, the base of its own REST for
             the repository, which the refusal names; application names it in either case. A service that fails refuses
@@ -1002,7 +1005,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="operation" required="true"><description>read, ref.create, ref.delete, commitStatus.create,
                 mergeRequest.create, mergeRequest.update, mergeRequest.close, mergeRequest.reopen, mergeRequest.reviewers,
                 mergeRequest.review, mergeRequest.comment, mergeRequest.resolveThread, mergeRequest.merge, pipeline.run, pipeline.rerun, pipeline.cancel, pipeline.approve,
-                job.retry</description></parameter>
+                job.retry, deployment.request, deployment.decide, deployment.cancel, deployment.approver</description></parameter>
             <parameter name="userId"/>
             <parameter name="mergeRequestId"/>
         </in-parameters>

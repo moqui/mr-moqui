@@ -589,7 +589,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="find" noun="GitDeploymentDeciders" type="rust" location="moqui_git::ci::service::deploys::find_git_deployment_deciders">
         <description>Which of userIds decide a deployment, by the rule decide#GitDeployment holds its caller to (never who
             asked for it; members of the approver group its environment names, or of a managed instances' environment's,
-            as they are now), whatever state it is in. For an application that offers the decision: authorization
+            as they are now; and from whom the application that keeps the repository takes a decision, check#GitRestWrite's
+            deployment.approver), whatever state it is in. For an application that offers the decision: authorization
             disabled only, as it tells of the rights of others.</description>
         <in-parameters>
             <parameter name="deploymentId" required="true"/>

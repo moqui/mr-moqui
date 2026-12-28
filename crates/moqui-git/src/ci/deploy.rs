@@ -562,9 +562,9 @@ fn lease_approver(entity: &EntityFacade, lease_id: &str) -> Result<String, Error
 }
 
 /// Whether the user `user_id` decides the deployment, whatever its state: not its requester, and an approver of its
-/// environment, checked as themselves with authorization on, as decide#GitDeployment checks its caller. Asked of who
-/// approved its lease, of who is told that it waits, and by `find#GitDeploymentDeciders`. `permitted` as for
-/// [`approver_now`].
+/// environment from whom the application that keeps the repository takes a decision, checked as themselves with
+/// authorization on, as decide#GitDeployment checks its caller. Asked of who approved its lease, of who is told that it
+/// waits, and by `find#GitDeploymentDeciders`. `permitted` as for [`approver_now`].
 pub(crate) fn user_decides(
     entity: &EntityFacade,
     deployment: &EntityValue,
@@ -586,7 +586,9 @@ pub(crate) fn user_decides(
             .and_then(|environment| field(&environment, "approverUserGroupId"))
     };
     moqui_core::user::as_user(user_id, || {
-        approver_now(group.as_deref(), &repository, permitted) && instance_approver(entity, deployment).is_ok()
+        approver_now(group.as_deref(), &repository, permitted)
+            && instance_approver(entity, deployment).is_ok()
+            && application_takes(&repository).is_ok()
     })
     .unwrap_or(false)
 }
@@ -646,6 +648,20 @@ pub(crate) fn approver_now(group: Option<&str>, repository_id: &str, permitted: 
     match group {
         Some(group) => moqui_core::user::is_in_group(group).unwrap_or(false) && permitted(repository_id, "view"),
         None => permitted(repository_id, "delete"),
+    }
+}
+
+/// Whether the application that keeps the repository takes a decision from the current user, an approver by the engine's
+/// own rule: `git-server` `rest-write-check-service` is asked `deployment.approver` (Smithy takes none from an account
+/// with no confirmed address, or one suspended on its site). Why not, in its words. Yes where no application keeps it.
+pub(crate) fn application_takes(repository_id: &str) -> Result<(), String> {
+    let keeper = crate::service::rest::keeper(repository_id, "deployment.approver", None);
+    if keeper.allowed {
+        Ok(())
+    } else if keeper.message.is_empty() {
+        Err("the application that keeps this repository takes no decision from this account".to_string())
+    } else {
+        Err(keeper.message)
     }
 }
 
