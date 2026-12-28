@@ -68,6 +68,17 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/ui/WatchPeople.js').execute('names', context))</script></actions>
     </service>
 
+    <service verb="forget" noun="UserNames" type="rust" location="moqui_core::service::chat::forget_user_names"
+            allow-remote="false" transaction="ignore">
+        <description>Internal: what two users are told of each other (get#UserNames), which this server keeps for a while, is asked
+            anew, once the caller's transaction commits. For a block in the chat that was written or lifted, so that in a place
+            both are in it holds at once.</description>
+        <in-parameters>
+            <parameter name="userId" required="true"/>
+            <parameter name="otherUserId" required="true"/>
+        </in-parameters>
+    </service>
+
     <service verb="open" noun="PeopleChat" allow-remote="false">
         <description>A chat with people who have the record open that a screen of the current user's own is about now: with the one of
             userId in a direct room, or with all of them. The people are those get#People gives this user with chat, never the

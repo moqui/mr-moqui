@@ -83,3 +83,4 @@ org.moqui.security.VaultServices: ack#VaultKeyVersion add#VaultMember approve#Va
 org.moqui.sso.AuthServices: confirm#AppLogin exchange#AppCode handle#Callback issue#AppCode login#User logout#User start#AppLogin
 org.moqui.sso.RecentAuthServices: reauthenticate#User require#RecentAuth send#ReauthCode send#ReauthEmailCode
 org.moqui.ui.ShellServices: call#Providers publish#ShellCounts set#UserScreenTheme
+org.moqui.ui.WatchServices: forget#UserNames
