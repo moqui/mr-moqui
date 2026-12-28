@@ -245,6 +245,18 @@ Wave 1 (2026-12-28): steps 1, 2, 3, 4, A1 and A3, each reviewed and fixed. What 
   transition `attachment` and a file list; `NotesTui` lists no files yet, and the snippet in the Notes list shows a picture's address as text
   (both for C2). `MapOverlays.js` exports `maxBytes()`, and `store#Overlay` and Browse's `addOverlay` answer `bounds`.
   `mantle.work.CalendarServices.import#Calendar` takes `fileLocation`, internal. A track over the antimeridian opens on the whole world.
+- **CalcGrid** (D1 to D4, 2026-12-28). `Access::may_change` is the rule for an author under one profile alone: a document whose data the
+  profile offers, or one over no data that is their own. A decimal of any length in a CSV is a number; a leading zero or more than 15 digits
+  before the point keep a column as text. A policy field `calcDocuments` false (Commons) refuses documents, shares and panels. A 32 MB workbook
+  fits a script's heap when one array is held at a time. Unsaved sheets are kept by a request marked `X-Moqui-Watch-Check`, which does not keep
+  the sign-in, and for 20 minutes after the page is left. Still open: the page shows the edit tools on a document the person may not change (the
+  edit is refused with a message); the first save of a new document should answer `seq`, so that the view follows others' edits from the start;
+  the same content saved again is told as a conflict, as the workbook holds its time; the terminal saves copies only; whether Assist's sheet
+  tools should refuse a room its person opened from a file Assist may not open.
+- **Converter, A4** (on its lane): also a limit of 8 MiB of Markdown for all sections; `format` is html, md, txt or epub; tel links are kept;
+  `html_md` keeps the pictures of an `<svg>` of a document. Markdown files pass through with their raw HTML, so the import runs
+  `StringUtilities.cleanMarkdown` on them. A picture on a website keeps its address and is counted in a note. The first section of a split
+  book may be `Opening pages`.
 - **Left as is.** The Files editor closes without asking when Escape or a click beside it leaves changed text, as other dialogs do.
 
 ### 1. One rule for file kinds (first, alone) (mr-moqui, mr-boss)
