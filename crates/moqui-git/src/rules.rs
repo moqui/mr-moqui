@@ -46,7 +46,7 @@ pub(crate) struct BranchRule {
     pub push_group: Option<String>,
     /// Path patterns ([`glob`]) whose change needs an approval of the current head by a member of `path_group`.
     pub protected_paths: Vec<String>,
-    /// Who approves a change of `protected_paths`; none: such a change does not merge.
+    /// Who approves a change of `protected_paths`; none: who maintains the repository (the delete right on it).
     pub path_group: Option<String>,
 }
 
@@ -212,6 +212,8 @@ pub(crate) struct PathReview<'a> {
     pub approvals: &'a [(String, String)],
     /// Whether a user is in a group.
     pub in_group: &'a dyn Fn(&str, &str) -> bool,
+    /// Of the approvers, those who maintain the repository: they approve for a rule that names no group.
+    pub maintainers: &'a [String],
 }
 
 #[cfg(test)]
@@ -222,6 +224,7 @@ impl PathReview<'_> {
         head: "",
         approvals: &[],
         in_group: &no_group,
+        maintainers: &[],
     };
 }
 
@@ -256,21 +259,31 @@ pub(crate) struct Locked<'a> {
     pub group: Option<&'a str>,
 }
 
+/// Whether one of `rules` leaves the approval of its protected paths to who maintains the repository: it names no
+/// approver group.
+pub(crate) fn maintainers_approve(rules: &[BranchRule]) -> bool {
+    rules
+        .iter()
+        .any(|rule| !rule.protected_paths.is_empty() && rule.path_group.is_none())
+}
+
 /// The first rule whose protected paths `paths` changes with no approval of the current head by a member of the
-/// rule's approver group: an older head's never counts, whatever `dismissStaleApprovals` says
-/// (docs/interfaces/Git-Hosting.md, "Branch rules").
+/// rule's approver group, or with no group by who maintains the repository: an older head's never counts, whatever
+/// `dismissStaleApprovals` says (docs/interfaces/Git-Hosting.md, "Branch rules").
 pub(crate) fn locked_paths<'a>(rules: &'a [BranchRule], paths: &PathReview<'a>) -> Option<Locked<'a>> {
     for rule in rules {
         let locked = protected_changes(rule, paths.changed_paths);
         if locked.is_empty() {
             continue;
         }
-        let approved = rule.path_group.as_deref().is_some_and(|group| {
-            paths
-                .approvals
-                .iter()
-                .any(|(user, commit)| commit.eq_ignore_ascii_case(paths.head) && (paths.in_group)(user, group))
-        });
+        let may_approve = |user: &String| match rule.path_group.as_deref() {
+            Some(group) => (paths.in_group)(user, group),
+            None => paths.maintainers.contains(user),
+        };
+        let approved = paths
+            .approvals
+            .iter()
+            .any(|(user, commit)| commit.eq_ignore_ascii_case(paths.head) && may_approve(user));
         if !approved {
             return Some(Locked {
                 paths: locked,
@@ -287,7 +300,7 @@ pub(crate) fn check_paths(rules: &[BranchRule], paths: &PathReview) -> Result<()
         Some(locked) => Err(format!(
             "GitProtectedPath: {} needs an approval of the head from {}",
             locked.paths.join(", "),
-            locked.group.unwrap_or("an approver group (the rule names none)")
+            locked.group.unwrap_or("a maintainer of the repository")
         )),
         None => Ok(()),
     }

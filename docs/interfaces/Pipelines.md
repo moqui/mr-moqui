@@ -188,7 +188,7 @@ also write a context the target branch's pipeline does not have. Name in `requir
 target branch's pipeline defines (the engine does not read the target's file to decide which are required; the
 branch rule's list is what decides). A merge request could also edit `ci.xml` to remove a gate job, or edit the
 files a job compares with: list them in the rule's `protectedPaths` (`test/journeys/*,test/surface/*,ci.xml`), and a
-change of one then needs an approval of the head by the rule's `pathApproverGroupId`
+change of one then needs an approval of the head by the rule's `pathApproverGroupId`, or with none by a maintainer
 ([Git-Hosting, Branch rules](Git-Hosting.md#branch-rules)). The
 status's target is the run's page: what `git-ci` `run-url-service` answers
 (`org.moqui.git.GitCiServices.get#PipelineRunUrl`), else (no service, no `url` from it for a repository whose page is

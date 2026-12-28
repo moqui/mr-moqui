@@ -1145,10 +1145,11 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="allowedMergeMethods"/>
             <parameter name="pushUserGroupId"/>
             <parameter name="protectedPaths"><description>Comma separated path patterns whose change needs an approval
-                of the head by a member of pathApproverGroupId. A call that names neither this nor pathApproverGroupId
-                leaves the rule's as they are; an empty value takes them out. They bind merge requests: with
+                of the head by a member of pathApproverGroupId, or with none by who maintains the repository (delete). A
+                call that does not name this, or pathApproverGroupId, leaves what the rule has; an empty value takes it out. They bind merge requests: with
                 requireMergeRequest N, who may push to the branch changes these files too, and a message says so</description></parameter>
-            <parameter name="pathApproverGroupId"/>
+            <parameter name="pathApproverGroupId"><description>The group whose members, and nobody else, approve a change of
+                protectedPaths; none: who maintains the repository</description></parameter>
         </in-parameters>
         <out-parameters><parameter name="branchRuleId"/></out-parameters>
         <actions>

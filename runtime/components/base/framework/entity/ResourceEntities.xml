@@ -541,9 +541,10 @@ along with this software (see the LICENSE.md file). If not, see
             merge request where no rule of the ref asks for an approval</description></field>
         <field name="protectedPaths" type="text-long"><description>Comma separated path patterns (* any run of
             characters, / too): a merge request that changes a file one names needs an approval of its current head by
-            a member of pathApproverGroupId, whatever dismissStaleApprovals says</description></field>
-        <field name="pathApproverGroupId" type="id"><description>The group whose members approve a change of
-            protectedPaths; with protectedPaths and none, such a change does not merge</description></field>
+            a member of pathApproverGroupId, or with none by who maintains the repository, whatever
+            dismissStaleApprovals says</description></field>
+        <field name="pathApproverGroupId" type="id"><description>The group whose members, and nobody else, approve a
+            change of protectedPaths; none: who maintains the repository (the delete right)</description></field>
         <relationship type="one" related="moqui.resource.GitRepository"/>
         <relationship type="one-nofk" title="Push" related="moqui.security.UserGroup">
             <key-map field-name="pushUserGroupId" related="userGroupId"/></relationship>

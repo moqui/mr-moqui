@@ -714,7 +714,7 @@ merge request`). Match the start of the error; the text after it may change.
 | Code | From | When |
 |---|---|---|
 | `GitProtectedBranch` | `commit#GitFiles`, `create#GitRef`, `delete#GitRef`, `merge#GitRefs`, `merge#MergeRequest`, a push | the branch rules refuse the change |
-| `GitProtectedPath` | `merge#MergeRequest` | it changes a protected path of the target's rules with no approval of its head by the rule's approver group |
+| `GitProtectedPath` | `merge#MergeRequest` | it changes a protected path of the target's rules with no approval of its head by the rule's approver group, or with no group by a maintainer of the repository |
 | `GitRefExists` | `create#GitRef`, `commit#GitFiles` (`newBranch`) | the branch or tag is there |
 | `GitBadRefName` | `commit#GitFiles` (`newBranch`), the ref writes | not a name git takes for a branch or tag |
 | `GitDefaultBranch` | `delete#GitRef` | the default branch cannot be deleted |
@@ -771,16 +771,20 @@ mirror or an import), `requiredStatusContexts`, `allowedMergeMethods` and `pushU
 and only they merge a merge request while no rule of the ref asks for an approval; with `requiredApprovals` 1 or more
 anyone with the update right merges one that has its approvals).
 `protectedPaths` (comma separated path patterns, `*` any run of characters, `/` too) and `pathApproverGroupId` lock
-files: a merge request that changes a file one names, from its merge base to its head, merges only with an approval
-of its current head by a member of that group. An approval of an older head never counts for it, whatever
-`dismissStaleApprovals` says, and with no group such a change does not merge. The refusal names the files and the
-group (`GitProtectedPath: merge request !3 cannot merge yet: test/journeys/Sales/Lead.txt needs an approval of the
-head from RELEASE_OWNERS`); `get#MergeRequestApprovals` answers it as `protectedPathRefusal`, and `get#MergeRequest`
-lists it in `missingList`. The files are compared twice: the merge request's, and what the merge would write on the target,
-whatever its method. The lock is of merge requests: a member of `pushUserGroupId`, with neither that nor
-`requireMergeRequest` anyone with the update right, `merge#GitRefs` and `commit#GitFiles` by such a user, and a write through
-`git://` change these files with no approval, so set `requireMergeRequest` beside it, and a `pushUserGroupId` only of people
-who may (`store#GitBranchRule` says so when `requireMergeRequest` is off). Give the group only the people who approve such a change: no agent, CI or bot account.
+files: a merge request that changes a file one names, from its merge base to its head, merges only with an approval of
+its current head by a member of that group. With no group who maintains the repository approves it: a user with the
+delete right on it, the right that changes the branch rules, decided as that user now. The approval is a counted one, so
+never its author's, and one of an older head never counts for it, whatever `dismissStaleApprovals` says. The refusal
+names the files and the group, or a maintainer of the repository (`GitProtectedPath: merge request !3 cannot merge yet:
+test/journeys/Sales/Lead.txt needs an approval of the head from RELEASE_OWNERS`); `get#MergeRequestApprovals` answers it
+as `protectedPathRefusal`, and `get#MergeRequest` lists it in `missingList` (also as `protectedPathReason`, with
+`protectedPathList` and `protectedPathGroupId`, for an application that does not name the group to its readers). The
+files are compared twice: the merge request's, and what the merge would write on the target, whatever its method. The
+lock is of merge requests: a member of `pushUserGroupId`, with neither that nor `requireMergeRequest` anyone with the
+update right, `merge#GitRefs` and `commit#GitFiles` by such a user, and a write through `git://` change these files with
+no approval, so set `requireMergeRequest` beside it, and a `pushUserGroupId` only of people who may
+(`store#GitBranchRule` says so when `requireMergeRequest` is off). Give the group only the people who approve such a
+change: no agent, CI or bot account; and name one where such an account has the delete right.
 The git server enforces them before a pushed ref moves (the refusal shows on the client, `protected branch: main changes
 through a merge request`), and so do the ref services: they are built in, not a gitECA rule a component could remove.
 Every rule that names a ref applies. A write through `git://` (a wiki save, release notes) by a user with the update

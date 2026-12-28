@@ -1242,8 +1242,44 @@ fn join_group(fixture: &Fixture, user: &str, group: &str) {
     row.create(&fixture.entity).unwrap();
 }
 
+/// A user who may push to every repository and not maintain it (no delete right).
+const PUSHER: &str = "git.pusher";
+
+/// Make [`PUSHER`], after [`grant_entities`].
+fn pusher(fixture: &Fixture) {
+    {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        user(&fixture.entity, PUSHER);
+        create(
+            &fixture.entity,
+            "moqui.security.UserGroup",
+            &[("userGroupId", "GIT_PUSHERS")],
+        );
+        for (artifacts, action) in [
+            ("ENTITY_ALL", "AUTHZA_ALL"),
+            ("GIT_ALL", "AUTHZA_VIEW"),
+            ("GIT_ALL", "AUTHZA_CREATE"),
+            ("GIT_ALL", "AUTHZA_UPDATE"),
+        ] {
+            create(
+                &fixture.entity,
+                "moqui.security.ArtifactAuthz",
+                &[
+                    ("artifactAuthzId", &format!("PUSH_{artifacts}_{action}")),
+                    ("userGroupId", "GIT_PUSHERS"),
+                    ("artifactGroupId", artifacts),
+                    ("authzTypeEnumId", "AUTHZT_ALWAYS"),
+                    ("authzActionEnumId", action),
+                ],
+            );
+        }
+    }
+    join_group(fixture, PUSHER, "GIT_PUSHERS");
+}
+
 #[test]
-fn a_protected_path_merges_only_with_an_approver_groups_approval_of_the_head() {
+fn a_protected_path_merges_only_with_an_approval_of_the_head_by_the_rules_group_or_a_maintainer() {
     if !git_available() {
         eprintln!("skipped: git is not on the PATH");
         return;
@@ -1474,6 +1510,82 @@ fn a_protected_path_merges_only_with_an_approver_groups_approval_of_the_head() {
         "org.moqui.git.GitReviewServices.merge#MergeRequest",
         &[("mergeRequestId", s(get(&created, "mergeRequestId")))],
     );
+
+    // the rule's group taken out: who maintains the repository approves, and who may only push does not
+    pusher(&fixture);
+    ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitServices.store#GitBranchRule",
+        &[
+            ("branchRuleId", s(&rule)),
+            ("repositoryId", s("paths")),
+            ("refPattern", s("main")),
+            ("pathApproverGroupId", s("")),
+        ],
+    );
+    work.ok(&["fetch", "origin"]);
+    work.ok(&["checkout", "-b", "maintained", "origin/main"]);
+    work.commit(&[("ci.xml", "<ci/>\n")], "Pipeline");
+    work.ok(&["push", "origin", "maintained"]);
+    let created = ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitReviewServices.create#MergeRequest",
+        &[
+            ("repositoryId", s("paths")),
+            ("sourceRef", s("maintained")),
+            ("title", s("Maintained")),
+        ],
+    );
+    let mr_id = get(&created, "mergeRequestId").to_string();
+    let approve = |user: &str| {
+        ok(
+            &fixture,
+            user,
+            "org.moqui.git.GitReviewServices.submit#MergeRequestReview",
+            &[
+                ("mergeRequestId", s(&mr_id)),
+                ("decision", s("approve")),
+                ("expectedHeadCommitId", s(&work.head())),
+            ],
+        )
+    };
+    let merge = || {
+        call(
+            &fixture,
+            WRITER,
+            "org.moqui.git.GitReviewServices.merge#MergeRequest",
+            &[("mergeRequestId", s(&mr_id))],
+        )
+        .1
+    };
+    let detail = || {
+        ok(
+            &fixture,
+            WRITER,
+            "org.moqui.git.GitReviewServices.get#MergeRequest",
+            &[("mergeRequestId", s(&mr_id))],
+        )
+    };
+    approve(PUSHER);
+    let waiting = detail();
+    assert_eq!(text_of(&waiting["approvalCount"]), "1", "{waiting:?}");
+    let reason = "ci.xml needs an approval of the newest commit by a maintainer of the repository";
+    assert_eq!(get(&waiting, "protectedPathReason"), reason, "{waiting:?}");
+    assert_eq!(
+        list(&waiting, "missingList").iter().map(text_of).collect::<Vec<_>>(),
+        [reason]
+    );
+    let errors = merge();
+    assert!(
+        errors.contains("ci.xml needs an approval of the head from a maintainer of the repository"),
+        "{errors}"
+    );
+    approve(APPROVER);
+    assert_eq!(list(&detail(), "missingList").len(), 0);
+    let errors = merge();
+    assert!(errors.trim().is_empty(), "{errors}");
 }
 
 /// The check of a merge's result is asked, by every method, for the paths the target would change by, and before anything

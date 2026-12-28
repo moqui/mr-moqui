@@ -2171,6 +2171,9 @@ struct Approvals {
     /// Each counted approver with the commit their approval was given on (before `dismissStaleApprovals`, excluding
     /// uncovered pushers), for protected path checks ([`rules::check_paths`]).
     by_commit: Vec<(String, String)>,
+    /// Those of `by_commit` who maintain the repository (delete), decided as that user now. Asked only where a rule
+    /// leaves its protected paths to them ([`rules::maintainers_approve`]).
+    maintainers: Vec<String>,
 }
 
 /// The approvals of merge request `request`, with its source at `head`, that count toward the required approvals of its
@@ -2226,14 +2229,25 @@ fn counted_approvals(
         .map(|(user, _)| user)
         .filter(|user| !pushers.contains(user))
         .collect();
-    let by_commit = approved
+    let by_commit: Vec<(String, String)> = approved
         .into_iter()
         .filter(|(user, _)| !pushers.contains(user))
         .collect();
+    let maintainers = if rules::maintainers_approve(rules) {
+        by_commit
+            .iter()
+            .map(|(user, _)| user)
+            .filter(|user| moqui_core::user::as_user(user, || may(id, "delete")).unwrap_or(false))
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
     Ok(Approvals {
         counted,
         pushers,
         by_commit,
+        maintainers,
     })
 }
 
@@ -2407,8 +2421,8 @@ fn user_in_group(user: &str, group: &str) -> bool {
 /// `get#MergeRequestApprovals`: for a viewer of the merge request's repository, the approvals that count toward the
 /// target's branch rules ([`counted_approvals`]; of the current head when the rules dismiss stale approvals). Out:
 /// `approvalCount`, `approverUserIdList`, `pusherUserIdList` (who approved and pushed what no other approval covers),
-/// `protectedPathRefusal`, with the files that wait for an approval as `protectedPathList` and who gives it as
-/// `protectedPathGroupId`.
+/// `protectedPathRefusal`, with the files that wait for an approval as `protectedPathList` and the group that gives it as
+/// `protectedPathGroupId` (none: a maintainer of the repository).
 fn get_merge_request_approvals(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(mr_id) = text(parameters, "mergeRequestId") else {
         add_error("mergeRequestId is required");
@@ -2455,6 +2469,7 @@ fn get_merge_request_approvals(parameters: &Parameters, facade: &EntityFacade) -
         head: &head,
         approvals: &approvals.by_commit,
         in_group: &user_in_group,
+        maintainers: &approvals.maintainers,
     };
     // what cannot be compared (its target is gone) does not merge, and the approvals are told all the same
     let path_refusal = match &changed {
@@ -2626,6 +2641,7 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
             head: &head_text,
             approvals: &approvals.by_commit,
             in_group: &user_in_group,
+            maintainers: &approvals.maintainers,
         },
     )
     .and_then(|()| rules::check_merger(&found, &target_ref, &rules::current_user_in))
@@ -2642,6 +2658,7 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 head: &head_text,
                 approvals: &approvals.by_commit,
                 in_group: &user_in_group,
+                maintainers: &approvals.maintainers,
             },
         )
     };

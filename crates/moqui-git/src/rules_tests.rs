@@ -114,6 +114,8 @@ fn a_protected_path_needs_a_group_approval_of_the_current_head() {
                 head: "c2",
                 approvals,
                 in_group: &owner,
+                // who maintains the repository does not approve where the rule names a group
+                maintainers: &["writer".to_string()],
             },
         )
     };
@@ -136,7 +138,7 @@ fn a_protected_path_needs_a_group_approval_of_the_current_head() {
 }
 
 #[test]
-fn an_unprotected_change_or_a_rule_without_a_group_is_as_before() {
+fn an_unprotected_change_merges_and_with_no_group_a_maintainer_approves() {
     let rules = locked_rule();
     let changed = vec!["src/a.rs".to_string(), "test/client/A.spec.js".to_string()];
     let paths = PathReview {
@@ -144,25 +146,38 @@ fn an_unprotected_change_or_a_rule_without_a_group_is_as_before() {
         head: "c2",
         approvals: &[],
         in_group: &owner,
+        maintainers: &[],
     };
     assert!(check_merge(&rules, "GmmMerge", 0, &[], &paths).is_ok());
     assert_eq!(protected_changes(&rules[0], &["ci.xml".to_string()]), vec!["ci.xml"]);
-    // protected paths with no approver group: a change of one does not merge, whoever approved
+    // protected paths with no approver group: who maintains the repository approves the head, and nobody else
     let ungrouped = vec![BranchRule {
         path_group: None,
         ..rules[0].clone()
     }];
     let ci = vec!["ci.xml".to_string()];
-    let approvals = [("owner".to_string(), "c2".to_string())];
-    let paths = PathReview {
-        changed_paths: &ci,
-        head: "c2",
-        approvals: &approvals,
-        in_group: &owner,
+    let check = |user: &str, commit: &str| {
+        check_merge(
+            &ungrouped,
+            "GmmMerge",
+            1,
+            &[],
+            &PathReview {
+                changed_paths: &ci,
+                head: "c2",
+                approvals: &[(user.to_string(), commit.to_string())],
+                in_group: &owner,
+                maintainers: &["maintainer".to_string()],
+            },
+        )
     };
-    assert!(check_merge(&ungrouped, "GmmMerge", 1, &[], &paths)
-        .unwrap_err()
-        .contains("names none"));
+    for (user, commit) in [("owner", "c2"), ("maintainer", "c1")] {
+        let refused = check(user, commit).unwrap_err();
+        assert!(refused.contains("from a maintainer of the repository"), "{refused}");
+    }
+    assert_eq!(check("maintainer", "c2"), Ok(()));
+    assert!(maintainers_approve(&ungrouped));
+    assert!(!maintainers_approve(&rules));
 }
 
 #[test]
