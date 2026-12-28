@@ -446,6 +446,8 @@ fn a_protected_file_is_said_to_be_one() {
         ("a.docx", &old, "unsupportedFormat"),
         ("a.doc", &wrapped, "unsupportedFormat"),
         ("a.odt", &open, "encrypted"),
+        #[cfg(feature = "xlsx")]
+        ("a.ods", &open, "encrypted"),
     ] {
         // below the places for readers, which the tests beside this one take
         let read = || crate::document::decode(name, "", bytes, &json!({}), std::sync::Arc::new(|| false)).err();

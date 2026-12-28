@@ -320,6 +320,9 @@ their own and deleted. Its sources are entities and views, and search datasets: 
 app shows the screen under its own root ([Mounting the report screens](Monitoring.md#mounting-the-report-screens));
 BOSS shows it under Insights.
 
+The page, its sheet and the terminal's page are in the viewer's language, with the description of an access profile where
+it has a translation. The engine's own errors and notes, and the terminal's menu and status line, are English.
+
 What a person reads there is set in the authorization data, not in a document. A call is made one of two ways:
 
 - **The Tools app's own access** (no profile): every source of the data grid, no filter, for a holder of `TOOLS_APP`.

@@ -489,7 +489,8 @@ images. The reader bounds work at two million decoded characters or 200 PDF page
 
 #### A file shown to a person
 
-`FileServices.get#Preview` shows a file of a drive. For an archive, a message, a mailbox and a SQLite file it calls
+`FileServices.get#Preview` shows a file of a drive. For an archive, a message, a mailbox, a document and a SQLite file, and
+to say why a workbook does not open, it calls
 `preview#Document` (`location*`, `fileName*`, `table`, `maxRows`, `maxChars`), which does not check who asks: a service that
 calls it by location has checked that the user may have the file.
 
@@ -498,6 +499,8 @@ calls it by location has checked that the user may have the file.
 | ZIP, TAR, TGZ, GZ | `kind` `archive`, `rows` of `[name, size]`, at most 1,000 |
 | EML | `kind` `text`: who wrote it to whom, date, subject, the names of its attachments, and its text, also of a message that has only HTML |
 | MBOX | `kind` `text`: how many messages, and the first 200 subjects |
+| DOCX, ODT, PPTX, ODP, EPUB, RTF | `kind` `text`: its text, of which `get#Preview` asks for 4,000 characters |
+| XLSX, XLSM, XLSB, ODS | `kind` `spreadsheet`: the `sheetNames` alone; the rows are `ec.resource.readSheetPreview`'s |
 | SQLite | `kind` `spreadsheet`: the tables as `sheetNames`, and the first rows of `table`, else of the first one, under its columns; blobs are left out |
 
 `truncated` says that there is more. A file with no preview gives `reasonCode` (`busy`, `timeout`, `canceled`, `limit`,

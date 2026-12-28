@@ -66,7 +66,7 @@ fn a_zip_past_the_limits_of_a_read_is_listed() {
     );
     let twice = zipped([("a.txt".to_string(), 1), ("A.txt".to_string(), 1)].into_iter());
     assert_eq!(shown("a.zip", &twice), Err("malformed"));
-    assert_eq!(shown("a.docx", &many), Err("unsupportedFormat"));
+    assert_eq!(shown("a.doc", &many), Err("unsupportedFormat"));
 }
 
 /// As programs write them: with a link, and a long name in an entry of its own. A read refuses both.
@@ -133,6 +133,34 @@ fn a_message_is_its_text_and_a_mailbox_its_subjects() {
     );
     assert!(made.truncated);
     assert_eq!(refused("a.mbox", &mbox(1_500), &json!({})), Some("limit"));
+}
+
+/// A document is its text, and one that does not open says why, a workbook too.
+#[test]
+fn a_document_is_its_text_or_says_why_not() {
+    let text = br"{\rtf1 One\par Two\par}";
+    let made = shown("a.rtf", text).unwrap();
+    assert_eq!(
+        (made.kind, made.text.as_deref(), made.truncated),
+        ("text", Some("One\nTwo"), false)
+    );
+    let made = preview("a.rtf", text, "", Most { rows: 1, chars: 5 }).unwrap();
+    assert_eq!((made.text.as_deref(), made.truncated), (Some("One\nT"), true));
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("word/document.xml", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    let body = "<w:p><w:t>One</w:t></w:p><w:tbl><w:tr><w:tc><w:p><w:t>Two</w:t></w:p></w:tc></w:tr></w:tbl>";
+    write!(zip, "<w:document><w:body>{body}</w:body></w:document>").unwrap();
+    let made = shown("a.docx", &zip.finish().unwrap().into_inner()).unwrap();
+    assert_eq!((made.text.as_deref(), made.truncated), (Some("One\nTwo"), false));
+    let mut kinds = vec!["docx", "odt", "pptx", "odp", "epub"];
+    if cfg!(feature = "xlsx") {
+        kinds.extend(["xlsx", "xlsm", "xlsb", "ods"]);
+    }
+    for kind in kinds {
+        let name = format!("a.{kind}");
+        assert_eq!(shown(&name, b"PK\x03\x04 and no more"), Err("malformed"), "{name}");
+    }
 }
 
 #[cfg(feature = "sqlite")]

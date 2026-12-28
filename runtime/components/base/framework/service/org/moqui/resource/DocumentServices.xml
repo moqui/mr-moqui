@@ -108,8 +108,9 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="preview" noun="Document" type="rust" location="moqui_core::document::preview::preview_document" authz-action="view" allow-remote="false" read-only="true" transaction="ignore">
         <description>What a person sees of a file without a program for it: the names and sizes of what a ZIP, TAR, TGZ or GZ
             holds (kind archive), a message (EML) as text with the names of its attachments, the count and first 200
-            subjects of an MBOX (kind text), and the first rows of a table of a SQLite file under its columns, with the
-            tables as sheets (kind spreadsheet). For FileServices.get#Preview and callers like it, which have checked that
+            subjects of an MBOX, the text of a DOCX, ODT, PPTX, ODP, EPUB or RTF (kind text), and the first rows of a table of a SQLite file under its columns, with the
+            tables as sheets (kind spreadsheet). Of a workbook (XLSX, XLSM, XLSB, ODS) it gives the names of the sheets
+            alone, or why it does not open: its rows are ec.resource.readSheetPreview's. For FileServices.get#Preview and callers like it, which have checked that
             the user may have the file: never give it a location of a request. Read in a process of its own, within
             document-reader@max-bytes; a list of an archive unpacks nothing but a gzip, and ends at 1,000 entries. A file with
             no preview gives reasonCode alone (busy, timeout, canceled, limit, malformed, encrypted, unsupportedFormat,

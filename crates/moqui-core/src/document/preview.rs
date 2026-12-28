@@ -13,8 +13,8 @@
  */
 
 //! `preview#Document` (DocumentServices.xml has the contract): what a person sees of a file without a program for it: what an
-//! archive holds, a message, the subjects of a mailbox, the first rows of a table (plans/File-Opening.md, step A2). The
-//! readers are those Assist has, in a process of their own.
+//! archive holds, a message, the subjects of a mailbox, the text of an Office document, the first rows of a table
+//! (plans/File-Opening.md, step A2). The readers are those Assist has, in a process of their own.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -133,6 +133,8 @@ fn preview(name: &str, bytes: &[u8], table: &str, most: Most) -> Result<Preview>
     match kind.as_str() {
         "zip" | "tar" | "gz" | "tgz" | "mbox" => doc.info = true,
         "eml" => {}
+        "docx" | "odt" | "pptx" | "odp" | "epub" | "rtf" => {}
+        "xlsx" | "xlsm" | "xlsb" | "ods" => doc.info = true,
         "sqlite" | "sqlite3" | "db" => {
             doc.first_rows = Some(most.rows);
             if !table.is_empty() {
@@ -143,6 +145,12 @@ fn preview(name: &str, bytes: &[u8], table: &str, most: Most) -> Result<Preview>
     }
     away::parse(name, "", bytes, &mut doc)?;
     doc.check()?;
+    // what the readers of these leave out, as notes or hidden text, is no more of the file to see
+    match kind.as_str() {
+        "docx" | "odt" | "pptx" | "odp" | "epub" | "rtf" => return Ok(document(&doc, most.chars)),
+        "xlsx" | "xlsm" | "xlsb" | "ods" => return Ok(workbook(&doc)),
+        _ => {}
+    }
     let mut shown = match kind.as_str() {
         "eml" => message(&doc, most.chars),
         "mbox" => mailbox(&doc, most.chars),
@@ -185,6 +193,24 @@ fn text_of(text: &str, most: usize) -> Preview {
 fn names_of(outline: &[Json]) -> Vec<&str> {
     let members = outline.iter().filter(|entry| entry["member"].is_string());
     members.filter_map(|entry| entry["name"].as_str()).collect()
+}
+
+/// The text of an Office document, a presentation or a book, its paragraphs on lines of their own.
+fn document(doc: &Document, most: usize) -> Preview {
+    let lines: Vec<&str> = doc.parts.iter().filter_map(|part| part["text"].as_str()).collect();
+    let mut shown = text_of(lines.join("\n").trim(), most);
+    shown.truncated |= doc.cut;
+    shown
+}
+
+/// The sheets of a workbook that opens. Its rows are read with their formats elsewhere (`readSheetPreview`).
+fn workbook(doc: &Document) -> Preview {
+    let sheets = doc.outline.iter().filter_map(|entry| entry["sheet"].as_str());
+    Preview {
+        kind: "spreadsheet",
+        sheets: sheets.map(str::to_string).collect(),
+        ..Preview::default()
+    }
 }
 
 /// A message: who wrote what to whom, the names of its attachments, and its text.
