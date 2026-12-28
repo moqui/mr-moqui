@@ -17,7 +17,7 @@
 //! column or overlay. The session's side (keys, the `/assist/*` calls, follow on the screen) is
 //! `crate::session::assist`; docs/ui/TUI.md "Assist" says what the user sees.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::link::LinkError;
@@ -135,6 +135,8 @@ pub struct Bootstrap {
     pub agent_id: String,
     /// Each agent the user may use: its id and name.
     pub agents: Vec<(String, String)>,
+    /// Those reached by their name only (a link to a page): in no menu while another is the current one.
+    pub unlisted: BTreeSet<String>,
     /// The modes of the agents that have them, by agent id.
     pub modes: BTreeMap<String, Vec<String>>,
     /// Who judges in Auto-approve, for each agent that has it.
@@ -165,6 +167,10 @@ impl Bootstrap {
             .map(|agent| (text(agent, "agentId"), text(agent, "name")))
             .filter(|(id, _)| !id.is_empty())
             .collect();
+        let unlisted: BTreeSet<String> = state::list(value, "agents")
+            .filter(|agent| agent.get("listed").and_then(serde_json::Value::as_bool) == Some(false))
+            .map(|agent| text(agent, "agentId"))
+            .collect();
         let modes = state::list(value, "agents")
             .map(|agent| {
                 let modes = state::list(agent, "modes").filter_map(serde_json::Value::as_str);
@@ -186,7 +192,13 @@ impl Bootstrap {
             .collect();
         let agent_id = Some(text(value, "defaultAgentId"))
             .filter(|id| !id.is_empty())
-            .or_else(|| agents.first().map(|(id, _)| id.clone()))
+            .or_else(|| {
+                agents
+                    .iter()
+                    .map(|(id, _)| id)
+                    .find(|id| !unlisted.contains(*id))
+                    .cloned()
+            })
             .unwrap_or_else(|| "assist".to_string());
         let max_chars = value
             .get("limits")
@@ -203,6 +215,7 @@ impl Bootstrap {
                 "Assist is not available: no agent serves this user.".to_string()
             },
             agent_id,
+            unlisted,
             agents,
             modes,
             judges,
@@ -270,6 +283,10 @@ pub struct Assist {
     pub handoff: Option<String>,
     /// A screen asked for by follow: its answer is not the user's navigation.
     pub follow_nav: bool,
+    /// The agent a link asked for (`assistAgent`), opened once its page has come; and one that waits for the bootstrap,
+    /// which says whether the user is offered it.
+    pub link_agent: Option<String>,
+    pub waiting_agent: Option<String>,
     /// Fields Assist filled and the value each was given: tagged "Assist" while they hold it.
     pub filled: BTreeMap<String, String>,
     /// The run whose events were asked for last.
