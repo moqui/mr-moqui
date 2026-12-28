@@ -26,7 +26,7 @@ module.exports = {
     emits: ['room'],
     inject: { mScreen: { default: null } },
     data() {
-        return { loaded: !!memo.rooms, rooms: memo.rooms || [], me: memo.me || {}, prefs: memo.prefs || {}, roomId: null, componentVersion: 0,
+        return { loaded: !!memo.rooms, rooms: memo.rooms || [], me: memo.me || {}, words: memo.words || {}, prefs: memo.prefs || {}, roomId: null, componentVersion: 0,
             height: 520, newOpen: false, newUserIds: [], newName: '', fromNumber: '', numbers: [], busy: false, filter: '', archivedView: false,
             roomSheet: { open: false, room: null }, mailLines: memo.mailLines || {}, phoneOnly: false };
     },
@@ -166,6 +166,8 @@ module.exports = {
                 if (settings !== this.settingRevision) return this.refresh();
                 const json = result.json || {};
                 this.me = memo.me = json.me || {};
+                // the words of the app that mounts the panel
+                this.words = memo.words = (json.mount && json.mount.words) || {};
                 this.prefs = memo.prefs = json.prefs || {};
                 const previous = new Map(this.rooms.map((room) => [room.chatRoomId, room]));
                 this.rooms = memo.rooms = json.roomList || [];
@@ -867,7 +869,7 @@ module.exports = {
                                     class: "m-muted"
                                   }),
                                   _createElementVNode("div", { class: "text-subtitle2 q-mt-sm" }, _toDisplayString(_ctx.t('No conversations yet')), 1),
-                                  _createElementVNode("div", { class: "text-caption m-muted q-mb-sm" }, _toDisplayString(_ctx.t('Message a colleague: one person, or several for a group.')), 1),
+                                  _createElementVNode("div", { class: "text-caption m-muted q-mb-sm" }, _toDisplayString(_ctx.words.chatPanelStart || _ctx.t('Message a colleague: one person, or several for a group.')), 1),
                                   (!_ctx.home)
                                     ? (_openBlock(), _createBlock(_component_q_btn, {
                                         key: 0,
@@ -9600,7 +9602,7 @@ const chatRoom = {
     data() {
         roomCount += 1;
         return {
-            uid: roomCount, state: 'loading', room: null, member: null, access: {}, members: [], removedMembers: [], invitingBack: '', names: {}, block: null,
+            uid: roomCount, state: 'loading', hide: {}, room: null, member: null, access: {}, members: [], removedMembers: [], invitingBack: '', names: {}, block: null,
             joinUi: { links: false, requests: false, count: 0 },
             composerSuggests: [],
             menuLinks: [],
@@ -9889,7 +9891,10 @@ const chatRoom = {
         visibilityOptions() {
             if (this.room && this.room.roomTypeEnumId === 'CrtRecord')
                 return [{ value: 'CrvRecord', label: t('Anyone who can see the record') }, { value: 'CrvMembers', label: t('Members only: added by a member') }];
-            return [{ value: 'CrvMembers', label: t('Members only: added by a member (private)') }, { value: 'CrvUsers', label: t('Anyone in the organization (public)') }];
+            const options = [{ value: 'CrvMembers', label: t('Members only: added by a member (private)') }];
+            // a room that is public already keeps its choice where the app that mounts Chat makes none
+            if (!this.hide.publicRooms || (this.room && this.room.visibilityEnumId === 'CrvUsers')) options.push({ value: 'CrvUsers', label: t('Anyone in the organization (public)') });
+            return options;
         },
         readersBySeq() {
             const out = {};
@@ -10352,6 +10357,8 @@ const chatRoom = {
             return this.get('roomView', { chatRoomId: roomId, aroundSeq: aroundSeq || '', limit: 50 }).then((json) => {
                 if (this.roomId !== roomId || (json.room && json.room.chatRoomId !== roomId)) return;
                 if (!json.room) { this.state = 'missing'; return; }
+                // what the app that mounts Chat leaves out of a room
+                this.hide = json.hide || {};
                 this.applyMeta(json, settings);
                 const page = json.timeline || {};
                 this.mergeNames(page.userNames);
@@ -12981,7 +12988,7 @@ module.exports = {
             simLoaded: false, simNew: null, simDraft: null, simSpam: [],
             // a share into a room (shareText): the text, and the room picked, whose draft it becomes
             share: { open: false, text: '', roomId: null },
-            loaded: false, height: 600, me: {}, prefs: {}, rooms: [], spamRooms: [], filteredCount: 0, filter: 'all', search: '', drafts: {}, roomId: null, seq: null, thread: null,
+            loaded: false, height: 600, me: {}, mount: { hide: {}, words: {} }, prefs: {}, rooms: [], spamRooms: [], filteredCount: 0, filter: 'all', search: '', drafts: {}, roomId: null, seq: null, thread: null,
             newDirect: { open: false, userIds: [], busy: false, name: '', fromNumber: '', numbers: [] }, newRoom: { open: false, type: 'private', name: '', topic: '', userIds: [], busy: false },
             browse: { open: false, search: '', list: [], loading: false, listed: [] },
             // the folded groups of the rail, by key (kept per user: foldKey), the Activity or Threads feed and each direct
@@ -13500,6 +13507,8 @@ module.exports = {
         loadRooms() {
             return this.get('chatData').then((json) => {
                 this.me = json.me || {};
+                // what the app that mounts Chat leaves out of it, and its words
+                this.mount = json.mount || { hide: {}, words: {} };
                 this.prefs = json.prefs || {};
                 // the whole app's screen security, as the account has it now (phase 21)
                 if (moqui.chat && moqui.chat.screen) moqui.chat.screen.applyApp(this.prefs.screenSecurity || 'off');
@@ -14182,31 +14191,34 @@ module.exports = {
                                       }, 8, ["onClick"])), [
                                         [_directive_close_popup]
                                       ]),
-                                      _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                        clickable: "",
-                                        onClick: $event => (_ctx.openBrowse())
-                                      }, {
-                                        default: _withCtx(() => [
-                                          _createVNode(_component_q_item_section, { avatar: "" }, {
-                                            default: _withCtx(() => [
-                                              _createVNode(_component_q_icon, { name: "sym_o_travel_explore" })
-                                            ]),
-                                            _: 1
-                                          }),
-                                          _createVNode(_component_q_item_section, null, {
-                                            default: _withCtx(() => [
-                                              _createTextVNode(_toDisplayString(_ctx.t('Browse rooms')), 1)
-                                            ]),
-                                            _: 1
-                                          })
-                                        ]),
-                                        _: 1
-                                      }, 8, ["onClick"])), [
-                                        [_directive_close_popup]
-                                      ]),
-                                      (_ctx.me.nodeCommands)
+                                      (_ctx.loaded && !_ctx.mount.hide.publicRooms)
                                         ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                             key: 0,
+                                            clickable: "",
+                                            onClick: $event => (_ctx.openBrowse())
+                                          }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_icon, { name: "sym_o_travel_explore" })
+                                                ]),
+                                                _: 1
+                                              }),
+                                              _createVNode(_component_q_item_section, null, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.t('Browse rooms')), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }, 8, ["onClick"])), [
+                                            [_directive_close_popup]
+                                          ])
+                                        : _createCommentVNode("", true),
+                                      (_ctx.me.nodeCommands)
+                                        ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                            key: 1,
                                             clickable: "",
                                             class: "m-chat-node-room",
                                             onClick: $event => (_ctx.openNodeRoom())
@@ -14822,7 +14834,7 @@ module.exports = {
                                       class: "m-muted"
                                     }),
                                     _createElementVNode("div", { class: "text-subtitle2 q-mt-sm" }, _toDisplayString(_ctx.t('Start a conversation')), 1),
-                                    _createElementVNode("div", { class: "text-caption m-muted q-mb-md" }, _toDisplayString(_ctx.t('Message a colleague, or make a room for a team or a topic.')), 1),
+                                    _createElementVNode("div", { class: "text-caption m-muted q-mb-md" }, _toDisplayString(_ctx.mount.words.chatStart || _ctx.t('Message a colleague, or make a room for a team or a topic.')), 1),
                                     _createVNode(_component_q_btn, {
                                       unelevated: "",
                                       "no-caps": "",
@@ -14831,15 +14843,18 @@ module.exports = {
                                       label: _ctx.t('New direct message'),
                                       onClick: $event => (_ctx.openNewDirect())
                                     }, null, 8, ["label", "onClick"]),
-                                    _createVNode(_component_q_btn, {
-                                      flat: "",
-                                      "no-caps": "",
-                                      color: "primary",
-                                      icon: "sym_o_travel_explore",
-                                      label: _ctx.t('Browse rooms'),
-                                      class: "q-mt-xs",
-                                      onClick: $event => (_ctx.openBrowse())
-                                    }, null, 8, ["label", "onClick"])
+                                    (!_ctx.mount.hide.publicRooms)
+                                      ? (_openBlock(), _createBlock(_component_q_btn, {
+                                          key: 0,
+                                          flat: "",
+                                          "no-caps": "",
+                                          color: "primary",
+                                          icon: "sym_o_travel_explore",
+                                          label: _ctx.t('Browse rooms'),
+                                          class: "q-mt-xs",
+                                          onClick: $event => (_ctx.openBrowse())
+                                        }, null, 8, ["label", "onClick"]))
+                                      : _createCommentVNode("", true)
                                   ]))
                                 : (_ctx.loaded && !_ctx.shownRooms.length)
                                   ? (_openBlock(), _createElementBlock("div", {
@@ -15132,20 +15147,23 @@ module.exports = {
                       width: "560"
                     }, {
                       default: _withCtx(() => [
-                        _createVNode(_component_q_btn_toggle, {
-                          modelValue: _ctx.newRoom.type,
-                          "onUpdate:modelValue": $event => ((_ctx.newRoom.type) = $event),
-                          spread: "",
-                          dense: "",
-                          "no-caps": "",
-                          unelevated: "",
-                          "toggle-color": "primary",
-                          class: "q-mb-xs",
-                          options: [{label: _ctx.t('Private'), value: 'private', icon: 'sym_o_groups'}, {label: _ctx.t('Public'), value: 'public', icon: 'sym_o_tag'}]
-                        }, null, 8, ["modelValue", "onUpdate:modelValue", "options"]),
+                        (!_ctx.mount.hide.publicRooms)
+                          ? (_openBlock(), _createBlock(_component_q_btn_toggle, {
+                              key: 0,
+                              modelValue: _ctx.newRoom.type,
+                              "onUpdate:modelValue": $event => ((_ctx.newRoom.type) = $event),
+                              spread: "",
+                              dense: "",
+                              "no-caps": "",
+                              unelevated: "",
+                              "toggle-color": "primary",
+                              class: "q-mb-xs",
+                              options: [{label: _ctx.t('Private'), value: 'private', icon: 'sym_o_groups'}, {label: _ctx.t('Public'), value: 'public', icon: 'sym_o_tag'}]
+                            }, null, 8, ["modelValue", "onUpdate:modelValue", "options"]))
+                          : _createCommentVNode("", true),
                         _createElementVNode("div", { class: "text-caption m-muted q-mb-sm" }, _toDisplayString(_ctx.newRoom.type === 'public' ? _ctx.t('Anyone can find this room, read it and join.') : _ctx.t('Only the people in it see it; members add others.')), 1),
                         (_ctx.newRoom.type !== 'public')
-                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
+                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
                               _createVNode(_component_q_toggle, {
                                 "model-value": _ctx.newRoom.encrypted,
                                 name: "roomEncrypted",

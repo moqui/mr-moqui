@@ -919,7 +919,9 @@ user without that provider is not offered it. Calls, Voicemail's slot is `voicem
 `{store, emailMessageId, communicationEventId}` (`store` `email` with the mail message's id, or `internal` with the internal
 message's communication event); an action there with `hook="create-from"` posts Mail's `createRecord` transition, which
 hands the message's ids and the action's `kind` to the `create-from` providers as Chat's `createFrom` does (IronStone's
-Sales adds Create lead there).
+Sales adds Create lead there). Where several apps mount Comms' screens, an action of one app's own work names that app's roots in
+`app-root`. An app that mounts them may also [leave parts out and say things in its own
+words](../ui/Qvt-Client.md#parts-and-words-of-a-mounted-screen).
 
 **Composer suggestions.** An app may put up to 3 short drafts above a member's composer in a room
 (`ChatComposerSuggestion`, `org.moqui.chat.ChatSuggestServices`). They are not messages and not room history: only that

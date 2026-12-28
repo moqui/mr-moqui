@@ -2084,6 +2084,31 @@ carries the same lists as `extActions` and `extPanels`:
 - The terminal client lists the page screen's `screen` actions in its drawer under Actions, their parameters taken from the
   page's own.
 
+## Parts and words of a mounted screen
+
+An app may show a screen of basic-comms, or of another app, under a root of its own, with less of it and in its own words. Its
+root sets one map in its `always-actions`, so that the transitions of its screens have it too:
+
+```js
+mountPolicy = {hide: ["publicRooms", "mailInside"], words: {chatStart: "Message somebody, or make a room for some of you."}}
+```
+
+- `hide` names the parts it leaves out, `words` its own words, English as every text of a screen is and shown in the user's
+  language. A status's word is under its `statusId`.
+- A screen reads the map only through `component://framework/service/org/moqui/ui/ScreenMount.js`, never from the context:
+  `state()` answers `{mounted, hide, words}`, with `hide` as `{part: true}`, so a condition is `!mount.hide.publicRooms`; `word(key, own)` is
+  the mount's word or the screen's own; `named(rows, keyName, textName)` puts the words into the rows of a list.
+- A `.qvue` file is the same for every mount, so the transition that gives it its data sends what it needs of the map
+  (Chat's `chatData` answers `mount`). A part the map may leave out shows once that answer is there, so that it does not come and go.
+- The names belong to the screen that asks for them: grep `mount.hide` and `ScreenMount.js`. basic-comms has `publicRooms` (Browse rooms,
+  the choice Public of a new room and of a room's settings), `mailInside` (the automatic reply for people inside the organization), and
+  the words `chatStart` and `chatPanelStart`.
+- The map is data, never authority. It hides and renames, and the service of a hidden part answers whoever may call it: what a
+  person must not do or read is the service's to refuse. The root of an app whose screens are all its own sets the map to null, so that a
+  request parameter of the name is no policy; a value that is not a map leaves nothing out.
+
+`app-root` ([above](#declared-actions-and-panels)) is for what an app adds to another's screen, `mountPolicy` for what is in the screen.
+
 ## Install and Web Push
 
 `/qapps` is an installable web app (a PWA): `Header.html.fancy` links `/manifest.webmanifest` (start `/qapps`, scope `/`,

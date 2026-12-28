@@ -22,6 +22,8 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="All settings" default-menu-include="false" server-static="qvt">
     <actions><script><![CDATA[
         const L = (text) => ec.l10n.localize(text)
+        // no reply of its own for people inside the organization where the app that mounts the settings has none (ScreenMount.js)
+        mailInsideShown = !ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').state().hide.mailInside
         accountsText = null
         accountsProblem = false
         oooText = null
@@ -61,7 +63,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="../Rules" text="Rules" icon="sym_o_filter_alt"/>
             </box-body></container-box></row-col>
             <row-col md="4" sm="6"><container-box><box-header title="Out of office"/><box-body>
-                <label type="p" text="An automatic reply while you are away, with a different one for people inside the organization." style="m-muted"/>
+                <label type="p" text="An automatic reply while you are away, with a different one for people inside the organization." style="m-muted" condition="mailInsideShown"/>
+                <label type="p" text="An automatic reply while you are away." style="m-muted" condition="!mailInsideShown"/>
                 <label type="p" text="${oooText}" style="text-body2" condition="oooText"/>
                 <link url="../OutOfOffice" text="Out of office" icon="sym_o_beach_access"/>
             </box-body></container-box></row-col>
