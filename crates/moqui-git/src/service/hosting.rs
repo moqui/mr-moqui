@@ -2384,7 +2384,9 @@ fn changed_for_lock(
         return Some(Vec::new());
     }
     match provider.changed_since(id, &format!("refs/heads/{target}"), head, None) {
-        Ok(Some(changed)) => Some(changed.paths),
+        Ok(Some(changed)) => rules::every_path(changed.paths, changed.cut, target)
+            .map_err(add_error)
+            .ok(),
         Ok(None) => {
             add_error(format!("GitNoSuchRef: the target {target} or the head {head} is gone"));
             None

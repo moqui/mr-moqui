@@ -230,6 +230,17 @@ fn no_group(_: &str, _: &str) -> bool {
     false
 }
 
+/// The changed `paths` for [`check_paths`] when they are all there are. A comparison that was `cut` lists only some of
+/// them, so what it leaves out is not known to be free: such a merge request does not merge where a path is protected.
+pub(crate) fn every_path(paths: Vec<String>, cut: bool, target: &str) -> Result<Vec<String>, String> {
+    if cut {
+        return Err(format!(
+            "GitProtectedPath: too many files changed to compare them all with the protected paths of {target}"
+        ));
+    }
+    Ok(paths)
+}
+
 /// The changed paths a rule protects, in the order given.
 pub(crate) fn protected_changes<'a>(rule: &BranchRule, changed: &'a [String]) -> Vec<&'a str> {
     changed

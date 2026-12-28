@@ -28,8 +28,8 @@ use crate::GitProvider;
 pub struct Changes {
     /// The merge base, when the run is compared with a branch and they share history.
     pub merge_base: Option<String>,
-    /// The paths changed from the merge base to the run's commit; `None` when the run is compared with nothing or the
-    /// base could not be read, and a job then runs everything.
+    /// The paths changed from the merge base to the run's commit; `None` when the run is compared with nothing, the
+    /// base could not be read or more files changed than a comparison lists, and a job then runs everything.
     pub changed_files: Option<Vec<String>>,
     /// The name in the root `component.xml` at the run's commit, when it has one.
     pub component: Option<String>,
@@ -87,7 +87,7 @@ pub fn of_run(provider: &GitProvider, run: &EntityValue) -> Changes {
     match provider.changed_since(&repository, &base, &commit, None) {
         Ok(Some(changed)) => Changes {
             merge_base: changed.merge_base.map(|id| id.to_string()),
-            changed_files: changed.merge_base.is_some().then_some(changed.paths),
+            changed_files: (changed.merge_base.is_some() && !changed.cut).then_some(changed.paths),
             component,
         },
         Ok(None) => Changes {

@@ -164,3 +164,12 @@ fn an_unprotected_change_or_a_rule_without_a_group_is_as_before() {
         .unwrap_err()
         .contains("names none"));
 }
+
+#[test]
+fn the_protected_paths_are_decided_on_every_changed_file_or_not_at_all() {
+    let paths = vec!["src/a.rs".to_string()];
+    assert_eq!(every_path(paths.clone(), false, "main"), Ok(paths.clone()));
+    assert!(every_path(paths, true, "main")
+        .unwrap_err()
+        .starts_with("GitProtectedPath: too many files changed"));
+}

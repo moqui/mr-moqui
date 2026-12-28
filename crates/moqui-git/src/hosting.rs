@@ -108,6 +108,8 @@ pub(crate) struct Changed {
     /// None when the two share no history: every file of the head is then changed.
     pub merge_base: Option<ObjectId>,
     pub paths: Vec<String>,
+    /// More files differ than `paths` lists: the comparison stopped at one of its limits ([`WalkLimits::WHOLE`]).
+    pub cut: bool,
 }
 
 /// A ref to write: point `name` at `new` (`None` deletes it) when it points at `expected` now.
@@ -295,7 +297,8 @@ impl GitProvider {
 
     /// The merge base of `head` (a revision of `head_repository` when given, as in [`Self::compare`]) with `base`, and
     /// the paths of the files that differ from it to `head`, without their diffs: what a merge would bring. `None`
-    /// when either names no commit; no merge base when they share no history (every file of `head` then).
+    /// when either names no commit; no merge base when they share no history (every file of `head` then). A caller that acts
+    /// on every path looks at [`Changed::cut`] first.
     pub(crate) fn changed_since(
         &self,
         repository_id: &str,
@@ -331,9 +334,10 @@ impl GitProvider {
             None => None,
         };
         let to_tree = ops::read_commit(store, &head_id)?.tree;
-        let changes = diff::tree_changes(store, from_tree.as_ref(), Some(&to_tree), &WalkLimits::COMPARE)?;
+        let changes = diff::tree_changes(store, from_tree.as_ref(), Some(&to_tree), &WalkLimits::WHOLE)?;
         Ok(Some(Changed {
             merge_base,
+            cut: changes.cut,
             paths: changes.files.into_iter().map(|change| change.path).collect(),
         }))
     }

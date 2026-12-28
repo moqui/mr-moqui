@@ -1285,6 +1285,32 @@ fn a_protected_path_merges_only_with_an_approver_groups_approval_of_the_head() {
     );
     let patterns: Vec<String> = list(&rules, "protectedPaths").iter().map(text_of).collect();
     assert_eq!(patterns, vec!["test/journeys/*", "ci.xml"]);
+    // a change of the rule by a caller that does not name the protected paths leaves them
+    let Value::Map(rule) = &list(&rules, "ruleList")[0] else {
+        panic!("a rule is a map: {rules:?}");
+    };
+    let rule = text_of(&rule["branchRuleId"]);
+    ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitServices.store#GitBranchRule",
+        &[
+            ("branchRuleId", s(&rule)),
+            ("repositoryId", s("paths")),
+            ("refPattern", s("main")),
+        ],
+    );
+    let rules = ok(
+        &fixture,
+        READER,
+        "org.moqui.git.GitServices.get#GitBranchRules",
+        &[("repositoryId", s("paths")), ("refName", s("main"))],
+    );
+    assert_eq!(list(&rules, "protectedPaths").len(), 2, "{rules:?}");
+    let Value::Map(kept) = &list(&rules, "ruleList")[0] else {
+        panic!("a rule is a map: {rules:?}");
+    };
+    assert_eq!(text_of(&kept["pathApproverGroupId"]), "RELEASE_OWNERS");
 
     work.ok(&["checkout", "-b", "locked"]);
     work.commit(
