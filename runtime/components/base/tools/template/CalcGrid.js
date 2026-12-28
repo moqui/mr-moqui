@@ -55,15 +55,15 @@ function schedulesPath(mount) {
 
 // How the viewer may use CalcGrid here: the profiles to choose from (none when the mount names one), the Tools app's own
 // access where there is no mount, whether they author under each, whether they may save a document (the report engine's
-// save#Definition, which an author of their own files alone may not hold), whether and where they schedule one, and the
-// profile in use.
+// save#Definition as save#CalcDocument calls it, under this screen's grant: an app that denies it to its readers refuses the
+// save of one who authors over their own files alone), whether and where they schedule one, and the profile in use.
 function access() {
     const mount = mountLib.state()
     const schedules = schedulesPath(mount)
     return Object.assign(offers(mount), {
         canShare: mount.policy.features.share === true,
         documents: mount.policy.calcDocuments,
-        canSave: mount.policy.calcDocuments && offered("save#Definition"),
+        canSave: mount.policy.calcDocuments && ec.artifactExecution.isPermitted(REPORT + ".save#Definition", "AT_SERVICE", "all") === true,
         canSchedule: !!schedules,
         schedulesPath: schedules
     })

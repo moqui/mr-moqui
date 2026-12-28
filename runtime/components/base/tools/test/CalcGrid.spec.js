@@ -59,7 +59,7 @@ spec({
         ec.entity.makeValue("moqui.security.ArtifactGroupMember").setAll({artifactGroupId: FILES_GROUP, artifactName: "org.moqui.calc.profile." + FILES,
             nameIsPattern: "N", artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "Y"}).create()
         for (const [artifactAuthzId, userGroupId, artifactGroupId, authzActionEnumId] of [[PROFILE_GROUP, SHARE_GROUP, PROFILE_GROUP, "AUTHZA_VIEW"],
-            [READERS, READERS, PROFILE_GROUP, "AUTHZA_VIEW"], [FILES_GROUP, READERS, FILES_GROUP, "AUTHZA_ALL"]])
+            [READERS, READERS, PROFILE_GROUP, "AUTHZA_VIEW"], [FILES_GROUP, READERS, FILES_GROUP, "AUTHZA_ALL"], [READERS + "_APP", READERS, "CALC_GRID", "AUTHZA_ALL"]])
             ec.entity.makeValue("moqui.security.ArtifactAuthz").setAll({artifactAuthzId, userGroupId, artifactGroupId, authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId}).create()
         ec.artifactExecution.enableAuthz()
     },
@@ -75,7 +75,7 @@ spec({
             ec.message.clearErrors()
         }
         ec.artifactExecution.disableAuthz()
-        ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", "in", [PROFILE_GROUP, READERS, FILES_GROUP]).deleteAll()
+        ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", "in", [PROFILE_GROUP, READERS, READERS + "_APP", FILES_GROUP]).deleteAll()
         for (const artifactGroupId of [PROFILE_GROUP, FILES_GROUP]) {
             ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", artifactGroupId).deleteAll()
             ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", artifactGroupId).deleteAll()
@@ -241,13 +241,15 @@ feature("CalcGrid in Dashboards: an administrator has the Tools app's own access
         try { scheduling = JSON.parse(String(ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml").render("apps/dashboards/CalcGrid/calcAccess", {}, null).output || "")) } catch (e) { scheduling = {} }
         ec.user.internalLoginUser(OUTSIDER)
         const outsider = ec.resource.script("component://tools/template/CalcGrid.js").access()
+        // CalcGrid's own grant, with none of the report engine's, saves a document as well
+        const granted = JSON.parse(String(ec.screen.makeTest().rootScreen("component://tools/screen/Dashboards/CalcGrid.xml").render("calcAccess", {}, null).output || "{}"))
         assert.ok(ec.user.internalLoginUser("john.doe"))
         signedInAgo()
         // the screen's terminal render, its list and a sheet, is crates/moqui-host's monitor_tui test's
         ec.message.clearErrors()
-        return {access, entityNames, opened, cellTexts, underProfile, notHeld, slowAt, scheduling, outsider}
+        return {access, entityNames, opened, cellTexts, underProfile, notHeld, slowAt, scheduling, outsider, granted}
     },
-    then({access, entityNames, opened, cellTexts, underProfile, notHeld, slowAt, scheduling, outsider}) {
+    then({access, entityNames, opened, cellTexts, underProfile, notHeld, slowAt, scheduling, outsider, granted}) {
         access.status == 200
         access.json.tools === true
         access.json.canAuthor === true
@@ -256,6 +258,8 @@ feature("CalcGrid in Dashboards: an administrator has the Tools app's own access
         scheduling.canSchedule === true
         scheduling.schedulesPath == "/apps/dashboards/Schedules"
         outsider.canSchedule === false
+        granted.canSchedule === false
+        granted.canSave === true
         outsider.schedulesPath == null
         opened.json.slowMs == 250
         slowAt == 40

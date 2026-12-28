@@ -373,8 +373,8 @@ What a person reads there is set in the authorization data, not in a document. A
   document they read, with the others who have it open; it is its owner's to save and delete. An author under one
   profile alone changes only a document whose data that profile offers, or one over no data that is their own, so opening
   a shared document under another profile gives its reader no edit of it. Whether they may save a document is the report
-  engine's to say (`calcAccess` `canSave`, the viewer's own grant of `save#Definition`): where they may not, the page
-  offers Save to Files alone.
+  engine's to say (`calcAccess` `canSave`: whether `save#Definition` is permitted to them on this screen, which its grant opens and an
+  app's deny closes): where they may not, the page offers Save to Files alone.
 - **A blank spreadsheet** (Blank spreadsheet, or New with no data chosen; `open#CalcDocument` `blank`) is one empty
   sheet over no data, under a profile an author's, saved and shared as any document.
 - **A workbook to start from.** New takes a workbook file (Start from a workbook: xlsx, xlsm, xlsb, ods, csv or tsv,
