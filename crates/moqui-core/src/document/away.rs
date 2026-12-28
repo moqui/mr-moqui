@@ -30,9 +30,10 @@ use crate::apart::{self, Failed};
 pub(crate) const APART: &str = "document";
 
 /// The refusals a reader gives, so one that comes from a process is one of them.
-const CODES: [&str; 12] = [
+const CODES: [&str; 13] = [
     "busy",
     "canceled",
+    "encrypted",
     "featureOff",
     "invalidRange",
     "invalidView",
