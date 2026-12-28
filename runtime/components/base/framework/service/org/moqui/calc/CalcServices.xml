@@ -145,7 +145,12 @@
     </service>
     <service verb="export" noun="CalcDocument" type="rust" location="moqui_calc::service::export_calc_document" transaction="ignore">
         <description>The workbook as it is in the room, with its data and calculated values, as an xlsx.</description>
-        <in-parameters><parameter name="roomId" required="true"/><parameter name="profileId"/></in-parameters>
+        <in-parameters>
+            <parameter name="roomId" required="true"/>
+            <parameter name="profileId"/>
+            <parameter name="maxBytes" type="Long"><description>A larger file is refused, for a script that takes its bytes
+                (a script holds one of 32 MB).</description></parameter>
+        </in-parameters>
         <out-parameters>
             <parameter name="contentBytes" type="byte[]"/>
             <parameter name="filename"/>
@@ -176,6 +181,15 @@
             <parameter name="profiles" type="List"/>
             <parameter name="canAuthor" type="Boolean"/>
         </out-parameters>
+    </service>
+    <service verb="offer" noun="FileOpener" allow-remote="false" authz-action="view" transaction="ignore">
+        <description>Whether the menus of files offer CalcGrid to the current user (the condition-service of the file-opener
+            calcgrid): who has the Tools app's own access, or authors under a profile they hold. The screen asks again.</description>
+        <implements service="org.moqui.ui.ShellServices.offer#QuickCreate"/>
+        <actions><script>
+            const access = ec.service.sync().name('org.moqui.calc.CalcServices.get#CalcProfiles').call()
+            offer = access.tools === true || Array.from(access.profiles || []).some((profile) => profile.canAuthor === true)
+        </script></actions>
     </service>
     <service verb="find" noun="CalcEntities" type="rust" location="moqui_calc::service::find_calc_entities" transaction="ignore">
         <description>The entities and views a new document may be over whose name holds term, fifty at most: the ones the

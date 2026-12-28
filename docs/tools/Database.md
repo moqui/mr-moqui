@@ -398,6 +398,20 @@ What a person reads there is set in the authorization data, not in a document. A
   workbook's first, and its dates in the workbook's date system (a 1904 workbook from Excel for Mac shows the same
   days); a tab named like a data sheet is renamed (`Orders (renamed)`), with a warning, so the document still opens;
   and a table or name of the data sheet's elsewhere refuses it. In a room no sheet is renamed like a data sheet.
+- **A file of the viewer's own.** **Open in CalcGrid** in the menus of files ([Openers of a file](../ui/Qvt-Client.md#openers-of-a-file),
+  the file-opener `calcgrid` of Dashboards, Insights and Commons) opens a workbook or CSV of a drive, a mail message or a
+  page as a new document over no data: `calcOpenFile` takes it as `fileSource`, resolved as the viewer
+  (`DocumentSources.js` `fileFor`), under the same bounds as an upload, and writes nothing. It opens under the current
+  access when the viewer authors under that, else under the first they author under (`calcAccess` `fileAccess`). The opener
+  is offered to one who authors under any (`offer#FileOpener`).
+- **Save to Files** (`calcSaveFile`) writes any open sheet as an XLSX to a drive: a copy, beside the file it was opened from
+  or in My files where the viewer may not write there, or a new version of that file. A new version is offered only for
+  an XLSX read whole (nothing in `leftOut`, not `asValues`), on a drive that keeps versions, that the viewer may write;
+  the dialog says what may be lost. It is saved only while the file has the digest it was opened with: otherwise the
+  answer is `conflict` with `currentDigest`, or `gone`, nothing is written, and the user chooses a copy or their version
+  over the change. A sheet with database rows says that the file holds the rows, for everyone who may open it. A
+  workbook over 32 MB is refused (`export#CalcDocument` `maxBytes`) and can be downloaded. The terminal has Save to Files
+  last in its menu, as a copy. A sheet from a file is a scratch workbook: its changes are the room's until they are saved.
 - **Add to dashboard** puts the cells selected (or the sheet's used area) of a saved document on one of the viewer's
   own dashboards, as a table, bars, a pie or a number: a panel over the dataset `calcgrid` (below). For a document
   with charts it also offers a chart of this document: the panel names the chart by its id and is drawn as the chart
@@ -410,10 +424,11 @@ What a person reads there is set in the authorization data, not in a document. A
   not offer a sheet's source gets that sheet as "Not available" and the rest of the document.
 - **An exported XLSX** holds the rows its exporter could read, and is a file from then on.
 - **A mount** names the profile with `reportPolicy.calcProfile`, or leaves the choice to the viewer among the ones
-  they hold.
+  they hold. With `reportPolicy.calcDocuments` false it keeps no documents: files open and are saved to Files, and Save
+  document, sharing, the list and panels are refused.
 - **The profile `files`** (`CALC_PROFILE_FILES`, `tools/data/MonitoringSecurityData.xml`) offers no entity and no dataset,
   so its holders author over their own files and read no data by it. An app grants it for all actions; BOSS does to every
-  internal user. A profile that offers nothing comes last among the ones a
+  internal user and shows Commons' CalcGrid under it alone. A profile that offers nothing comes last among the ones a
   person holds (`held_ids`), so it is never what they read under when they chose none and hold another.
 - **The current access.** The profile a person chooses in CalcGrid (the Data select) is kept as theirs (the user
   preference `calc.profile`, `set#CalcProfile`; `tools` for the Tools app's own access). What an application grants a

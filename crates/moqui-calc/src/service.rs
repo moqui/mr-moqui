@@ -1474,6 +1474,7 @@ fn revert_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFac
 
 /// `export#CalcDocument`: the workbook as it is in the room, data and calculated values, as an `.xlsx`. With the Tools
 /// app's access its data sheets are any entity's, so it asks what the data grid's export does: a recent sign-in.
+/// `maxBytes` refuses a larger file here, before a script is given its bytes (a script's heap holds one of 32 MB).
 fn export_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     let Some(access) = Access::of(parameters, facade) else {
         return Ok(BTreeMap::new());
@@ -1491,7 +1492,16 @@ fn export_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFac
         // the document's charts go into a copy of the workbook, on a sheet of their own
         with_charts(room.model(), &room.charts).and_then(|model| workbook::model_xlsx(&model))
     };
+    let most = match parameters.get("maxBytes") {
+        Some(value) if !is_empty(value) => to_plain_string(value).parse::<usize>().ok(),
+        _ => None,
+    };
     match written {
+        Ok(bytes) if most.is_some_and(|most| bytes.len() > most) => refused(format!(
+            "The spreadsheet is {} MB as a file, and at most {} MB can be saved here: download it as XLSX instead",
+            bytes.len().div_ceil(1024 * 1024),
+            most.unwrap_or_default() / 1024 / 1024
+        )),
         Ok(bytes) => {
             let mut out = BTreeMap::new();
             out.insert("contentBytes".to_string(), Value::Bytes(bytes));
