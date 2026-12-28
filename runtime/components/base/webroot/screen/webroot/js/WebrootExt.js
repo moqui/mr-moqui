@@ -143,7 +143,8 @@
             const found = new Map()
             for (const app of [...apps.filter(isCurrent), ...apps.filter(app => !isCurrent(app))])
                 for (const opener of (app.providers && app.providers.fileOpeners) || [])
-                    if (!found.has(opener.name) && (!extension || (opener.extensions || []).includes(extension))) found.set(opener.name, opener)
+                    if (!found.has(opener.name) && (!extension || (opener.extensions || []).includes(extension)))
+                        found.set(opener.name, opener)
             return [...found.values()].sort((a, b) => (a.sequence || 0) - (b.sequence || 0))
         },
         // those for a file of this name; none without a source
