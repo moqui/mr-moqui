@@ -5016,7 +5016,12 @@
             others() { return (this.view.participants || []).filter((p) => p.userId !== moqui.call.me); },
             title() { return this.others.map((p) => p.displayName).join(", ") || t("Call"); },
             remotes() { return Object.values(this.call.remotes).filter((r) => !call.isScreenLeg(r.legId) && !call.isBrowserLeg(r.legId)); },
-            seen() { return this.remotes.filter((r) => r.stream && r.stream.getVideoTracks().length && !r.cameraOff); },
+            // the user's own other tabs after the others
+            seen() {
+                const list = this.remotes.filter((r) => r.stream && r.stream.getVideoTracks().length && !r.cameraOff), own = (r) => (call.isOwnLeg(r.legId) ? 1 : 0);
+                return list.sort((a, b) => own(a) - own(b));
+            },
+            ownTabs() { return this.remotes.filter((r) => call.isOwnLeg(r.legId)).map((r) => ({ legId: r.legId, name: r.name, heard: call.volumeOf(r.legId) > 0 })); },
             // the stage: a screen share, else the speaker's video, else anyone's
             main() {
                 const shared = this.remotes.find((r) => r.screen);
@@ -5062,6 +5067,7 @@
         beforeUnmount() { clearInterval(this.timer); },
         methods: {
             t,
+            hearTab(tab) { moqui.call.setVolume(tab.legId, tab.heard ? 0 : 1); },
             addPeople() { const actions = this.$refs.actions; if (actions && actions.open) actions.open("add"); },
             dtmf(key) { moqui.call.request("sendDtmf", { callSessionId: this.view.callSessionId, digits: key }); },
             outputLabel(d, i) { return d.label || t("Speaker") + " " + (i + 1); },
@@ -5121,6 +5127,7 @@
             '<q-item v-if="call.captions.allowed || call.captions.on" clickable v-close-popup @click="moquiCall().toggleCaptions()"><q-item-section avatar><q-icon name="sym_o_closed_caption"></q-icon></q-item-section><q-item-section>{{call.captions.on ? t(\'Turn off captions\') : t(\'Turn on captions\')}}</q-item-section></q-item>' +
             '<q-item v-if="isHost && (call.captions.assistAllowed || call.captions.assist)" clickable v-close-popup class="m-call-assist" @click="moquiCall().toggleAssist()"><q-item-section avatar><q-icon name="sym_o_assistant" :color="call.captions.assist ? \'primary\' : undefined"></q-icon></q-item-section><q-item-section>{{call.captions.assist ? t(\'Stop Assist listening\') : t(\'Let Assist listen\')}}</q-item-section></q-item>' +
             '<q-item v-if="isHost && call.captions.assist" clickable v-close-popup class="m-call-assist-look" @click="moquiCall().toggleAssistLook()"><q-item-section avatar><q-icon :name="call.captions.assistLook ? \'sym_o_visibility\' : \'sym_o_visibility_off\'" :color="call.captions.assistLook ? \'primary\' : undefined"></q-icon></q-item-section><q-item-section>{{call.captions.assistLook ? t(\'Stop Assist looking at shared screens\') : t(\'Let Assist look at shared screens\')}}</q-item-section></q-item>' +
+            '<q-item v-for="tab in ownTabs" :key="tab.legId" clickable v-close-popup class="m-call-hear-tab" @click="hearTab(tab)"><q-item-section avatar><q-icon :name="tab.heard ? \'sym_o_volume_up\' : \'sym_o_volume_off\'"></q-icon></q-item-section><q-item-section><q-item-label>{{tab.heard ? t(\'Stop hearing this tab\') : t(\'Hear this tab\')}}</q-item-label><q-item-label caption>{{tab.name}}</q-item-label></q-item-section></q-item>' +
             '<q-item v-if="!panel" clickable v-close-popup @click="moquiCall().minimize()"><q-item-section avatar><q-icon name="sym_o_close_fullscreen"></q-icon></q-item-section><q-item-section>{{t(\'Back to the app\')}}</q-item-section></q-item>' +
             '</q-list></q-menu></q-btn>' +
             '<q-btn round unelevated color="negative" icon="sym_o_call_end" size="lg" :aria-label="t(\'Leave\')" @click="moquiCall().leave()"><q-tooltip>{{t(\'Leave\')}}</q-tooltip></q-btn>' +

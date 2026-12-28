@@ -1834,7 +1834,7 @@
               }, null, 512))
             }
         } },
-        "m-call-compact": { hash: "4adff6d4", make: function (Vue) {
+        "m-call-compact": { hash: "5725e3be", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createElementVNode: _createElementVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, vShow: _vShow, withDirectives: _withDirectives, normalizeClass: _normalizeClass, normalizeStyle: _normalizeStyle, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, resolveDirective: _resolveDirective } = Vue
 
             return function render(_ctx, _cache) {
@@ -1854,6 +1854,7 @@
               const _component_q_item = _resolveComponent("q-item")
               const _component_q_list = _resolveComponent("q-list")
               const _component_q_menu = _resolveComponent("q-menu")
+              const _component_q_item_label = _resolveComponent("q-item-label")
               const _directive_close_popup = _resolveDirective("close-popup")
 
               return (_openBlock(), _createElementBlock("div", {
@@ -2532,6 +2533,45 @@
                                     [_directive_close_popup]
                                   ])
                                 : _createCommentVNode("", true),
+                              (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.ownTabs, (tab) => {
+                                return _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                  key: tab.legId,
+                                  clickable: "",
+                                  class: "m-call-hear-tab",
+                                  onClick: $event => (_ctx.hearTab(tab))
+                                }, {
+                                  default: _withCtx(() => [
+                                    _createVNode(_component_q_item_section, { avatar: "" }, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_icon, {
+                                          name: tab.heard ? 'sym_o_volume_up' : 'sym_o_volume_off'
+                                        }, null, 8, ["name"])
+                                      ]),
+                                      _: 2
+                                    }, 1024),
+                                    _createVNode(_component_q_item_section, null, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_item_label, null, {
+                                          default: _withCtx(() => [
+                                            _createTextVNode(_toDisplayString(tab.heard ? _ctx.t('Stop hearing this tab') : _ctx.t('Hear this tab')), 1)
+                                          ]),
+                                          _: 2
+                                        }, 1024),
+                                        _createVNode(_component_q_item_label, { caption: "" }, {
+                                          default: _withCtx(() => [
+                                            _createTextVNode(_toDisplayString(tab.name), 1)
+                                          ]),
+                                          _: 2
+                                        }, 1024)
+                                      ]),
+                                      _: 2
+                                    }, 1024)
+                                  ]),
+                                  _: 2
+                                }, 1032, ["onClick"])), [
+                                  [_directive_close_popup]
+                                ])
+                              }), 128)),
                               (!_ctx.panel)
                                 ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                     key: 3,

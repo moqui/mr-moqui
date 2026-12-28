@@ -207,6 +207,13 @@ test("a person in a call with two tabs has the tab with their name; the user's o
         dock.methods.hearTab(tile("L7"));
         call.setVolume("L3", 0.3);
         assert.deepEqual(["L2", "L3", "L7"].map((id) => call.volumeOf(id)), [1, 0.3, 1]);
+        // the compact call (a phone, the side panel) has its sound in the menu, and shows the others before it
+        const compact = moqui.qvtComponents["m-call-compact"], own = () => compact.computed.ownTabs.call({ remotes: Object.values(state.remotes) });
+        assert.deepEqual(own(), [{ legId: "L7", name: "Your tab 9b7e", heard: true }]);
+        compact.methods.hearTab(own()[0]);
+        assert.equal(call.volumeOf("L7"), 0);
+        for (const id of ["L7", "L2"]) state.remotes[id].stream = stream("video");
+        assert.deepEqual(compact.computed.seen.call({ remotes: [state.remotes.L7, state.remotes.L2] }).map((r) => r.legId), ["L2", "L7"]);
         // one tab of Bob's gone: what was set for it holds for the one there
         const one = tabs("T1");
         one.participants[1].legs = [{ callLegId: "L3", status: "left", type: "web" }, { callLegId: "L4", status: "answered", type: "web" }];
