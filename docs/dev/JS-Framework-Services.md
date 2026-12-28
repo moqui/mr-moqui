@@ -457,6 +457,27 @@ half-open interval from zero. Use `limit` for fewer parts and `maxChars` for les
 | SQLite | With `sqlite`, select an ordinary `table` by name from the outline and optionally `rows`. The preview omits blobs and inspects at most 10,000 rows. |
 | DOC, PPT, XLS, MSG | Export a copy as DOCX, PPTX, XLSX or EML respectively. See the [decision](../../plans/archive/Document-Legacy-Review.md). |
 
+#### A user's file in another screen
+
+A screen that opens or imports a file the user has on the server takes one parameter, `fileSource`: the keys of a
+`drive`, `mail` or `wiki` source with an `attachment`, as JSON text. The script that uses it resolves it as the user
+each time, with authorization on:
+
+```js
+const {fileFor} = ec.resource.script("component://framework/service/org/moqui/resource/DocumentSources.js")
+const file = fileFor(fileSource, {maxBytes: 32 * 1024 * 1024})
+if (file.reasonCode) { ec.message.addError(file.message); return }
+const text = ec.resource.getLocationText(file.location)
+```
+
+It answers `fileName`, `contentType`, `size`, `location` and `versionName`, and for a drive file `driveId`, `path` and
+`canWrite`; or `reasonCode` (`unavailable`, `limit`) with a localized `message`. `maxBytes` is
+`document-reader@max-bytes` when not given. `infoOnly` leaves `location` out, to show what would be opened. Its rules are
+those of a download, and those of Assist's reads as well in an agent's run
+([Attack surface](../security/Attack-Surface-Files.md#a-file-opened-or-imported-in-another-screen)). Never send the
+location to a client, and write nothing when the screen is only opened. A `file-opener` puts the screen in the menus of files
+([Qvt-Client](../ui/Qvt-Client.md#openers-of-a-file)).
+
 The default `resource-facade/document-reader` settings allow 16 MiB, 30 seconds, two concurrent reads per
 user and four per server. Results have at most 12,000 characters, 100 parts or 20 hits, 26 columns per tabular part and five
 images. The reader bounds work at two million decoded characters or 200 PDF pages, and containers at

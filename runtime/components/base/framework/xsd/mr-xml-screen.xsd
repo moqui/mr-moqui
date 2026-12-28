@@ -239,7 +239,8 @@ along with this software (see the LICENSE.md file). If not, see
                 Merged into the screen's shell-providers child by child, by element and key: quick-create by kind,
                 palette-source by group, today-source by service, palette-type by doc-type, notification-topic by topic,
                 keymap by scope (and its keys by keys), palette-action and account-menu-item by screen, response-action by
-                screen and text-parameter, page-action by screen and agent, assist-prompt by screen, entity and text, and
+                screen and text-parameter, page-action by screen and agent, assist-prompt by screen, entity and text,
+                file-opener by name, and
                 the provider hooks (inbox-source and the others) by name. An equal key is replaced where it was; a new one
                 is added at the end. Labels never identify an entry.
             </xs:documentation></xs:annotation></xs:element>
@@ -755,7 +756,7 @@ along with this software (see the LICENSE.md file). If not, see
     <xs:element name="shell-providers"><xs:annotation><xs:documentation>
         What an app root screen (a subscreen of the apps root) offers the suite shell of /qapps beyond its menu: quick-create
         kinds for the + menu, Today panel sources, palette actions, document types and search groups, notification topics,
-        key bindings and account menu items. It renders nothing in any render mode. The shellData transition of the root
+        key bindings, account menu items and the screens that open or import a user's file. It renders nothing in any render mode. The shellData transition of the root
         screen (webroot.xml) gathers the providers of the app roots the user may open, once per page load; shellSearch runs
         their palette sources. An app root whose providers fail is logged and left out.
 
@@ -776,6 +777,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:element ref="assist-prompt"/>
             <xs:element ref="response-action"/>
             <xs:element ref="page-action"/>
+            <xs:element ref="file-opener"/>
             <xs:element ref="inbox-source"/>
             <xs:element ref="recipient-source"/>
             <xs:element ref="record-lookup"/>
@@ -1083,6 +1085,27 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="agent" type="xs:string"/>
         <xs:attribute name="screen" type="xs:string"/>
         <xs:attribute name="sequence" type="xs:integer"/>
+    </xs:complexType></xs:element>
+
+    <xs:element name="file-opener"><xs:annotation><xs:documentation>
+        A screen that opens or imports a file the user has: an entry in the menu of a file in Files, a mail or a page
+        (m-file-openers, FileOpeners.js), as "Open in CalcGrid" or "Make a page". The screen gets the file as the parameter
+        fileSource, which DocumentSources.js fileFor resolves as the user (docs/dev/JS-Framework-Services.md); opening it
+        writes nothing, and what it saves is a post. The same name in two apps is offered once, the current app's first.
+    </xs:documentation></xs:annotation><xs:complexType>
+        <xs:sequence><xs:element ref="parameter" minOccurs="0" maxOccurs="unbounded"><xs:annotation><xs:documentation>
+            A query parameter added to the screen link: name and value, the value as written.</xs:documentation></xs:annotation></xs:element></xs:sequence>
+        <xs:attribute name="name" type="xs:string" use="required"/>
+        <xs:attributeGroup ref="shell-link-attributes"/>
+        <xs:attribute name="screen" type="xs:string" use="required"/>
+        <xs:attribute name="extensions" type="xs:string" use="required"><xs:annotation><xs:documentation>The extensions of the
+            file names it is offered for, with commas between: xlsx,csv.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="dialog" type="boolean" default="false"><xs:annotation><xs:documentation>The screen opens in the
+            shell's dialog over the page and not as the page.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="condition-service" type="xs:string"><xs:annotation><xs:documentation>
+            A service that says whether to offer it to the current user, beyond the grant of its screen, as a quick-create's:
+            it gets the name as kind and answers offer. The screen checks the user again, as a link reaches it too.
+        </xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
 
     <!-- ================ Subscreens ================ -->

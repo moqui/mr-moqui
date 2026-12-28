@@ -11,6 +11,8 @@
  *   dialog or as the page; a transition action posts the mapped parameters and emits done.
  * - <m-ext-panel slot="room-panel" :item="room">: each panel of the slot, its screen loaded with the mapped parameters in a
  *   container of its own; one that fails shows the not-found state, the others still render.
+ * - moqui.files and <m-file-openers :source="{kind: 'drive', driveId, path}" :name="file.name">: the screens of the user's
+ *   apps that open or import a file (file-opener in their shell-providers), for a file named by its typed keys.
  *
  * Only the mapped fields of the item go to a target, never the whole item. A condition is a field test, not code.
  *
@@ -123,6 +125,53 @@
     }
     moqui.ext = ext
 
+    const extensionOf = name => {
+        const found = /\.([^./\\]+)$/.exec(String(name || ""))
+        return found ? found[1].toLowerCase() : ""
+    }
+
+    // The screens that open or import a file the user has (docs/ui/Qvt-Client.md "Openers of a file"). A source is the
+    // file's typed keys, which the server resolves as the user in the screen that gets them (DocumentSources.js fileFor):
+    // an opener offered here grants nothing.
+    const files = {
+        // of the apps the user may open, one for a name, the current app's first, in sequence order. With an extension, of
+        // those that take it: an app whose opener does not take the file hides no other's of the same name.
+        all(extension) {
+            const shell = vm()
+            const apps = (shell.shellData && shell.shellData.apps) || []
+            const isCurrent = app => app.name === shell.currentAppName
+            const found = new Map()
+            for (const app of [...apps.filter(isCurrent), ...apps.filter(app => !isCurrent(app))])
+                for (const opener of (app.providers && app.providers.fileOpeners) || [])
+                    if (!found.has(opener.name) && (!extension || (opener.extensions || []).includes(extension)))
+                        found.set(opener.name, opener)
+            return [...found.values()].sort((a, b) => (a.sequence || 0) - (b.sequence || 0))
+        },
+        // those for a file of this name; none without a source
+        openers(source, fileName) {
+            const extension = extensionOf(fileName)
+            return source && extension ? files.all(extension) : []
+        },
+        // one by its name whatever it takes, to open with no file; for a file it is one of openers
+        opener(name) {
+            return files.all().find(opener => opener.name === name) || null
+        },
+        // Open the screen for the file, or for none where it asks for one itself: as the page, or in the shell's dialog, which
+        // takes no second one over it, so a host closes its own first. params: more parameters of the screen.
+        open(opener, source, params) {
+            const shell = vm()
+            const given = Object.assign({}, params, source ? {fileSource: JSON.stringify(source)} : null)
+            return ext.run({
+                kind: "screen",
+                label: opener.label,
+                target: opener.dialog ? "dialog" : "page",
+                url: opener.dialog && shell.shellLoadPath ? shell.shellLoadPath(opener.url) : opener.url,
+                parameters: Object.keys(given).map(name => ({name, value: given[name]}))
+            })
+        }
+    }
+    moqui.files = files
+
     const components = (moqui.qvtComponents = moqui.qvtComponents || {})
 
     // the declared items of the host screen: its path from mScreen unless one is given
@@ -175,6 +224,40 @@
             ' clickable v-close-popup @click="run(action)">' +
             '<q-item-section v-if="action.icon" avatar><q-icon :name="action.icon"></q-icon></q-item-section>' +
             "<q-item-section>{{action.label}}</q-item-section></q-item></template>"
+    }
+
+    // The openers of a file: a button with a menu of them (attributes of the host's go to the button, as its label), or with
+    // as="items" the menu items alone, for a q-list. Nothing when there is none. open is emitted before the screen opens and
+    // the host's own dialog has its turn to close.
+    components["m-file-openers"] = {
+        name: "mFileOpeners",
+        inheritAttrs: false,
+        props: {source: {type: Object, default: null}, name: {type: String, default: ""}, as: {type: String, default: "button"}},
+        emits: ["open"],
+        computed: {
+            openers() {
+                return files.openers(this.source, this.name)
+            },
+            openWith() {
+                return moqui.t("Open with")
+            }
+        },
+        methods: {
+            open(opener) {
+                const source = this.source
+                this.$emit("open", opener)
+                this.$nextTick(() => files.open(opener, source))
+            }
+        },
+        template:
+            '<template v-if="as === \'items\'"><q-item v-for="opener in openers" :key="opener.name" :data-file-opener="opener.name"' +
+            ' clickable v-close-popup @click="open(opener)">' +
+            '<q-item-section v-if="opener.icon" avatar><q-icon :name="opener.icon"></q-icon></q-item-section>' +
+            "<q-item-section>{{opener.label}}</q-item-section></q-item></template>" +
+            '<q-btn v-else-if="openers.length" flat dense no-caps icon="sym_o_file_open" :aria-label="openWith + \' \' + name" v-bind="$attrs">' +
+            "<q-tooltip>{{openWith}} · {{name}}</q-tooltip>" +
+            '<q-menu><q-list dense style="min-width:210px"><m-file-openers as="items" :source="source" :name="name"' +
+            ' @open="$emit(\'open\', $event)"></m-file-openers></q-list></q-menu></q-btn>'
     }
 
     // Each panel is its own m-dynamic-container, which gives the panel's screen its own mScreen (path and parameters). A panel
