@@ -13,6 +13,38 @@ test("type checks", () => {
     assert.ok(moqui.isEmptyObject({}) && moqui.isEmptyObject(null) && !moqui.isEmptyObject({ a: 1 }));
 });
 
+test("a tab keeps its id through a reload, a copy of the open tab gets its own, and it works without storage", () => {
+    let now = 1000000;
+    // a page of a tab: its own listeners over the tab's storage
+    const pageOf = (kept) => {
+        const on = {};
+        return { on, kept, crypto, addEventListener: (type, fn) => (on[type] = fn), sessionStorage: { getItem: (key) => kept[key] || null,
+            setItem: (key, value) => (kept[key] = value), removeItem: (key) => delete kept[key] } };
+    };
+    const tab = (page) => moqui.tabOf(page, () => now);
+    assert.match(moqui.tab.id, /^[0-9a-f]{12}$/);
+    assert.equal(moqui.tab.label, moqui.tab.id.slice(0, 4));
+    const first = pageOf({}), id = tab(first).id;
+    assert.deepEqual(first.kept, {}, "nothing is stored while the page is there");
+    assert.notEqual(tab(pageOf(Object.assign({}, first.kept))).id, id, "a copy of the open tab");
+    first.on.pagehide();
+    now += 9000;
+    const again = pageOf(first.kept);
+    assert.equal(tab(again).id, id, "loaded again");
+    assert.deepEqual(again.kept, {});
+    again.on.pagehide();
+    again.on.pageshow({ persisted: true });
+    assert.deepEqual(again.kept, {}, "brought back as it was left");
+    again.on.pagehide();
+    now += 11000;
+    assert.notEqual(tab(pageOf(again.kept)).id, id, "later than ten seconds");
+    assert.match(tab(pageOf({ "moqui.tab": "<b>nonsense " + now })).id, /^[0-9a-f]{12}$/);
+    const bare = pageOf({});
+    Object.defineProperty(bare, "sessionStorage", { get() { throw new Error("denied"); } });
+    assert.match(tab(bare).id, /^[0-9a-f]{12}$/);
+    bare.on.pagehide();
+});
+
 test("deepCopy copies objects and lists and leaves values", () => {
     const source = { a: [1, { b: 2 }], c: "x", d: null };
     const copy = moqui.deepCopy(source);
