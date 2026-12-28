@@ -31,7 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="check" noun="AssistFile" authz-action="view" allow-remote="false" read-only="true" transaction="ignore">
         <description>Whether Assist may open the file that a page of the current user was opened with, by the rules of
             DocumentSources.js fileFor for an agent. One that is only too large for the document reader may be.</description>
-        <in-parameters><parameter name="fileSource"><description>The page's parameter as it came: typed keys as JSON.</description></parameter></in-parameters>
+        <in-parameters><parameter name="fileSource" allow-html="any"><description>The page's parameter as it came: typed keys as JSON.</description></parameter></in-parameters>
         <out-parameters><parameter name="mayOpen" type="Boolean"/></out-parameters>
         <actions><script>mayOpen = ec.resource.script("component://framework/service/org/moqui/resource/DocumentSources.js")
             .fileFor(fileSource, {infoOnly: true, assistRules: true}).reasonCode !== "unavailable"</script></actions>
