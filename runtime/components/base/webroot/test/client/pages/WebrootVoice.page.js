@@ -390,6 +390,25 @@ test("through a door: silent before the server knows, whichever word comes first
         between.voice.close()
     }
 
+    // in no place until the server has let them into the next one, which may have no sound at all
+    for (const hasSound of [true, false]) {
+        const arriving = await listening()
+        arriving.voice.hush()
+        arriving.state({state: "wait", why: "noSound", in: 2})
+        const [listened, pressed] = [arriving.voice.listen(true), arriving.voice.speak(true)]
+        await settle()
+        await arriving.later(900)
+        assert.deepEqual(arriving.did(), [])
+        if (hasSound) {
+            arriving.state({state: "wait", why: "crossing", in: 2})
+            arriving.state({in: 3})
+        } else await arriving.later(2100)
+        assert.deepEqual(arriving.did(), hasSound ? ["mic true 3"] : [])
+        assert.deepEqual(await listened, hasSound ? {ok: true, why: ""} : {ok: false, why: "noSound"})
+        if (!hasSound) assert.deepEqual(await pressed, {ok: false, why: "noSound"})
+        arriving.voice.close()
+    }
+
     // the server's word first
     const other = await talking()
     other.state({state: "wait", why: "crossing", in: 2, micWhy: "door"})

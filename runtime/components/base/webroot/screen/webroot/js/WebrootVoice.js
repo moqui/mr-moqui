@@ -34,6 +34,8 @@
     const TICK = 250
     /** So long after a door the server may not know of it yet: nothing is heard, and no microphone turned on for where one was. */
     const AT_DOOR = 1000
+    /** So long after a door "noSound" may only mean that the server has not let them into the next place yet. */
+    const ARRIVES = 3000
     /** A path that is lost: the time until new credentials are tried, and that they, or a first connection, are given. */
     const BROKEN = 1500
     const CONNECTS = 8000
@@ -605,7 +607,7 @@
                 if (frame.mic && !this.isMicOff) this.micOff(stay)
                 return
             }
-            const isPassing = frame.state === "on" || frame.why === "crossing"
+            const isPassing = frame.state === "on" || this.isBetween()
             const isLate = mic.stage === "lost" && this.now() - mic.since >= ANSWERS
             if (frame.mic && mic.stage !== "waiting" && !isLate) this.micOn(mic)
             else if (mic.stage === "on") {
@@ -679,7 +681,13 @@
         /** The number of the stay a press is for; 0 while that is not known: at a door the server counts one up as the sound of the one
          *  place ends, and one more as that of the next begins. */
         stayNow() {
-            return this.isAtDoor() || (this.frame && this.frame.why === "crossing") ? 0 : this.inNow()
+            return this.isAtDoor() || this.isBetween() ? 0 : this.inNow()
+        }
+        /** Whether the sound of the one place is over and that of the next is still to begin. */
+        isBetween() {
+            const {state, why} = this.frame || {}
+            if (state !== "wait") return false
+            return why === "crossing" || (why === "noSound" && this.doorAt !== null && this.now() - this.doorAt < ARRIVES)
         }
         isAnswered() {
             return !!this.told && !!this.frame && this.frame.no >= this.no
@@ -742,7 +750,7 @@
                 isOn = is === "on" && this.isAnswered(),
                 // what was asked just now has no answer yet
                 isUnanswered = !!this.told && !this.isAnswered(),
-                isPending = is === "on" || is === "joining" || why === "crossing" || isUnanswered
+                isPending = is === "on" || is === "joining" || this.isBetween() || isUnanswered
             if (!isOn && isPending && !isLate && this.wantsListen) return
             this.listening = null
             listening.settle(isOn ? {ok: true, why: ""} : {ok: false, why: isPending && this.wantsListen ? "later" : why})
@@ -768,7 +776,8 @@
                 this.sync()
             }
             this.lookAtPath(now)
-            this.tryMic()
+            // on, once it can be; or off, where there is no sound behind the door
+            if (mic && mic === this.mic && mic.stage === "waiting" && this.isAnswered()) this.heardMic(this.frame)
             this.before = silence()
             this.refresh()
         }

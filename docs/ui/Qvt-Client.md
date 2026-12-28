@@ -1930,7 +1930,7 @@ voice.volumes({ 7: 1, 12: 0.25 });
 line), `call`, `notShown` and `noSound` (as `why`: the person did not move), `rest`, `hidden` (the page), `device` (it ended, or what the voices come out of is another: a headset that is unplugged
 leaves them to the loudspeaker). The device is let go, so its lamp goes out. Only a line that was lost and is back within ten seconds in
 the same place's sound has the microphone on again (`isReturning`); until then the device stays open and nothing of it is sent. A
-press in the second after a door counts for the place behind it.
+press just after a door counts for the place behind it: `noSound` there is taken for "not let in yet" for three seconds.
 
 - **One connection** goes through all doors: nine audio lines in one offer, the first for what the page says and eight for what it hears.
   Another speaker or the microphone changes no SDP. The page sends no candidates, as the media server learns its address from its checks.
