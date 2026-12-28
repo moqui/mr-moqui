@@ -22,6 +22,9 @@ along with this software (see the LICENSE.md file). If not, see
     <activity id="ae808" actors="framework:User">
         <action>draws on it, at the same time as others</action>
     </activity>
+    <activity id="afa3k" actors="framework:User">
+        <action>adds a picture, a drawing or pages of a document they have</action>
+    </activity>
     <activity id="a1w09" actors="framework:User framework:Guest">
         <condition>In a call</condition>
         <action>draw on the same board</action>

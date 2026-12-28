@@ -17,7 +17,7 @@
 //! same transitions of the screen the browser calls.
 //!
 //! Props: `room`, what `open#CalcDocument` answered when the screen was drawn (the screen's `tui` text opens it, as the
-//! viewer); `editable`; `profileId`, the access profile each call is made under; `saveToFiles`, that the screen has
+//! viewer), its `canChange` and `whyReadOnly` whether they may change it; `editable`, that they author here; `profileId`, the access profile each call is made under; `saveToFiles`, that the screen has
 //! `calcSaveFile`, with `fileSource` and `fileName` of a file the sheet was opened from; `documents` false where the
 //! screen keeps no documents, or not this viewer's. The cells come from `calcCells` (the
 //! rows and columns on screen), a cell's content as typed from `calcContent`, the room's state from `calcState`, and an
@@ -229,18 +229,21 @@ const MENU: &[&str] = &[
 /// The menu's Merge item, and Unmerge after it: an author's, not on a data sheet.
 const MERGE_MENU: usize = 26;
 const UNMERGE_MENU: usize = MERGE_MENU + 1;
-/// The menu's Save the document: not where the screen keeps no documents (`documents` false).
+/// The menu's Save the document, not where the screen keeps no documents (`documents` false), and Discard the unsaved edits:
+/// both for one who may change the document.
 const SAVE_MENU: usize = 13;
+const DISCARD_MENU: usize = SAVE_MENU + 1;
 /// The menu's Save to Files, after every other item, so that those keep their places: where the screen has it.
 const FILES_MENU: usize = 28;
 
 /// The menu's items offered, by their place in [`MENU`]: Merge and Unmerge to an author on a sheet of their own.
 fn menu_items(view: &View, props: &Value) -> Vec<usize> {
-    let merges = props["editable"] == true && !view.is_data();
+    let merges = editable(view, props) && !view.is_data();
     (0..MENU.len())
         .filter(|item| match *item {
             MERGE_MENU | UNMERGE_MENU => merges,
-            SAVE_MENU => props["documents"] != false,
+            SAVE_MENU => props["documents"] != false && editable(view, props),
+            DISCARD_MENU => editable(view, props),
             FILES_MENU => props["saveToFiles"] == true,
             _ => true,
         })
@@ -695,9 +698,15 @@ impl View {
     }
 }
 
+/// Whether the viewer changes the document: an author under the access the screen opened it with (`editable`), who may
+/// change this one, as the room's state says (`canChange`).
+fn editable(view: &View, props: &Value) -> bool {
+    props["editable"] == true && view.room["canChange"] != false
+}
+
 /// An edit of the room, posted; the answer is the room's state.
 fn edit(view: &mut View, props: &Value, ops: Vec<Value>) -> Vec<Act> {
-    if props["editable"] != true {
+    if !editable(view, props) {
         view.message = "This document is read only for you".to_string();
         return Vec::new();
     }
@@ -877,7 +886,7 @@ fn menu_choice(view: &mut View, props: &Value, choice: usize) -> Vec<Act> {
             let title = view.room["title"].as_str().unwrap_or("").to_string();
             call(view, props, "calcSave", &[("title", title)])
         }
-        14 => call(view, props, "calcRevert", &[]),
+        DISCARD_MENU => call(view, props, "calcRevert", &[]),
         15 => {
             let mut url = format!("calcExport?json=true&roomId={}", view.room_id().unwrap_or(""));
             if let Some(profile) = props["profileId"].as_str().filter(|profile| !profile.is_empty()) {
@@ -896,7 +905,7 @@ fn menu_choice(view: &mut View, props: &Value, choice: usize) -> Vec<Act> {
             call(view, props, "calcSaveFile", &extra)
         }
         // the charts: an author's only, as every edit is
-        _ if props["editable"] != true => {
+        _ if !editable(view, props) => {
             view.message = "This document is read only for you".to_string();
             Vec::new()
         }
@@ -1161,6 +1170,10 @@ impl Component for CalcGrid {
                 return None;
             } else {
                 match press.key {
+                    // said before anything is typed
+                    Key::Enter | Key::Char('e' | '=' | '0'..='9') if !view.is_data() && !editable(&view, props) => {
+                        edit(&mut view, props, Vec::new())
+                    }
                     Key::Enter | Key::Char('e') if !view.is_data() => {
                         let text = view.current_content();
                         view.editing = Some(Editing {
@@ -1765,8 +1778,9 @@ fn status_line(view: &View, props: &Value, lines: &mut Vec<Line>) {
             "{} rows from the database, read only",
             int(&layout["dataRows"])
         ));
-    } else if props["editable"] != true {
-        parts.push("Read only".to_string());
+    } else if !editable(view, props) {
+        let why = view.room["whyReadOnly"].as_str().filter(|_| props["editable"] == true);
+        parts.push(why.map_or_else(|| "Read only".to_string(), |why| format!("Read only. {why}")));
     }
     let unsaved = view.room["unsaved"].as_i64().unwrap_or(0);
     if unsaved > 0 {

@@ -312,7 +312,8 @@ change set; a move across drives is a copy and a trash; at most 100,000 files an
 once, and what is left of the quota, else nothing is copied), `download#Zip`,
 `get#Activity` (versions or commits under the path, shares, trash), `get#Preview` (made once per version under
 `runtime://tmp/preview`: an image thumbnail; a PDF's first page and page count, drawn by the vendored pdf.js in the PDF
-engine's Chromium page, nothing without an engine; a spreadsheet's first rows by sheet; a text excerpt; what to save an older Office
+engine's Chromium page, nothing without an engine; a spreadsheet's or a SQLite file's first rows by sheet or table; a text
+excerpt, also of a message or a mailbox's subjects; what an archive holds; what to save an older Office
 format as; a video's poster,
 duration and size and an audio file's duration and waveform peaks, by the media helper, kind none without one),
 `get#PlaybackVariant` (the state of the `web-video` or `web-audio` variant of a file a browser cannot play, made once

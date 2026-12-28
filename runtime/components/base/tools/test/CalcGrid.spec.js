@@ -459,6 +459,8 @@ feature("a saved document is edited together: one room, edits in its log as type
         !saved.json.errors
         String(roomId).startsWith("d")
         roomId != opened.json.roomId
+        // the document's log begins on its own, and the view that saved is told where: it had edit 1 of its scratch room
+        saved.json.seq === 0
         !edited.json.errors
         edited.json.shared === true
         edited.json.seq == 1
@@ -899,6 +901,7 @@ feature("a workbook uploaded under a profile is an author's document, over an of
         reader.kept = theirs("save#CalcDocument", {roomId: mine.out.roomId, profileId: FILES, definitionId: "spec-calcgrid-alone", title: "Alone"})
         theirs("close#CalcDocument", {roomId: reader.kept.out.roomId})
         const back = theirs("open#CalcDocument", {definitionId: "spec-calcgrid-alone", profileId: FILES})
+        reader.mayChange = [mine.out.canChange, back.out.canChange]
         reader.back = Array.from(back.out.sheets || []).map(sheet => sheet.name).join(",")
         reader.ownChange = theirs("edit#CalcDocument", {roomId: back.out.roomId, profileId: FILES, ops: input("mine")}).errors
         theirs("close#CalcDocument", {roomId: back.out.roomId})
@@ -914,8 +917,8 @@ feature("a workbook uploaded under a profile is an author's document, over an of
         // the documents shared with them open under either profile, and they change them under neither: not the one over data
         // that their own profile does not offer, nor the one over no data, which is another's
         reader.changes = [["upload", PROFILE], ["upload", FILES], ["shared", FILES]].map(([name, profileId]) => {
-            const roomId = theirs("open#CalcDocument", {definitionId: "spec-calcgrid-" + name, profileId}).out.roomId
-            const answers = [!!roomId].concat([["edit", {ops: input("theirs")}], ["revert", {}], ["save", {title: "Theirs"}]]
+            const {roomId, canChange, whyReadOnly} = theirs("open#CalcDocument", {definitionId: "spec-calcgrid-" + name, profileId}).out
+            const answers = [`${!!roomId} ${canChange} ${whyReadOnly || ""}`].concat([["edit", {ops: input("theirs")}], ["revert", {}], ["save", {title: "Theirs"}]]
                 .map(([verb, more]) => theirs(verb + "#CalcDocument", {roomId, profileId, ...more}).errors))
             theirs("close#CalcDocument", {roomId})
             return answers.join("; ")
@@ -926,9 +929,9 @@ feature("a workbook uploaded under a profile is an author's document, over an of
         ask("close#CalcDocument", {roomId: shared.roomId})
         for (const name of ["upload", "shared"]) ec.service.sync().name(REPORT + "delete#Definition").parameters({definitionId: "spec-calcgrid-" + name}).call()
         ec.message.clearErrors()
-        return {expectedRows: (expected.out.sheets || [])[0].dataRows, uploaded, sheetNames, read, saved, readAgain, named, alone, garbage, empty, reader}
+        return {expectedRows: (expected.out.sheets || [])[0].dataRows, uploaded, sheetNames, read, saved, again, readAgain, named, alone, garbage, empty, reader}
     },
-    then({expectedRows, uploaded, sheetNames, read, saved, readAgain, named, alone, garbage, empty, reader}) {
+    then({expectedRows, uploaded, sheetNames, read, saved, again, readAgain, named, alone, garbage, empty, reader}) {
         !uploaded.errors
         uploaded.title == "Summary book"
         sheetNames.join(",") == "EnumerationType,Summary,Enumeration*"
@@ -951,13 +954,80 @@ feature("a workbook uploaded under a profile is an author's document, over an of
         reader.opened.asValues === false
         reader.opened.lost.length + reader.opened.leftOut.length == 0
         reader.ownChange == ""
-        reader.changes[0] == "true; Not available; Not available; Not available"
-        reader.changes[1].split("only its authors change it").length == 4
-        reader.changes[2].split("belongs to someone else").length == 4
+        // the room says so as it opens, and why to one who authors under that access
+        reader.changes[0] == "true false ; Not available; Not available; Not available"
+        reader.changes[1].startsWith("true false ") && reader.changes[1].split("only its authors change it").length == 5
+        reader.changes[2].startsWith("true false ") && reader.changes[2].split("belongs to someone else").length == 5
+        reader.mayChange.join() == "true,true" && again.out.canChange === true && !again.out.whyReadOnly
         reader.left == "1,000" || reader.left == "1000"
         !!garbage.errors
         !garbage.out.roomId
         !!empty.errors
+    },
+})
+
+// A person opens a file that Assist may not open itself, one of a records drive here. No tool, transition or service of an
+// agent reads or changes the sheet, whatever a request says of it, while the person works on. Saved as a document it is
+// under that document's readers, as a file written from it is under the drive's.
+feature("a sheet opened from a file that Assist may not open is refused to an agent, until its person saves it as a document", {
+    when() {
+        const page = "/apps/dashboards/CalcGrid", definitionId = "spec-calcgrid-records"
+        const drives = {open: "SPEC_CALCGRID_OPEN", kept: "SPEC_CALCGRID_REC"}
+        const admin = work => { const was = ec.artifactExecution.disableAuthz(); try { return work() } finally { if (!was) ec.artifactExecution.enableAuthz() } }
+        const file = driveId => ec.resource.getLocationReference("dbresource://drive/spec/" + driveId + "/pay.csv")
+        admin(() => {
+            for (const [name, driveKindEnumId] of [["open", "RdkShared"], ["kept", "RdkRecords"]]) {
+                ec.entity.makeValue("moqui.resource.ResourceDrive").setAll({driveId: drives[name], driveName: "Spec " + name, driveKindEnumId,
+                    rootLocation: "dbresource://drive/spec/" + drives[name], ownerUserId: ec.user.userId, createdDate: ec.user.nowTimestamp}).create()
+                file(drives[name]).putText("name,pay\nAna,4321\n")
+            }
+        })
+        const openFile = (name, more) => dashboardsCall("calcOpenFile", {fileSource: JSON.stringify({kind: "drive", driveId: drives[name], path: "pay.csv"}), ...more}, "post").json
+        const tool = (name, parameters, options) => { try { return JSON.stringify(agentTool(page, name, parameters, options)) } catch (e) { return String(e.message) } }
+        const program = (transition, parameters) =>
+            String(ec.screen.makeTest().agent().rootScreen("component://tools/screen/Dashboards.xml").render("CalcGrid/" + transition, parameters, null).output || "")
+        // an agent's ways to a room: its tools, a document it is given, a screen it has open; one post of its own waits for the user
+        // here, and is refused by the same look at the room (crates/moqui-calc/src/service_tests.rs)
+        const asAgent = roomId => {
+            const document = ec.service.sync().name("org.moqui.resource.DocumentServices.read#Document").parameters({source: {kind: "sheet", roomId}}).call()
+            const cell = {roomId, sheet: 0, row: 2, column: 2, width: 1, height: 1, keptFromAgents: "false"}
+            const told = [tool("sheet_read", {roomId}), tool("sheet_edit", {roomId, seq: 0, cells: [{range: "pay!C1", rows: [["x"]]}]}, {preview: true}),
+                program("calcState", cell), program("calcCells", cell), program("calcContent", cell)]
+            ec.message.clearErrors()
+            return {document, told}
+        }
+        try {
+            const open = openFile("open"), kept = openFile("kept", {keptFromAgents: "false"})
+            // only too large for the document reader is no such file
+            const large = withConf("resource-facade/document-reader@max-bytes", "4", () => openFile("open"))
+            const seen = asAgent(open.roomId), refused = asAgent(kept.roomId), roomId = kept.roomId
+            const opsJson = JSON.stringify([{op: "input", sheet: 0, row: 3, column: 1, value: "Bo"}])
+            refused.told.push(tool("sheet_save", {roomId}, {preview: true}), program("calcExport", {roomId, json: "true"}))
+            // the person's own work goes on
+            const edited = dashboardsCall("calcEdit", {roomId, opsJson}, "post").json
+            const own = Array.from(dashboardsCall("calcCells", {roomId, sheet: 0, row: 1, column: 1, width: 2, height: 3}).json.texts || []).map(text => text.text).join()
+            const saved = ec.service.sync().name("org.moqui.calc.CalcServices.save#CalcDocument").parameters({roomId, definitionId, title: "Pay"}).call()
+            const after = {state: dashboardsCall("calcState", {roomId: saved.roomId}).json, read: tool("sheet_read", {roomId: saved.roomId})}
+            for (const one of [open.roomId, large.roomId, saved.roomId]) dashboardsCall("calcClose", {roomId: one}, "post")
+            return {open, kept, large, seen, refused, edited, own, after}
+        } finally {
+            ec.service.sync().name(REPORT + "delete#Definition").parameters({definitionId}).disableAuthz().call()
+            ec.message.clearErrors()
+            admin(() => { for (const driveId of Object.values(drives)) { file(driveId).delete(); ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", driveId).deleteAll() } })
+        }
+    },
+    then({open, kept, large, seen, refused, edited, own, after}) {
+        open.keptFromAgents === false && large.keptFromAgents === false
+        seen.told.filter(text => text.includes("not shared with AI")).length == 0 && seen.told[0].includes("4321") && !seen.document.reasonCode
+        // the page is told, so that it tells Assist nothing of the sheet
+        kept.keptFromAgents === true && edited.keptFromAgents === true
+        refused.told.length == 7
+        refused.told.filter(text => !text.includes("This sheet is not shared with AI")) == []
+        refused.told.filter(text => /4321|Ana|pay.csv/.test(text)) == []
+        refused.document.reasonCode == "unavailable" && !refused.document.result
+        !edited.errors
+        own == "name,pay,Ana,4321,Bo"
+        after.state.keptFromAgents === false && after.read.includes("4321")
     },
 })
 

@@ -41,7 +41,7 @@ type Map = BTreeMap<String, Value>;
 pub(crate) const APART: &str = "document-markdown";
 
 /// What is told of each note, with `${count}`.
-const NOTES: [(&str, &str); 17] = [
+const NOTES: [(&str, &str); 20] = [
     (
         markup::PICTURES_MISSING,
         "Pictures left out, as they are not in the file: ${count}",
@@ -70,6 +70,10 @@ const NOTES: [(&str, &str); 17] = [
         markup::CHARACTERS,
         "Some characters may be wrong, as the file does not say how it is written",
     ),
+    (
+        markup::CODE_PAGE,
+        "Some characters may be wrong, as the file uses an old encoding that is not known here",
+    ),
     (markup::ARTICLE, "Only the main article of the web page is kept"),
     (
         markup::OBJECTS,
@@ -92,10 +96,17 @@ const NOTES: [(&str, &str); 17] = [
         "Text deleted in tracked changes is left out, and text added in them is kept",
     ),
     (markup::HIDDEN, "Hidden text is left out"),
+    (markup::HIDDEN_SLIDES, "Hidden slides left out: ${count}"),
+    (
+        markup::SPEAKER_NOTES,
+        "Slides whose speaker notes are left out: ${count}",
+    ),
 ];
 const NO_TEXT: &str = "No text was found in the file";
 /// The title of what is in a book before its first chapter.
 const OPENING: &str = "Opening pages";
+/// What a slide without a title is called.
+const SLIDE: &str = "Slide ${number}";
 
 pub(crate) fn register(
     map: &mut BTreeMap<&'static str, crate::extension::RustServiceFn>,
@@ -103,7 +114,7 @@ pub(crate) fn register(
     crate::rust_service!(map, convert_document)
 }
 
-fn localized(text: &str) -> String {
+pub(super) fn localized(text: &str) -> String {
     crate::l10n::localize(text).unwrap_or_else(|_| text.to_string())
 }
 
@@ -272,6 +283,9 @@ fn kind_of(name: &str, mime: &str, bytes: &[u8]) -> Result<&'static str> {
         "epub" => "epub",
         "docx" => "docx",
         "odt" => "odt",
+        "odp" => "odp",
+        "pptx" => "pptx",
+        "rtf" => "rtf",
         _ => return Err("unsupportedFormat"),
     })
 }
@@ -303,7 +317,7 @@ fn convert(name: &str, mime: &str, bytes: &[u8], split: bool, time: Duration) ->
     };
     let kind = kind_of(name, mime, bytes)?;
     let converted = if matches!(kind, "md" | "txt") || !apart::on() {
-        convert_here(kind, mime, bytes, split, &mut doc)?
+        convert_here(kind, mime, bytes, split, &localized(SLIDE), &mut doc)?
     } else {
         convert_apart(kind, mime, bytes, split, &doc)?
     };
@@ -311,21 +325,32 @@ fn convert(name: &str, mime: &str, bytes: &[u8], split: bool, time: Duration) ->
     Ok(converted)
 }
 
-fn convert_here(kind: &str, mime: &str, bytes: &[u8], split: bool, doc: &mut Document) -> Result<Converted> {
+/// `slide` is what a slide without a title is called, as the user reads it.
+fn convert_here(
+    kind: &str,
+    mime: &str,
+    bytes: &[u8],
+    split: bool,
+    slide: &str,
+    doc: &mut Document,
+) -> Result<Converted> {
     match kind {
         "html" => markup::html(bytes, mime),
         "md" => markup::markdown::read(bytes, mime, doc),
         "txt" => markup::text(bytes, mime),
         "epub" => markup::epub::read(bytes, split, doc),
         "docx" => markup::docx::read(bytes, doc),
-        "odt" => markup::odf::read(bytes, doc),
+        "odt" => markup::odf::read(bytes, None, doc),
+        "odp" => markup::odf::read(bytes, Some(slide), doc),
+        "pptx" => markup::pptx::read(bytes, slide, doc),
+        "rtf" => markup::rtf::read(bytes, doc),
         _ => Err("unsupportedFormat"),
     }
 }
 
 /// [`convert_here`] in a process of its own, whose answer is held to what it may be.
 fn convert_apart(kind: &str, mime: &str, bytes: &[u8], split: bool, doc: &Document) -> Result<Converted> {
-    let args = json!({"kind": kind, "mime": mime, "split": split});
+    let args = json!({"kind": kind, "mime": mime, "split": split, "slide": localized(SLIDE)});
     let (answer, mut reading) = away::ask(APART, args, bytes, doc, None)?;
     let text = |value: &Json| value.as_str().map(str::to_string).ok_or("malformed");
     let names = |value: &Json| -> Result<Vec<String>> {
@@ -397,7 +422,14 @@ pub(crate) fn work_apart(args: &Json, file: &[u8], out: &mut Frames<'_>) -> io::
         deadline: Instant::now().checked_add(Duration::from_millis(args["millis"].as_u64().unwrap_or_default())),
         ..Document::default()
     };
-    let converted = convert_here(text("kind"), text("mime"), file, args["split"] == true, &mut doc);
+    let converted = convert_here(
+        text("kind"),
+        text("mime"),
+        file,
+        args["split"] == true,
+        text("slide"),
+        &mut doc,
+    );
     let converted = match converted.and_then(|converted| doc.check().map(|()| converted)) {
         Ok(converted) => converted,
         Err(refused) => return apart::refuse(out, refused),

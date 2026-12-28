@@ -343,6 +343,11 @@ fn an_open_document_text_keeps_its_structure() {
         <draw:frame><draw:text-box><text:p>In the box</text:p></draw:text-box></draw:frame>here<office:annotation><text:p>why</text:p></office:annotation></text:p>
         <text:p><draw:a xlink:href="https://x.example/p"><draw:frame><draw:image xlink:href="Pictures/a.svg"/><draw:image
         xlink:href="Pictures/0123456789abcdef0123456789abcdef.png"><text:p/></draw:image><svg:title>T</svg:title><svg:desc>A map</svg:desc></draw:frame></draw:a></text:p>
+        <text:p>Of <text:title>Our terms</text:title><draw:g><svg:title>G</svg:title><draw:measure><svg:desc>M</svg:desc><text:p><text:measure
+        text:kind="value">5 cm</text:measure></text:p></draw:measure></draw:g><draw:frame><draw:text-box><text:p>by <text:title>Our
+        terms</text:title></text:p></draw:text-box><svg:title>Box</svg:title></draw:frame></text:p>
+        <text:p>Sum<draw:frame><table:table><table:title>S</table:title><table:table-row><table:table-cell><text:p>9</text:p></table:table-cell></table:table-row>
+        </table:table></draw:frame> of it</text:p>
         <text:p>So <draw:frame><draw:object xlink:href="./Object 1"/><draw:image xlink:href="./ObjectReplacements/Object 1"/></draw:frame></text:p>
         <draw:frame><draw:object xlink:href="./Object 2"/><draw:image xlink:href="./ObjectReplacements/Object 2"/></draw:frame></office:text>"##;
     let math =
@@ -364,7 +369,8 @@ fn an_open_document_text_keeps_its_structure() {
             "# Our terms\n\n## Money\n\n## More\n\nA **bold** ~~*not*~~ & [there](https://x.example/) here  \n`x = 1`\n\n\
              2. two\n\n   more\n   - point\n     1. letter\n3. three\n\nBetween\n\n9. nine\n\nAnd\n\n- deep\n\n4. four\n\n\
              ```\nif x {{\n    y\n```\n\n| wide |{0}\n|{1}\n| a | a |{2}\n| a | a |{2}\n| tall |{0}\n\n\
-             Noted\\[1\\] here\n\nIn the box\n\n[![A map](_attachments/picture.png)](https://x.example/p)\n\nSo a over 2\n\n\
+             Noted\\[1\\] here\n\nIn the box\n\n[![A map](_attachments/picture.png)](https://x.example/p)\n\nOf Our terms\n\n5 cm\n\nby Our terms\n\n\
+             Sum of it\n\n| 9 |\n| --- |\n\nSo a over 2\n\n\
              ---\n\n1. See it\n",
             "  |".repeat(10),
             " --- |".repeat(11),
@@ -400,4 +406,188 @@ fn an_open_document_text_keeps_its_structure() {
         super::made("a.odt", &open_document("", &rows, &[])).err(),
         Some("limit")
     );
+}
+
+#[cfg(feature = "image")]
+#[test]
+fn a_presentation_is_its_slides_under_their_titles() {
+    let shape = |properties: &str, text: &str| {
+        format!(
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"2\"/><p:nvPr>{properties}</p:nvPr></p:nvSpPr><p:txBody>{text}</p:txBody></p:sp>"
+        )
+    };
+    let ph = |kind: &str| format!("<p:ph type=\"{kind}\"/>");
+    let p =
+        |properties: &str, text: &str| format!("<a:p><a:pPr {properties}</a:pPr><a:r><a:t>{text}</a:t></a:r></a:p>");
+    let plain = |text: &str| p(">", text);
+    let slide = |shapes: &str| {
+        format!("<p:sld><p:cSld><p:bg><a:blip r:embed=\"a\"/></p:bg><p:spTree>{shapes}</p:spTree></p:cSld></p:sld>")
+    };
+    let first = slide(
+        &[
+            shape("<p:ph idx=\"1\"/>", &(plain("One") + &p("lvl=\"1\">", "under it") + &p("><a:buNone/>", "apart") + "<a:p/>")),
+            shape(
+                &ph("ctrTitle"),
+                r#"<a:p><a:r><a:rPr b="1"/><a:t>Our</a:t></a:r><a:br/><a:r><a:rPr i="1"/><a:t>plan</a:t></a:r></a:p>"#,
+            ),
+            shape(&ph("body"), &plain("A line alone")),
+            shape(&ph("sldNum"), &plain("1")),
+            r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="9"/></p:nvGrpSpPr>"#.to_string(),
+            shape(
+                "",
+                &(p("><a:buAutoNum type=\"arabicPeriod\" startAt=\"3\"/>", "three") + &p("><a:buAutoNum type=\"arabicPeriod\"/>", "four")
+                    + r#"<a:p><a:r><a:rPr strike="sngStrike"><a:hlinkClick r:id="web"/></a:rPr><a:t>gone</a:t></a:r><a:r><a:t> on</a:t></a:r></a:p>"#),
+            ),
+            shape("", &p("><a:buAutoNum type=\"romanUcPeriod\"/>", "first")),
+            r#"</p:grpSp><p:sp><p:nvSpPr><p:cNvPr id="3" hidden="1"/></p:nvSpPr><p:txBody><a:p><a:r><a:t>secret</a:t></a:r></a:p></p:txBody></p:sp>"#
+                .to_string(),
+            r#"<p:pic><p:nvPicPr><p:cNvPr id="4" descr="A map"><a:hlinkClick r:id="web"/></p:cNvPr></p:nvPicPr><p:blipFill><a:blip
+                r:embed="a"/></p:blipFill></p:pic>"#
+                .to_string(),
+        ]
+        .concat(),
+    );
+    let cell = |properties: &str, text: &str| format!("<a:tc {properties}><a:txBody>{}</a:txBody></a:tc>", plain(text));
+    let second = slide(&format!(
+        "<p:graphicFrame><a:tbl><a:tr>{}{}{}</a:tr><a:tr>{}{}{}</a:tr></a:tbl></p:graphicFrame>\
+         <mc:AlternateContent><mc:Choice><p:graphicFrame><c:chart r:id=\"c\"/></p:graphicFrame></mc:Choice>\
+         <mc:Fallback>{}</mc:Fallback></mc:AlternateContent>",
+        cell("gridSpan=\"2\"", "wide"),
+        cell("hMerge=\"1\"", ""),
+        cell("rowSpan=\"2\"", "tall"),
+        cell("", "a"),
+        cell("", "b"),
+        cell("vMerge=\"1\"", "covered"),
+        shape("", &plain("a chart")),
+    ));
+    let hidden = "<p:sld show=\"0\"><p:cSld/></p:sld>";
+    let spoken = format!(
+        "<p:notes>{}{}</p:notes>",
+        shape(&ph("sldNum"), &plain("1")),
+        shape(&ph("body"), &plain("Say so"))
+    );
+    let silent = format!("<p:notes>{}</p:notes>", shape(&ph("sldNum"), &plain("2")));
+    let ids: String = ["1", "2", "3", "4", "none"]
+        .iter()
+        .map(|id| format!("<p:sldId r:id=\"{id}\"/>"))
+        .collect();
+    let main = format!("<p:presentation>{ids}</p:presentation>");
+    let slides = relations(&[
+        ("1", "slide", "slides/slide7.xml", false),
+        ("2", "slide", "slides/slide2.xml", false),
+        ("3", "slide", "slides/slide3.xml", false),
+        ("4", "slide", "slides/slide4.xml", false),
+    ]);
+    let of_first = relations(&[
+        ("a", "image", "../media/map.png", false),
+        ("web", "hyperlink", "https://x.example/", true),
+        ("n", "notesSlide", "../notesSlides/n1.xml", false),
+        ("k", "comments", "../comments/c.xml", false),
+    ]);
+    let of_third = relations(&[("n", "notesSlide", "../notesSlides/n2.xml", false)]);
+    let one = png(1);
+    let file = zipped(&[
+        ("ppt/presentation.xml", main.as_bytes()),
+        ("ppt/_rels/presentation.xml.rels", slides.as_bytes()),
+        ("ppt/slides/slide7.xml", first.as_bytes()),
+        ("ppt/slides/_rels/slide7.xml.rels", of_first.as_bytes()),
+        ("ppt/slides/slide2.xml", hidden.as_bytes()),
+        ("ppt/slides/slide3.xml", second.as_bytes()),
+        ("ppt/slides/_rels/slide3.xml.rels", of_third.as_bytes()),
+        ("ppt/slides/slide4.xml", b"<p:sld><p:cSld>"),
+        ("ppt/notesSlides/n1.xml", spoken.as_bytes()),
+        ("ppt/notesSlides/n2.xml", silent.as_bytes()),
+        (
+            "ppt/comments/c.xml",
+            b"<p:cmLst><p:cm><p:text>Why</p:text></p:cm></p:cmLst>",
+        ),
+        ("ppt/media/map.png", &one),
+    ]);
+    let made = made("a.pptx", &file).unwrap();
+    assert_eq!((made.format.as_str(), made.title.as_str()), ("pptx", "Our plan"));
+    assert_eq!(
+        made.sections[0].markdown,
+        "## Our *plan*\n\n- One\n  - under it\n\napart\n\nA line alone\n\n3. three\n4. four\n\n\
+         [~~gone~~](https://x.example/) on\n\n1. first\n\n[![A map](_attachments/map.png)](https://x.example/)\n\n\
+         ## Slide 3\n\n| wide |  | tall |\n| --- | --- | --- |\n| a | b |  |\n"
+    );
+    assert_eq!(filenames(&made), ["map.png"]);
+    assert_eq!(
+        notes(&made),
+        [
+            ("comments", 1),
+            ("hidden", 1),
+            ("hiddenSlides", 1),
+            ("numbering", 1),
+            ("objects", 1),
+            ("partsUnread", 2),
+            ("speakerNotes", 1),
+        ]
+    );
+    let apart = crate::apart::tests::apart(|| super::made("a.pptx", &file));
+    assert_eq!(apart, Ok(made));
+    let none = zipped(&[
+        ("ppt/presentation.xml", main.as_bytes()),
+        ("ppt/_rels/presentation.xml.rels", slides.as_bytes()),
+    ]);
+    assert_eq!(super::made("a.pptx", &none).err(), Some("malformed"));
+}
+
+#[cfg(feature = "image")]
+#[test]
+fn an_open_document_presentation_is_its_slides_too() {
+    let styles = r#"<style:style style:name="dp1" style:family="drawing-page"><style:drawing-page-properties/></style:style>
+        <style:style style:name="dp2" style:family="drawing-page"><style:drawing-page-properties presentation:visibility="hidden"/></style:style>"#;
+    let frame = |properties: &str, inside: &str| format!("<draw:frame {properties}>{inside}</draw:frame>");
+    let text = |properties: &str, words: &str| {
+        frame(
+            properties,
+            &format!("<draw:text-box><text:p>{words}</text:p></draw:text-box>"),
+        )
+    };
+    let slide = |properties: &str, inside: &str| format!("<draw:page {properties}>{inside}</draw:page>");
+    let first = [
+        frame(
+            r#"presentation:class="outline""#,
+            "<draw:text-box><text:list><text:list-item><text:p>One</text:p><text:list><text:list-item><text:p>under it</text:p></text:list-item>\
+             </text:list></text:list-item></text:list></draw:text-box>",
+        ),
+        text(r#"presentation:class="title""#, "Our<text:line-break/>plan"),
+        text(r#"presentation:class="footer""#, "Firm"),
+        frame("", "<draw:text-box><text:list><text:list-item><text:p>another</text:p></text:list-item></text:list></draw:text-box>"),
+        "<draw:custom-shape><text:p>in a shape</text:p></draw:custom-shape>".to_string(),
+        format!("<presentation:notes>{}</presentation:notes>", text("", "Say so")),
+    ]
+    .concat();
+    let second = [
+        frame(
+            "",
+            "<table:table><table:table-row><table:table-cell><text:p>a</text:p></table:table-cell></table:table-row></table:table>\
+             <draw:image xlink:href=\"Pictures/preview.svm\"/>",
+        ),
+        frame("", "<draw:image xlink:href=\"Pictures/map.png\"/><svg:desc>A map</svg:desc>"),
+        format!("<presentation:notes>{}</presentation:notes>", frame("", "<draw:text-box/>")),
+    ]
+    .concat();
+    let slides = [
+        slide(r#"draw:style-name="dp1""#, &first),
+        slide(r#"draw:style-name="dp2""#, &text("", "secret")),
+        slide(r#"presentation:visibility="hidden""#, &text("", "secret")),
+        slide("", &second),
+    ]
+    .concat();
+    let file = open_document(
+        styles,
+        &format!("<office:presentation>{slides}</office:presentation>"),
+        &[("Pictures/map.png", &png(1))],
+    );
+    let made = made("a.odp", &file).unwrap();
+    assert_eq!((made.format.as_str(), made.title.as_str()), ("odp", "Our plan"));
+    assert_eq!(
+        made.sections[0].markdown,
+        "## Our plan\n\n- One\n  - under it\n\n* another\n\nin a shape\n\n## Slide 4\n\n| a |\n| --- |\n\n![A map](_attachments/map.png)\n"
+    );
+    assert_eq!(notes(&made), [("hiddenSlides", 2), ("speakerNotes", 1)]);
+    let apart = crate::apart::tests::apart(|| super::made("a.odp", &file));
+    assert_eq!(apart, Ok(made));
 }

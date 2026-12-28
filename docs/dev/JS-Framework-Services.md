@@ -452,9 +452,9 @@ half-open interval from zero. Use `limit` for fewer parts and `maxChars` for les
 | PDF, PNG, JPEG, WebP, GIF, BMP, TIFF, HEIC and HEIF | `pages:[2,3]` for PDF. PDF requires the server's PDF engine, pictures require image support and HEIC/HEIF require `heic`. First frame or image only. |
 | XLSX, XLSM, XLSB, ODS | `sheet:"Prices"` or visible `sheetIndex:1`, `cells:"A2:E10"`. Saved values, no recalculation. Requires `xlsx`. |
 | DOCX, ODT, RTF, EPUB, PPTX, ODP | `section` and `paragraphs` for body text (paragraphs only for RTF), `slides` for slide text. Slide notes and hidden slides require `includeNotes` and `includeHidden` respectively. Layout, embedded graphics, headers, footers and notes can be omitted. A protected file gives `encrypted`; a book that only obscures its fonts is read. |
-| EML, MBOX, ZIP, TAR, GZIP, TGZ | Select `message` or one listed `member` ID, then pass `childRange` for the member. No extraction to disk. |
+| EML, MBOX, ZIP, TAR, GZIP, TGZ | Select `message` or one listed `member` ID, then pass `childRange` for the member. No extraction to disk. `get#DocumentInfo` lists the first 1,000 entries of a ZIP or TAR, and the first messages of an MBOX with the count of all, also where a read is refused for its size or their number. |
 | ICS, VCF, transcript text, EDI | `section` for an event or contact, `timeMs` for timestamped text, `segments` for X12, EDIFACT and iTrade. No imports or transcription. |
-| SQLite | With `sqlite`, select an ordinary `table` by name from the outline and optionally `rows`. The preview omits blobs and inspects at most 10,000 rows. |
+| SQLite | With `sqlite`, select an ordinary `table` by name from the outline and optionally `rows`. `get#DocumentInfo` with a `table` gives its `columns` in their order. The preview omits blobs and inspects at most 10,000 rows. |
 | DOC, PPT, XLS, MSG | Export a copy as DOCX, PPTX, XLSX or EML respectively. See the [decision](../../plans/archive/Document-Legacy-Review.md). |
 
 #### A user's file in another screen
@@ -475,7 +475,10 @@ It answers `fileName`, `contentType`, `size`, `location` and `versionName`, and 
 `document-reader@max-bytes` when not given. `infoOnly` leaves `location` out, to show what would be opened. Its rules are
 those of a download, and those of Assist's reads as well for an agent, in its run or over `agent-apps`
 ([Attack surface](../security/Attack-Surface-Files.md#a-file-opened-or-imported-in-another-screen)). Call it in the screen's own
-request, never in an async service or a job: a worker does not know of `agent-apps`. Never send the
+request, never in an async service or a job: a worker does not know of `agent-apps`. With `assistRules` a person's request is
+answered as an agent's: `unavailable` for a file they have says that Assist may not open it (`limit` only that it is too
+large), which a screen asks that keeps the file open where an agent could read it, as CalcGrid does. Assist's server
+asks the same (`DocumentSourceServices.check#AssistFile`) before the page's `fileSource` reaches a model. Never send the
 location to a client, and write nothing when the screen is only opened. A `file-opener` puts the screen in the menus of files
 ([Qvt-Client](../ui/Qvt-Client.md#openers-of-a-file)).
 
@@ -483,6 +486,23 @@ The default `resource-facade/document-reader` settings allow 16 MiB, 30 seconds,
 user and four per server. Results have at most 12,000 characters, 100 parts or 20 hits, 26 columns per tabular part and five
 images. The reader bounds work at two million decoded characters or 200 PDF pages, and containers at
 1,000 members and 64 MiB expanded across the parent and child. Source and model limits may be smaller.
+
+#### A file shown to a person
+
+`FileServices.get#Preview` shows a file of a drive. For an archive, a message, a mailbox and a SQLite file it calls
+`preview#Document` (`location*`, `fileName*`, `table`, `maxRows`, `maxChars`), which does not check who asks: a service that
+calls it by location has checked that the user may have the file.
+
+| Input | Answer |
+| --- | --- |
+| ZIP, TAR, TGZ, GZ | `kind` `archive`, `rows` of `[name, size]`, at most 1,000 |
+| EML | `kind` `text`: who wrote it to whom, date, subject, the names of its attachments, and its text, also of a message that has only HTML |
+| MBOX | `kind` `text`: how many messages, and the first 200 subjects |
+| SQLite | `kind` `spreadsheet`: the tables as `sheetNames`, and the first rows of `table`, else of the first one, under its columns; blobs are left out |
+
+`truncated` says that there is more. A file with no preview gives `reasonCode` (`busy`, `timeout`, `canceled`, `limit`,
+`malformed`, `encrypted`, `unsupportedFormat`, `featureOff`, `unavailable`) alone. Do not keep the answer `busy`, `timeout`, `canceled` or
+`unavailable`: the next one may be another.
 
 #### A file as a page
 
@@ -507,9 +527,11 @@ Call it with no transaction in place, and have `MalwareScan.js` look at the pict
 | HTML | Headings, bold, italic, strike, code, links, lists, tables, quotes. The article alone when the page has exactly one, else the only `<main>`, else all of it | Navigation, forms, scripts, what the page hides |
 | MD, MARKDOWN | The text as it is, raw HTML too, so clean it (`StringUtilities.cleanMarkdown`) where its writer is not trusted. YAML front matter becomes a block of code, and its `title` the title | |
 | TXT | Paragraphs and line breaks. A sign that Markdown would read is escaped | Indents and runs of spaces |
-| EPUB | As HTML, in the order of reading. With `split`, a file that neither the contents nor a heading of its own names goes on with the chapter before it | The page of contents |
+| EPUB | As HTML, in the order of reading. With `split`, a file that neither the contents nor a heading of its own names goes on with the chapter before it | The contents (`<nav>`), and the page of contents when only a heading is left of it |
 | DOCX | Headings by style or outline level, the title, bold, italic, strike, lists with their numbers, links, tables, quotes, code by its style, pictures with their alternative text, text boxes after their paragraph, text added in tracked changes, foot- and endnotes as `[1]` with a list at the end, the words of an equation | The table of contents, underline and colors, and with a note to the user: headers and footers, comments, deleted and hidden text, charts, SmartArt and embedded objects, EMF and WMF pictures, numbers such as `1.1` or `(a)` and those of headings |
 | ODT | As DOCX, an equation as it was typed | As DOCX |
+| RTF | As DOCX. The number or sign written beside a paragraph makes it an item of a list where the file has no table of lists | As DOCX |
+| PPTX, ODP | Each slide under its title or `Slide 3`, its text as nested lists, other boxes as paragraphs, tables, pictures | Dates, footers and numbers of slides, and with a note to the user: hidden slides, speaker notes, comments, and objects as of DOCX |
 
 PNG, JPEG, GIF and WebP pictures are kept as they came, BMP and TIFF as PNG or JPEG, and never an SVG. A picture on a website stays
 there under its address. A link is kept with `http`, `https`, `mailto` or `tel`, in a Markdown file also a relative one; of any

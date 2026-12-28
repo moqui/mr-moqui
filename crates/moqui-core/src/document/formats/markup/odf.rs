@@ -13,7 +13,7 @@
  */
 
 //! An OpenDocument text: its headings, lists, links, tables, pictures, notes and text boxes, as [`super::docx`] keeps those of
-//! a Word document.
+//! a Word document; and a presentation, whose slides have the same in them, as [`super::pptx`] keeps those of PowerPoint.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -22,17 +22,19 @@ use std::rc::Rc;
 use super::super::archive::{self, part, Package};
 use super::super::office::{check_manifest, hidden_element, walk, Attrs, Dialect, Item, MOST_SPACES};
 use super::super::Result;
-use super::blocks::{Block, Html, Kind, Mark, Marks, Words};
+use super::blocks::{Block, Html, Kind, Mark, Marks, Slides, Words};
 use super::epub::located;
 use super::odf_styles::{Counts, Style, Styles, LONGEST_NAME};
 use super::{address, first_words, leading_heading, one_line, page, whole, without, words_of};
 use super::{Converted, Kept, PartPictures, Pick};
-use super::{COMMENTS, DELETED, EQUATIONS, HEADERS, HEADING_NUMBERS, HIDDEN, NUMBERING, OBJECTS, PICTURES_MISSING};
+use super::{COMMENTS, DELETED, EQUATIONS, HEADERS, HEADING_NUMBERS, HIDDEN, HIDDEN_SLIDES, NUMBERING, OBJECTS};
+use super::{PICTURES_MISSING, SPEAKER_NOTES};
 use crate::document::Document;
 
 const CONTENT: &str = "content.xml";
 
-pub(in crate::document) fn read(bytes: &[u8], doc: &mut Document) -> Result<Converted> {
+/// Read a text, or a presentation whose slides are `called` so where they have no title.
+pub(in crate::document) fn read(bytes: &[u8], called: Option<&str>, doc: &mut Document) -> Result<Converted> {
     let mut zip = archive::open(bytes, doc)?;
     let doc = &*doc;
     check_manifest(&mut zip, doc)?;
@@ -57,6 +59,10 @@ pub(in crate::document) fn read(bytes: &[u8], doc: &mut Document) -> Result<Conv
         doc,
         styles,
         in_body: false,
+        slides: called.map(Slides::new),
+        slide: 0,
+        slide_title: Words::default(),
+        spoken: None,
         title: String::new(),
         stories: vec![Story::default()],
         notes: Vec::new(),
@@ -75,10 +81,16 @@ pub(in crate::document) fn read(bytes: &[u8], doc: &mut Document) -> Result<Conv
         mut stories,
         notes,
         simpler,
-        title: found,
+        title: mut found,
+        slides,
         ..
     } = reader;
     let mut html = stories.drain(..).next().unwrap_or_default().html;
+    let is_text = slides.is_none();
+    if let Some(mut slides) = slides {
+        found = slides.title();
+        html = slides.html;
+    }
     html.notes(notes)?;
     for _ in simpler {
         kept.borrow_mut().note(NUMBERING);
@@ -96,9 +108,20 @@ pub(in crate::document) fn read(bytes: &[u8], doc: &mut Document) -> Result<Conv
     })?;
     // a picture that no time was left for is not one the document lacks
     doc.check()?;
-    let titles = [found, leading_heading(&section.markdown), own_title];
+    // what a slide without a title is called is no title of all
+    let heading = if is_text {
+        leading_heading(&section.markdown)
+    } else {
+        String::new()
+    };
+    let titles = [found, heading, own_title];
     let title = titles.into_iter().find(|title| !title.is_empty()).unwrap_or_default();
-    Ok(whole("odt", title, section, kept.into_inner()))
+    Ok(whole(
+        if is_text { "odt" } else { "odp" },
+        title,
+        section,
+        kept.into_inner(),
+    ))
 }
 
 /// Read the styles for all the text. Whether a header or a footer says anything.
@@ -150,6 +173,8 @@ struct List {
 /// A table that is open: what its row and its cell repeat, and where they begin.
 #[derive(Default)]
 struct Table {
+    /// Whether it is in a story of its own, which hangs on the paragraph its frame is in.
+    is_apart: bool,
     row: (usize, (usize, usize)),
     cell: (usize, (usize, usize)),
 }
@@ -165,13 +190,18 @@ struct Story {
     tables: Vec<Table>,
     /// The number of the note whose text it is.
     note: Option<usize>,
+    /// Whether its words are the title of a slide.
+    is_title: bool,
 }
 
 /// A frame that is open. Of what it has the pictures are the last resort: one may stand for the table beside it.
 #[derive(Default)]
 struct Frame {
+    depth: usize,
     title: String,
     description: String,
+    /// Whether it is the place of a slide's title.
+    is_title: bool,
     picture: Option<(String, bool)>,
     shown_before: usize,
     /// What the text that is read is: of the title, or of the description.
@@ -179,6 +209,13 @@ struct Frame {
 }
 
 struct Reader<'a, 'z> {
+    /// The slides of a presentation; a text has none.
+    slides: Option<Slides<'a>>,
+    /// The number of the slide that is read, and its title.
+    slide: usize,
+    slide_title: Words,
+    /// In the speaker notes of a slide how deep they are, and whether they say anything.
+    spoken: Option<(usize, bool)>,
     kept: &'a RefCell<Kept>,
     zip: &'a RefCell<Package<'z>>,
     doc: &'a Document,
@@ -232,13 +269,6 @@ impl Reader<'_, '_> {
         self.kept.borrow_mut().note(code);
     }
 
-    /// Note what is told once, however often it is.
-    fn note_once(&mut self, code: &'static str) {
-        if !self.kept.borrow().notes.contains_key(code) {
-            self.note(code);
-        }
-    }
-
     fn story(&mut self) -> &mut Story {
         if self.stories.is_empty() {
             self.stories.push(Story::default());
@@ -254,6 +284,23 @@ impl Reader<'_, '_> {
                 self.styles.settle();
             } else {
                 self.styles.item(item);
+            }
+            return Ok(());
+        }
+        if let Some((from, says)) = self.spoken.as_mut() {
+            match item {
+                Item::Start(..) => self.depth += 1,
+                Item::Text(text) => *says |= !text.trim().is_empty(),
+                Item::End(_) => {
+                    let (is_end, says) = (*from == self.depth, *says);
+                    self.depth = self.depth.saturating_sub(1);
+                    if is_end {
+                        self.spoken = None;
+                        if says {
+                            self.note(SPEAKER_NOTES);
+                        }
+                    }
+                }
             }
             return Ok(());
         }
@@ -296,13 +343,24 @@ impl Reader<'_, '_> {
                     if let (true, Some(paragraph)) = (name == "hidden-paragraph", &mut self.story().paragraph) {
                         paragraph.is_hidden = true;
                     }
-                    self.note_once(HIDDEN);
+                    self.kept.borrow_mut().note_once(HIDDEN);
                     self.skip_this();
                 }
                 return Ok(());
             }
+            "page" if self.slides.is_some() => {
+                self.slide += 1;
+                let is_hidden = value("presentation:visibility") == Some("hidden");
+                if is_hidden || value("draw:style-name").is_some_and(|name| self.styles.hides(name)) {
+                    self.note(HIDDEN_SLIDES);
+                    self.skip_this();
+                } else {
+                    self.stories.push(Story::default());
+                }
+                return Ok(());
+            }
             _ if hidden_element("odt", name, a) => {
-                self.note_once(HIDDEN);
+                self.kept.borrow_mut().note_once(HIDDEN);
                 self.skip_this();
                 return Ok(());
             }
@@ -343,12 +401,24 @@ impl Reader<'_, '_> {
                     ..Story::default()
                 });
             }
+            // what every slide has
+            _ if matches!(
+                value("presentation:class"),
+                Some("header" | "footer" | "date-time" | "page-number")
+            ) =>
+            {
+                self.skip_this();
+            }
+            "notes" => self.spoken = Some((self.depth, false)),
             "frame" => self.frames.push(Frame {
+                depth: self.depth,
                 shown_before: self.shown,
+                is_title: value("presentation:class") == Some("title"),
                 ..Frame::default()
             }),
-            "title" | "desc" => match self.frames.last_mut() {
-                Some(frame) => frame.reads = Some(name == "title"),
+            // the frame's own, not that of a shape or a group in it
+            "svg:title" | "svg:desc" => match self.frames.last_mut().filter(|frame| frame.depth + 1 == self.depth) {
+                Some(frame) => frame.reads = Some(name == "svg:title"),
                 None => self.skip_this(),
             },
             "image" => {
@@ -363,7 +433,13 @@ impl Reader<'_, '_> {
                 self.note(OBJECTS);
                 self.skip_this();
             }
-            _ if is_shape(name) => self.stories.push(Story::default()),
+            _ if is_shape(name) => {
+                let is_title = name == "text-box" && self.frames.last().is_some_and(|frame| frame.is_title);
+                self.stories.push(Story {
+                    is_title,
+                    ..Story::default()
+                });
+            }
             "table" | "table-row" | "table-cell" | "covered-table-cell" => self.table_start(name, a)?,
             "annotation" => {
                 self.note(COMMENTS);
@@ -403,20 +479,22 @@ impl Reader<'_, '_> {
                 }
             }
             _ if is_shape(name) && is_within => {
-                self.end_paragraph()?;
-                let ended = self.stories.pop().unwrap_or_default();
-                let story = self.story();
-                match story.paragraph.as_mut() {
-                    Some(paragraph) => paragraph.words.after.append(ended.html)?,
-                    None => story.html.append(ended.html)?,
-                }
+                self.end_beside()?;
             }
-            "title" | "desc" => {
+            "svg:title" | "svg:desc" => {
                 if let Some(frame) = self.frames.last_mut() {
                     frame.reads = None;
                 }
             }
             "frame" => self.end_frame()?,
+            "page" if self.slides.is_some() && is_within => {
+                self.end_paragraph()?;
+                let ended = self.stories.pop().unwrap_or_default();
+                let title = std::mem::take(&mut self.slide_title);
+                if let Some(slides) = self.slides.as_mut() {
+                    slides.add(self.slide, title, ended.html)?;
+                }
+            }
             "table-cell" => {
                 self.end_paragraph()?;
                 let story = self.story();
@@ -434,8 +512,12 @@ impl Reader<'_, '_> {
             }
             "table" => {
                 let story = self.story();
-                if story.tables.pop().is_some() {
+                let ended = story.tables.pop();
+                if ended.is_some() {
                     story.html.end_table();
+                }
+                if ended.is_some_and(|table| table.is_apart) && is_within {
+                    self.end_beside()?;
                 }
             }
             _ => {}
@@ -443,14 +525,34 @@ impl Reader<'_, '_> {
         Ok(())
     }
 
+    /// End the story of a text box, a shape or a table in a paragraph, which follows that paragraph.
+    fn end_beside(&mut self) -> Result {
+        self.end_paragraph()?;
+        let ended = self.stories.pop().unwrap_or_default();
+        let story = self.story();
+        match story.paragraph.as_mut() {
+            Some(paragraph) => paragraph.words.after.append(ended.html),
+            None => story.html.append(ended.html),
+        }
+    }
+
     fn table_start(&mut self, name: &str, a: &Attrs) -> Result {
         self.shown += 1;
-        let story = self.story();
         if name == "table" {
+            // a frame may have a table right in it, and the words after the frame are of the paragraph still
+            let is_apart = self.story().paragraph.is_some();
+            if is_apart {
+                self.stories.push(Story::default());
+            }
+            let story = self.story();
             story.html.begin_table();
-            story.tables.push(Table::default());
+            story.tables.push(Table {
+                is_apart,
+                ..Table::default()
+            });
             return Ok(());
         }
+        let story = self.story();
         let Some(table) = story.tables.last_mut() else {
             self.skip_this();
             return Ok(());
@@ -565,7 +667,7 @@ impl Reader<'_, '_> {
             paragraph.words.text(text, marks, story.link.as_ref())?;
             self.shown += usize::from(!is_blank);
         } else if !is_blank {
-            self.note_once(HIDDEN);
+            self.kept.borrow_mut().note_once(HIDDEN);
         }
         Ok(())
     }
@@ -577,6 +679,12 @@ impl Reader<'_, '_> {
         let mut words = paragraph.words;
         if paragraph.is_hidden {
             words = Words::default();
+        }
+        if self.story().is_title {
+            if !words.is_empty() {
+                self.slide_title.join(words);
+            }
+            return Ok(());
         }
         let kind = paragraph.style.kind();
         let item = self.item_of(&paragraph.style);

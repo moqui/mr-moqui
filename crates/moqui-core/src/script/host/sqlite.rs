@@ -149,14 +149,16 @@ mod native {
         for name in &tables {
             doc.outline.push(json!({"table":name}));
         }
-        if doc.info {
-            return Ok(());
+        let name = doc.range["table"].as_str().filter(|s| tables.iter().any(|t| t == s));
+        let first = tables.first().filter(|_| doc.first_rows.is_some());
+        let Some(name) = name.or(first.map(String::as_str)).map(str::to_owned) else {
+            // the list of tables is all there is to say
+            let is_list = doc.info || (doc.first_rows.is_some() && tables.is_empty());
+            return if is_list { Ok(()) } else { Err("invalidRange") };
+        };
+        if doc.first_rows.is_some() {
+            doc.range = json!({"table": name});
         }
-        let name = doc.range["table"]
-            .as_str()
-            .filter(|s| tables.iter().any(|t| t == s))
-            .ok_or("invalidRange")?
-            .to_owned();
         let quoted = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
         // the columns the rows hold: one that is worked out as it is read runs the file's own expression
         let (mut fields, mut worked_out) = (Vec::new(), Vec::new());
@@ -178,12 +180,16 @@ mod native {
                 worked_out.join(", ")
             ));
         }
-        if fields.is_empty() {
-            return Ok(());
-        }
         if fields.len() > 26 {
             fields.truncate(26);
             doc.warn("Only the first 26 columns are shown.")
+        }
+        // a row's values are in the order of their names
+        if let Some(table) = doc.outline.iter_mut().find(|table| table["table"] == name.as_str()) {
+            table["columns"] = json!(fields);
+        }
+        if fields.is_empty() || doc.info {
+            return Ok(());
         }
         // told by its type and length alone, so a row with a long one is read and not refused
         let shown = |field: &String| {
@@ -194,14 +200,24 @@ mod native {
             )
         };
         let list: Vec<_> = fields.iter().map(shown).collect();
-        let sql = format!("SELECT {} FROM main.{} LIMIT 10001", list.join(", "), quoted(&name));
+        let most = doc.first_rows.map_or(10_000, |rows| rows.min(10_000));
+        let sql = format!(
+            "SELECT {} FROM main.{} LIMIT {}",
+            list.join(", "),
+            quoted(&name),
+            most + 1
+        );
         let mut stmt = conn.prepare(&sql).map_err(|_| "malformed")?;
         let mut rows = stmt.query([]).map_err(|_| "malformed")?;
         let mut i = 0;
         while let Some(row) = rows.next().map_err(|_| "malformed")? {
             i += 1;
-            if i > 10000 {
-                doc.warn("Only the first 10000 rows were inspected.");
+            if i > most {
+                if doc.first_rows.is_some() {
+                    doc.cut = true;
+                } else {
+                    doc.warn("Only the first 10000 rows were inspected.");
+                }
                 break;
             }
             let mut values = serde_json::Map::new();

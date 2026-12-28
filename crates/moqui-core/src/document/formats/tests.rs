@@ -97,6 +97,15 @@ fn slide_order_hidden_and_notes() {
     let doc = read("odp", &odp, json!({})).unwrap();
     assert_eq!(doc.parts.len(), 1);
     assert_eq!(doc.parts[0]["text"], "First");
+    // LibreOffice hides a slide by its style
+    let odp = package(&[(
+        "content.xml",
+        r#"<office:document-content><office:automatic-styles><style:style style:name="dp1"><style:drawing-page-properties/></style:style><style:style style:name="dp2"><style:drawing-page-properties presentation:visibility="hidden"/></style:style></office:automatic-styles><office:body><draw:page draw:style-name="dp2"><text:p>secret</text:p></draw:page><draw:page draw:style-name="dp1"><text:p>Second</text:p></draw:page></office:body></office:document-content>"#,
+    )]);
+    let doc = read("odp", &odp, json!({})).unwrap();
+    assert_eq!(doc.parts.len(), 1);
+    assert_eq!(doc.parts[0]["text"], "Second");
+    assert_eq!(doc.parts[0]["at"]["slides"], json!([2, 2]));
 }
 
 #[test]
@@ -347,6 +356,24 @@ fn rtf_quotes_are_text_and_headers_and_notes_are_not() {
     .unwrap();
     assert_eq!(texts(&doc), ["“It’s” ‘so’.", "•\tone—two"]);
     assert_eq!(doc.warnings, ["Headers, footers and note parts were omitted"]);
+}
+
+/// Text that ends a paragraph, is hidden, or is written in a way of its own, as other programs have it.
+#[test]
+fn rtf_of_other_programs_is_read_whole() {
+    let doc = read(
+        "rtf",
+        b"{\\rtf1\\ansi{\\fonttbl\\f0\\fcharset204 Arial;\\f1\\fcharset2 Symbol;}\\f0 \\'cf\\'f0\\f1 \\'b7\\u-3913?\\
+\\plain{\\v no}\\v no\\plain yes{\\deleted gone}{\\xe {\\v term}}\\
+A{\\shp{\\*\\shpinst{\\sp{\\sn a}{\\sv 1}}{\\shptxt in a box\\par}}{\\shprslt again}}\\
+\\intbl b\\nestcell{\\*\\nesttableprops\\nestrow}{\\nonesttables\\par}c\\cell\\row}\0",
+        json!({}),
+    )
+    .unwrap();
+    assert_eq!(texts(&doc), ["Пр••", "yes", "in a box", "A", "b\t\nc\t\n"]);
+    assert_eq!(doc.warnings, [""; 0]);
+    let doc = read("rtf", br"{\rtf1\ansicpg437 \'81}", json!({})).unwrap();
+    assert_eq!(doc.warnings, ["Unsupported code page read as Windows-1252"]);
 }
 
 /// A list of tab stops holds no tab, and a run of spaces in ODF is an element with their count.

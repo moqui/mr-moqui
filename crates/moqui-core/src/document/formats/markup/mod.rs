@@ -39,6 +39,10 @@ pub(in crate::document) mod markdown;
 pub(in crate::document) mod odf;
 mod odf_styles;
 mod ooxml;
+pub(in crate::document) mod pptx;
+pub(in crate::document) mod rtf;
+mod rtf_tables;
+pub(in crate::document::formats) mod word;
 
 /// The most bytes of Markdown of one page.
 pub(in crate::document) const PAGE: usize = 1024 * 1024;
@@ -66,6 +70,7 @@ pub(in crate::document) const PICTURES_ELSEWHERE: &str = "picturesElsewhere";
 pub(in crate::document) const LINKS_AS_WORDS: &str = "linksAsWords";
 pub(in crate::document) const PARTS_UNREAD: &str = "partsUnread";
 pub(in crate::document) const CHARACTERS: &str = "characters";
+pub(in crate::document) const CODE_PAGE: &str = "codePage";
 pub(in crate::document) const ARTICLE: &str = "article";
 pub(in crate::document) const HEADERS: &str = "headers";
 pub(in crate::document) const COMMENTS: &str = "comments";
@@ -76,6 +81,8 @@ pub(in crate::document) const EQUATIONS: &str = "equations";
 pub(in crate::document) const NUMBERING: &str = "numbering";
 pub(in crate::document) const HEADING_NUMBERS: &str = "headingNumbers";
 pub(in crate::document) const SYMBOLS: &str = "symbols";
+pub(in crate::document) const HIDDEN_SLIDES: &str = "hiddenSlides";
+pub(in crate::document) const SPEAKER_NOTES: &str = "speakerNotes";
 
 pub(in crate::document) type Notes = BTreeMap<&'static str, usize>;
 
@@ -99,7 +106,7 @@ pub(in crate::document) struct Picture {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::document) struct Converted {
-    /// `html`, `md`, `txt`, `epub`, `docx`, `odt`.
+    /// `html`, `md`, `txt`, `epub`, `docx`, `odt`, `pptx`, `odp`, `rtf`.
     pub format: String,
     /// Empty when the file gives it none.
     pub title: String,
@@ -133,6 +140,11 @@ enum Address {
 impl Kept {
     fn note(&mut self, code: &'static str) {
         *self.notes.entry(code).or_default() += 1;
+    }
+
+    /// Note what is told once, however often it is.
+    fn note_once(&mut self, code: &'static str) {
+        self.notes.entry(code).or_insert(1);
     }
 
     fn link(&mut self, given: &str) -> Option<String> {

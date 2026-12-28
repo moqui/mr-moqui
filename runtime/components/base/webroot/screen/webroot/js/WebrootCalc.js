@@ -633,8 +633,9 @@
         return cells;
     };
 
-    /** The sheet shown as Assist's tools name it: its room and its saved document, the cells selected, the edits not saved. */
-    calc.shownState = (room, range, sheet) => (!room || !room.roomId ? {} : { roomId: room.roomId, documentId: room.definitionId || "", sheetTitle: room.title || "",
+    /** The sheet shown as Assist's tools name it: its room and its saved document, the cells selected, the edits not saved. Nothing
+     * of one that is kept from agents (of a file that Assist may not open), as its title and its sheets are the file's names. */
+    calc.shownState = (room, range, sheet) => (!room || !room.roomId || room.keptFromAgents ? {} : { roomId: room.roomId, documentId: room.definitionId || "", sheetTitle: room.title || "",
         selectedRange: calc.rangeName(range, sheet ? sheet.name : ""), unsavedEdits: room.definitionId ? Number(room.unsaved) || 0 : "never saved" });
 
     calc.sheet = {

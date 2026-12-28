@@ -14,7 +14,8 @@
 
 //! Bounded package directory and selected-member reads (plans/archive/Document-Reading.md).
 
-use super::{charge, member_entry, Document, Result, EXPANDED, MEMBER_BYTES};
+use super::{charge, member_entry, Document, Result, EXPANDED, MEMBERS, MEMBER_BYTES, UNNAMED};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io::{Cursor, Read};
 use unicode_normalization::UnicodeNormalization;
@@ -38,14 +39,18 @@ fn unique(names: &mut HashSet<String>, path: &str) -> Result {
     Ok(())
 }
 
-pub(super) fn open<'a>(bytes: &'a [u8], doc: &mut Document) -> Result<Package<'a>> {
+fn directory(bytes: &[u8]) -> Result<Package<'_>> {
     let archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| "malformed")?;
     if archive.has_duplicate_names() || archive.offset() != 0 {
         return Err("malformed");
     }
-    charge(doc, archive.len(), 0)?;
+    Ok(archive)
+}
+
+/// Check the first `count` entries, whose sizes `each` is given.
+fn check_entries(archive: &Package<'_>, count: usize, mut each: impl FnMut(u64) -> Result) -> Result {
     let mut names = HashSet::new();
-    for i in 0..archive.len() {
+    for i in 0..count {
         let e = archive.by_index_data(i).map_err(|_| "malformed")?;
         if e.encrypted() {
             return Err("encrypted");
@@ -54,9 +59,22 @@ pub(super) fn open<'a>(bytes: &'a [u8], doc: &mut Document) -> Result<Package<'a
             return Err("malformed");
         }
         unique(&mut names, &e.name().map_err(|_| "malformed")?)?;
-        charge(doc, 0, e.size().try_into().map_err(|_| "limit")?)?;
+        each(e.size())?;
     }
+    Ok(())
+}
+
+pub(super) fn open<'a>(bytes: &'a [u8], doc: &mut Document) -> Result<Package<'a>> {
+    let archive = directory(bytes)?;
+    charge(doc, archive.len(), 0)?;
+    check_entries(&archive, archive.len(), |size| {
+        charge(doc, 0, size.try_into().map_err(|_| "limit")?)
+    })?;
     Ok(archive)
+}
+
+fn warn_of_more(doc: &mut Document) {
+    doc.warn(&format!("Only the first {MEMBERS} entries are listed"));
 }
 
 fn collect(input: impl Read, limit: usize, doc: &Document) -> Result<Vec<u8>> {
@@ -90,7 +108,9 @@ pub(super) fn part(archive: &mut Package<'_>, name: &str, doc: &Document) -> Res
 }
 
 pub(super) fn list_zip(bytes: &[u8], selected: Option<&str>, doc: &mut Document) -> Result {
-    let mut archive = open(bytes, doc)?;
+    // a list alone unpacks nothing, so what the entries say they take does not count, and it ends where a read is refused
+    let is_list = doc.info && selected.is_none();
+    let mut archive = if is_list { directory(bytes)? } else { open(bytes, doc)? };
     // A renamed Office file or EPUB retains its reader's restrictions on internal parts
     // (tracked changes, speaker notes and embedded objects).
     for entry in archive.file_names() {
@@ -110,7 +130,14 @@ pub(super) fn list_zip(bytes: &[u8], selected: Option<&str>, doc: &mut Document)
             return Err("unsupportedFormat");
         }
     }
-    for i in 0..archive.len() {
+    let count = archive.len().min(MEMBERS);
+    if is_list {
+        check_entries(&archive, count, |_| doc.check())?;
+        if archive.len() > count {
+            warn_of_more(doc);
+        }
+    }
+    for i in 0..count {
         let e = archive.by_index_data(i).map_err(|_| "malformed")?;
         if e.is_dir() {
             continue;
@@ -134,7 +161,7 @@ pub(super) fn compressed(ext: &str, bytes: &[u8], selected: Option<&str>, doc: &
             .header()
             .and_then(|h| h.filename())
             .and_then(|v| std::str::from_utf8(v).ok())
-            .unwrap_or("content.txt")
+            .unwrap_or(UNNAMED)
             .to_owned();
         if !safe(&name) {
             return Err("malformed");
@@ -153,25 +180,42 @@ pub(super) fn compressed(ext: &str, bytes: &[u8], selected: Option<&str>, doc: &
         &expanded
     };
     // Count the whole stream, including padding and headers. Raw entries avoid following PAX,
-    // GNU long names and sparse file metadata before applying our own limits.
+    // GNU long names and sparse file metadata before applying our own limits. A list alone has the
+    // long names, as most programs write them, and goes by what it does not list.
+    let is_list = doc.info && selected.is_none();
     charge(doc, 0, data.len())?;
     let mut archive = tar::Archive::new(data);
     let mut names = HashSet::new();
-    for (i, entry) in archive.entries().map_err(|_| "malformed")?.raw(true).enumerate() {
+    for (i, entry) in archive.entries().map_err(|_| "malformed")?.raw(!is_list).enumerate() {
         let file = entry.map_err(|_| "malformed")?;
+        if is_list && i >= MEMBERS {
+            warn_of_more(doc);
+            break;
+        }
         charge(doc, 1, 0)?;
         let kind = file.header().entry_type();
+        if kind.is_pax_global_extensions() && is_list {
+            continue;
+        }
         let path = file.path_bytes();
-        let raw = std::str::from_utf8(&path).map_err(|_| "malformed")?;
+        let raw = match std::str::from_utf8(&path) {
+            Ok(raw) => Cow::Borrowed(raw),
+            Err(_) if is_list => String::from_utf8_lossy(&path),
+            Err(_) => return Err("malformed"),
+        };
         if kind.is_dir() && raw == "./" {
             continue;
         }
-        let name = raw.strip_prefix("./").unwrap_or(raw).to_owned();
+        let name = raw.strip_prefix("./").unwrap_or(&raw).to_owned();
         unique(&mut names, &name)?;
         if kind.is_dir() {
             continue;
         }
         if !kind.is_file() {
+            if is_list {
+                doc.warn("Links and special files are not listed");
+                continue;
+            }
             return Err("unsupportedFormat");
         }
         let size = usize::try_from(file.size()).map_err(|_| "limit")?;

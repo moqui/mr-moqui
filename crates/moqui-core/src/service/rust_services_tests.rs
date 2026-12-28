@@ -19,6 +19,7 @@ fn registry_keys_are_the_function_paths() {
     keys.sort_unstable();
     let mut expected = vec![
         "moqui_core::document::convert::convert_document",
+        "moqui_core::document::preview::preview_document",
         "moqui_core::document::service::info",
         "moqui_core::document::service::read_document",
         "moqui_core::document::service::search",

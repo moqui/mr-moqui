@@ -75,8 +75,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="convert" noun="Document" type="rust" location="moqui_core::document::convert::convert_document" authz-action="view" allow-remote="false" read-only="true" transaction="ignore">
-        <description>A file as the Markdown of a page, with its pictures as streams: HTML, MD, TXT, EPUB, DOCX or ODT
-            (docs/dev/JS-Framework-Services.md has what each keeps, and the limits). It writes nothing. A text past a limit is
+        <description>A file as the Markdown of a page, with its pictures as streams: HTML, MD, TXT, EPUB, DOCX, ODT, PPTX,
+            ODP or RTF (docs/dev/JS-Framework-Services.md has what each keeps, and the limits). It writes nothing. A text past a limit is
             refused, never cut; a picture past one leaves its alternative text and is counted in noteList. Call it with no
             transaction in place, as it may take as long as document-reader@timeout-seconds, and have MalwareScan.js look at the
             pictures before they are kept. The caller has checked that the user may have the file. A file that is not converted
@@ -93,7 +93,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="title"/>
-            <parameter name="format"><description>html, md, txt, epub, docx or odt</description></parameter>
+            <parameter name="format"><description>html, md, txt, epub, docx, odt, pptx, odp or rtf</description></parameter>
             <parameter name="sectionList" type="List"><description>Of {title, markdown, filenameList}: one, or with split one for
                 each chapter. The Markdown names a picture as ![alt](_attachments/filename)</description></parameter>
             <parameter name="imageList" type="List"><description>Of {filename, contentType, size, content}, content a stream; each
@@ -102,6 +102,36 @@ along with this software (see the LICENSE.md file). If not, see
                 texts</description></parameter>
             <parameter name="reasonCode"/>
             <parameter name="message"/>
+        </out-parameters>
+    </service>
+
+    <service verb="preview" noun="Document" type="rust" location="moqui_core::document::preview::preview_document" authz-action="view" allow-remote="false" read-only="true" transaction="ignore">
+        <description>What a person sees of a file without a program for it: the names and sizes of what a ZIP, TAR, TGZ or GZ
+            holds (kind archive), a message (EML) as text with the names of its attachments, the count and first 200
+            subjects of an MBOX (kind text), and the first rows of a table of a SQLite file under its columns, with the
+            tables as sheets (kind spreadsheet). For FileServices.get#Preview and callers like it, which have checked that
+            the user may have the file: never give it a location of a request. Read in a process of its own, within
+            document-reader@max-bytes; a list of an archive unpacks nothing but a gzip, and ends at 1,000 entries. A file with
+            no preview gives reasonCode alone (busy, timeout, canceled, limit, malformed, encrypted, unsupportedFormat,
+            featureOff, unavailable); what may be otherwise the next time (busy, timeout, canceled, unavailable) is not to be
+            kept.</description>
+        <in-parameters>
+            <parameter name="location" required="true"/>
+            <parameter name="fileName" required="true"><description>Its name, by which a file is of a kind</description></parameter>
+            <parameter name="table"><description>The table of a SQLite file, else the first by its name</description></parameter>
+            <parameter name="maxRows" type="Integer" default="100"><description>Of a table, at most 1,000</description></parameter>
+            <parameter name="maxChars" type="Integer" default="50000"><description>Of all that is shown, at most 200,000; a cell or a
+                name has at most 1,000</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="kind"><description>text, spreadsheet or archive</description></parameter>
+            <parameter name="text"/>
+            <parameter name="rows" type="List"><description>Of a table lists of texts, the first its columns; of an archive
+                [name, size] with the size in bytes</description></parameter>
+            <parameter name="sheetNames" type="List"/>
+            <parameter name="sheetName"/>
+            <parameter name="truncated" type="Boolean"><description>Whether the file has more than is shown</description></parameter>
+            <parameter name="reasonCode"/>
         </out-parameters>
     </service>
 

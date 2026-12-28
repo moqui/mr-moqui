@@ -183,6 +183,12 @@ fn ncx_entries(data: &[u8], doc: &Document, found: &mut dyn FnMut(&str, &str)) -
     })
 }
 
+fn is_heading_alone(section: &Section) -> bool {
+    let mut lines = section.markdown.lines().filter(|line| !line.trim().is_empty());
+    let has_one = lines.next().is_some() && lines.next().is_none();
+    has_one && section.files.is_empty() && !leading_heading(&section.markdown).is_empty()
+}
+
 /// A book as one page, or with `split` as a page for each chapter: a part that neither the contents nor a heading of its own
 /// names goes on with the one before it. The first page has no title when nothing names it.
 pub(in crate::document) fn read(bytes: &[u8], split: bool, doc: &mut Document) -> Result<Converted> {
@@ -201,8 +207,7 @@ pub(in crate::document) fn read(bytes: &[u8], split: bool, doc: &mut Document) -
             kept.borrow_mut().note(PARTS_UNREAD);
             continue;
         };
-        // the contents are links into the book
-        if !seen.insert(path.clone()) || book.nav.as_ref() == Some(&path) {
+        if !seen.insert(path.clone()) {
             continue;
         }
         let html = match part(&mut zip.borrow_mut(), &path, doc) {
@@ -223,7 +228,8 @@ pub(in crate::document) fn read(bytes: &[u8], split: bool, doc: &mut Document) -
         let mut section = page(&html, Pick::All, &kept, &near)?;
         // a picture that no time was left for is not one the book lacks
         doc.check()?;
-        if section.markdown.is_empty() {
+        // of the page of contents, whose links into the book are left out, no more than its heading may be left
+        if section.markdown.is_empty() || (book.nav.as_ref() == Some(&path) && is_heading_alone(&section)) {
             continue;
         }
         if split {

@@ -341,7 +341,9 @@ function keepBytes(fileName, bytes) {
 // the location to a client. A file that is not there and one the user may not have give the same answer. The caller has
 // authorization on, and what it does with the file is its own to check. Call it in the screen's own request, never in async work
 // or a job, which does not know that agent-apps asked.
-function fileFor(source, {maxBytes = MAX, infoOnly = false} = {}) {
+// With assistRules a person is asked as an agent is, to learn whether Assist may have the file they open: a reasonCode of
+// "unavailable" says that it may not, and one of "limit" only that the file is too large for the document reader.
+function fileFor(source, {maxBytes = MAX, infoOnly = false, assistRules = false} = {}) {
     const refused = {...unavailable, message: ec.l10n.localize("This file is not there, or you may not open it.")}
     if (typeof source === "string") {
         try { source = source.length <= 8192 ? JSON.parse(source) : null } catch (e) { return refused }
@@ -352,7 +354,7 @@ function fileFor(source, {maxBytes = MAX, infoOnly = false} = {}) {
     ec.message.pushErrors()
     try {
         // an agent's run or a session narrowed for one that is not named, and a screen an agent has open: agent-apps has no run
-        const agent = !!ec.user.agentAtWork || ec.screen.isAgentRender() || (ec.factory.hasFeature("llm") && ec.llm.inAgentRun())
+        const agent = assistRules || !!ec.user.agentAtWork || ec.screen.isAgentRender() || (ec.factory.hasFeature("llm") && ec.llm.inAgentRun())
         if (agent && !eligible()) return refused
         const found = fileKinds[source.kind].find(source, agent)
         if (!found || ec.message.hasError()) return refused

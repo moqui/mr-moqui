@@ -451,7 +451,7 @@ module.exports = {
                 this.calc.saveOpen = false;
                 // a new document's room is its room now, under the id the save answers
                 this.calc.room = Object.assign({}, this.calc.room, { definitionId: out.definitionId, version: out.version, title: out.title,
-                    roomId: out.roomId || this.calc.room.roomId, shared: true, unsaved: 0 });
+                    roomId: out.roomId || this.calc.room.roomId, shared: true, seq: out.seq, unsaved: 0 });
                 this.calc.opened = { definitionId: out.definitionId };
                 moqui.notifyMessages('Document saved');
             });

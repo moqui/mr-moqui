@@ -60,3 +60,36 @@ fn a_frame_in_a_sim_is_of_the_room_as_it_is() {
     assert!(!super::frame_reads_again(old, true));
     assert!(!super::frame_reads_again(std::time::Duration::ZERO, false));
 }
+
+/// A sheet opened from a file that Assist may not open is found by its person alone: every service finds a room by its
+/// id with `open_room`, so no agent's tool, screen or run reads, changes, saves or closes it.
+#[test]
+fn a_room_kept_from_agents_is_found_by_its_person_alone() {
+    let rooms = Rooms::default();
+    let open = |kept_from_agents: bool| {
+        let room = rooms.open(Opening {
+            user_id: "ana".to_string(),
+            shared: None,
+            profile_id: None,
+            definition_id: None,
+            version: None,
+            kept_from_agents,
+            title: "Dismissals".to_string(),
+            data_sheets: Vec::new(),
+            charts: Vec::new(),
+            base: fill::new_model("Sheet1").unwrap(),
+            rows: Vec::new(),
+        });
+        let id = moqui_lib::sync::lock(&room.unwrap()).id.clone();
+        id
+    };
+    let (kept, other) = (open(true), open(false));
+    let finds = |id: &str| open_room(&rooms, "ana", id).map(|room| room.is_some());
+    assert_eq!((finds(&kept), finds(&other)), (Ok(true), Ok(true)));
+    assert_eq!(open_room(&rooms, "ben", &kept).map(|room| room.is_some()), Ok(false));
+    agent_tools::as_agent(|| {
+        assert_eq!((finds(&kept), finds(&other)), (Err(KEPT_FILE), Ok(true)));
+        // another person's stays one that is not there
+        assert_eq!(open_room(&rooms, "ben", &kept).map(|room| room.is_some()), Ok(false));
+    });
+}

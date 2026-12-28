@@ -23,6 +23,32 @@
             <if condition="!(info.attachmentList || []).some(a => a.filename === previewName)"><set field="previewName" from="null"/></if>
         </actions>
     </service>
+    <service verb="find" noun="ChangedBoards">
+        <description>The boards outside the user's own notes that they changed lately and may still change, the latest first (at
+            most ten, of the last pages they changed): what the page My boards offers beside their own to add a file to.</description>
+        <out-parameters><parameter name="boardList" type="List"><parameter name="board" type="Map">
+            <parameter name="wikiPageId"/><parameter name="title"/></parameter></parameter></out-parameters>
+        <actions><script><![CDATA[
+            const WIKI = 'org.moqui.resource.WikiServices.'
+            const ask = (name, wikiPageId) => {
+                const out = ec.service.sync().name(WIKI + name).parameters({wikiPageId}).call()
+                const failed = ec.message.hasError()
+                ec.message.clearErrors()
+                return failed ? null : out
+            }
+            const own = 'NOTES_' + ec.user.userId
+            const changed = Array.from(ec.entity.find('moqui.resource.wiki.WikiPageHistory').condition('userId', ec.user.userId)
+                .selectField('wikiPageId').orderBy('-changeDateTime').limit(300).list(), row => row.wikiPageId)
+            boardList = []
+            for (const wikiPageId of Array.from(new Set(changed)).slice(0, 40)) {
+                const access = ask('get#WikiPageAccess', wikiPageId)
+                if (!access?.canUpdate || access.readOnly) continue
+                const info = ask('get#WikiPageInfo', wikiPageId)
+                if (info?.wikiType === 'excalidraw' && info.wikiSpaceId !== own) boardList.push({wikiPageId, title: info.pageName})
+                if (boardList.length === 10) break
+            }
+        ]]></script></actions>
+    </service>
     <service verb="save" noun="Board">
         <in-parameters><parameter name="wikiPageId" required="true"/><parameter name="note"/><parameter name="preview" allow-html="any"/><parameter name="scene" allow-html="any"/></in-parameters>
         <out-parameters><parameter name="versionName"/></out-parameters>

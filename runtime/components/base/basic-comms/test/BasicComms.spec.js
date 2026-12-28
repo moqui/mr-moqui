@@ -444,10 +444,12 @@ feature("an app that mounts BasicComms shows its screens with its extensions und
         skip || own.output.includes("Reading and keys")
         skip || app.output.includes("Reading and keys")
         skip || (appNames.includes("Comms") && !appNames.includes("BasicComms"))
-        // a mail file and an event's file have a screen each to be opened with
+        // a mail file, an event's file and a picture have a screen each to be opened with
         skip || openers.filter(one => one.name === "mail").map(one => [one.url, one.dialog, one.extensions]) ==
             [["/qapps/Comms/Settings/MailAccounts/Import", true, ["eml", "mbox"]]]
         skip || openers.some(one => one.name === "calendar" && one.extensions.includes("ics"))
+        skip || openers.filter(one => one.name === "board").map(one => [one.url, one.dialog, one.extensions.includes("heic") && one.extensions.includes("mmd")]) ==
+            [["/qapps/Comms/Boards/Board", false, true]]
         skip || inbox.results.map(result => result.sourceId).includes("boss.internal")
         skip || inbox.failedParts.length == 0
     }

@@ -253,10 +253,25 @@ Wave 1 (2026-12-28): steps 1, 2, 3, 4, A1 and A3, each reviewed and fixed. What 
   edit is refused with a message); the first save of a new document should answer `seq`, so that the view follows others' edits from the start;
   the same content saved again is told as a conflict, as the workbook holds its time; the terminal saves copies only; whether Assist's sheet
   tools should refuse a room its person opened from a file Assist may not open.
-- **Converter, A4** (on its lane): also a limit of 8 MiB of Markdown for all sections; `format` is html, md, txt or epub; tel links are kept;
-  `html_md` keeps the pictures of an `<svg>` of a document. Markdown files pass through with their raw HTML, so the import runs
-  `StringUtilities.cleanMarkdown` on them. A picture on a website keeps its address and is counted in a note. The first section of a split
-  book may be `Opening pages`.
+- **Boards** (E3, E4, 2026-12-28). The page does it: `Boards/Board` with the transitions `boardFile` (get; `info` answers the name and kind
+  alone), `imageRoom` (get) and `removeImages` (post, never a picture the board shows). `m-whiteboard` has `takes()`, `addPictures()`,
+  `addScene()` and `openMermaid()`, which answers whether the diagram was inserted; pictures are uploaded before anything is placed.
+  `sceneCost` in `WebrootWhiteboard.js` counts what a drawing costs to draw: a new element type, or an Excalidraw update that changes its
+  canvas margins or labelled arrows, has to be counted there. PDF pages stay at 20 an add: about 0.4 s a page of text and 1.5 s of a scan in a
+  debug build. Older faults left as they are: a board of over about 5,000 shapes cannot be saved as a version (the script heap), and a
+  downloaded `.excalidraw` does not hold its pictures, so adding it to another board leaves them out and counts them.
+- **Converter** (A4 to A7, 2026-12-28), `document/convert.rs` and `formats/markup/`. `format` is html, md, txt, epub, docx, odt, pptx, odp or
+  rtf, and there is also a limit of 8 MiB of Markdown for all sections. tel links are kept; a picture on a website keeps its address and is
+  counted in a note; `noteList` has up to 20 finished sentences. Markdown files pass through with their raw HTML, so the import runs
+  `StringUtilities.cleanMarkdown` on them. The title may be a program's default from the file's properties, so the user can change it. The
+  first section of a split book may be `Opening pages`. A new note needs a const in `markup/mod.rs` and a row in `NOTES`. Colors, underline,
+  super- and subscript are dropped without a note, automatic numbers such as 1.1 with one. `document::TEXT_VERSION` is 3: a drive indexed before
+  keeps the old text of its RTF, EPUB and Office files until it is indexed again.
+- **Viewers on the server** (A2, 2026-12-28). `get#Preview` answers kind archive with rows [name, size in bytes], and `reasonCode` with kind none;
+  empty when there is no more to say. Only limit, malformed, encrypted and unsupportedFormat are kept in the cache. `sheetName` picks a SQLite
+  table. A message or mailbox may have 50,000 characters of text, kept for each language, with `truncated`; other texts have 4,000.
+- **By hand, still open:** real files of Word, PowerPoint, Google Docs, WordPad and TextEdit (none was on the machine; only LibreOffice's were
+  read by eye), a real e-book, an EML and an MBOX of other programs, a real SQLite file.
 - **Left as is.** The Files editor closes without asking when Escape or a click beside it leaves changed text, as other dialogs do.
 
 ### 1. One rule for file kinds (first, alone) (mr-moqui, mr-boss)

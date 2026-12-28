@@ -741,6 +741,13 @@ to export the drawing as Excalidraw JSON, SVG or PNG.
 to revise its source. Replacing the diagram replaces hand edits to shapes inside that frame. The wireframe
 and flowchart shapes in **Library** and the editor’s fonts load from the server.
 
+**Add to a board**, in the menu of a file in Files, a mail or a page, opens Boards with the file: choose a board or create one,
+and press **Add**. Nothing is on the board until then. A picture (also HEIC, TIFF and BMP) goes to the right of what is
+there. An Excalidraw drawing (`.excalidraw`) is added as shapes to edit, without the pages, links and scripts a board does not take: you
+are told how much was left out. A Mermaid file (`.mmd`) opens in **Insert Mermaid** for you to look at first. Of a PDF, give
+the pages, such as `1-3, 5`, at most 20 at a time: they are added as pictures in one frame, and **Stop** while they are read leaves the board as
+it was. A board you may only look at offers **Choose another board**. In the terminal the page says to do this in the browser.
+
 Ask Assist to draw on the open board, such as a process from a text, or to change what is there ("make this green", with a shape
 selected). It asks once for the board. Everyone who has the board open sees its work at once, and **Take back** in its answer
 undoes a step
@@ -798,6 +805,20 @@ The design record is [Comms-Whiteboard](../../plans/archive/Comms-Whiteboard.md)
   attachment), co-edited through `moqui-collab`'s board codec
   ([Revision-Management, Whiteboard revisions](../data/Revision-Management.md#whiteboard-revisions)). Only the background
   and grid settings are shared between editors.
+- **A file added to a board** (the `file-opener` `board`). The page asks the transition `boardFile` for the file, resolved as the
+  user at each request (`fileFor`), and changes the board as the editor does, through the board's own upload and co-editing;
+  there is no server-side writer. `boardFile` (`org/moqui/comms/BoardFile.js`) answers a picture as PNG or JPEG of at most 2048 pixels
+  and 4 MB when it is larger or of a type browsers do not show, one page of a PDF at a time as PNG, or a drawing's text up to 8 MB and
+  a diagram's up to 50,000 characters. Pictures are uploaded before their elements are on the board, and
+  the page asks first whether the board has room for all of them (`imageRoom`). After a refusal or Stop it has those already uploaded removed
+  (`removeImages`, which leaves what the board shows); what a closed browser leaves goes with the unused images when a version is saved.
+- **A drawing from a file** is made anew from the fields a board has, each held to its type and bounds, with new ids
+  (`moqui.whiteboard.sceneParts`). It is refused when the board would have over 4,000 shapes or 2,000,000 characters with it, which is what
+  saving a version reads in the script heap (`resource-facade@script-heap-cap-mib`), or when drawing its shapes would take
+  a browser too long, counted from the points of a line and not the sides it states, with the margin a wide pen or a large font gets and
+  the corners of a stroke that turns back. Hatching and dashes past what is drawn in about two seconds become plain, and labels of long
+  arrows past the limit stay in their place but no longer move with the arrow.
+  A `.excalidraw` downloaded from a board names its pictures and does not hold them, so they are left out and counted.
 - **A room's space.** `ChatRoom.wikiSpaceId`, made on first use (`org.moqui.chat.RoomBoardServices.ensure#ChatRoomSpace`):
   `get#WikiPageAccess` answers for it by the room (members edit, readers view, an archived room is read only), with no
   `WikiSpaceUser` rows, so membership has one source. Leaving the room or archiving it asks its open editors again at

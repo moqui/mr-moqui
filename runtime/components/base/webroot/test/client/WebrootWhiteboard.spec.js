@@ -5,13 +5,22 @@ feature("a mounted board merges local and remote edits and reconciles compacted 
     expect() {
         const page = browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head>
-            <body><div id="app"><m-whiteboard ref="board" wiki-page-id="BOARD" :socket-client="client"></m-whiteboard></div>
+            <body><div id="app"><m-whiteboard ref="board" wiki-page-id="BOARD" :socket-client="client" upload-url="/upload"></m-whiteboard></div>
             <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script>
             <script src="/libs/yjs/yjs.min.js"></script><script>
             const Y = Yjs.Y, server = new Y.Doc();
             const c = moqui.coedit;
             let deliver;
+            window.uploads = []; window.updates = [];
+            const req = window.fetch;
+            window.fetch = async (u, o) => {
+                if (!String(u).endsWith('/upload')) return req(u, o);
+                const name = o.body.get('file').name;
+                if (window.full) return new Response('{"errorCode":400,"errors":"Board has reached its image limit"}', {status: 400});
+                uploads.push(name);
+                return new Response(JSON.stringify({attachmentName: name}));
+            };
             const client = Vue.markRaw({
                 registerListener(topic, callback) { deliver = callback; return () => {}; },
                 isOpen: () => true, onState: () => () => {},
@@ -19,6 +28,7 @@ feature("a mounted board merges local and remote edits and reconciles compacted 
                     if (m.collab === 'join') deliver({type:'joined',client:m.client,canEdit:true,
                         sv:c.toBase64(Y.encodeStateVector(server)),update:c.toBase64(Y.encodeStateAsUpdate(server))});
                     if (m.collab === 'update') {
+                        updates.push(c.fromBase64(m.update).length);
                         Y.applyUpdate(server,c.fromBase64(m.update));
                         deliver({type:'ack',client:m.client,id:m.id});
                     }
@@ -81,6 +91,96 @@ feature("a mounted board merges local and remote edits and reconciles compacted 
                 revision: shown[0].version === tombstone.version && shown[0].versionNonce === 19}
         })
         assert.deepEqual(deleted, {count: 1, deleted: true, preservesShape: true, revision: true})
+
+        // files added to it: pictures are uploaded before they are on the board, and a refused one leaves it as it was
+        const added = page.evaluate(async () => {
+            const board = vm.$refs.board, shown = () => board.api.getSceneElements(), ids = () => shown().map(e => e.id)
+            const canvas = Object.assign(document.createElement("canvas"), {width: 900, height: 450})
+            const dataURL = canvas.toDataURL("image/png"), picture = {mimeType: "image/png", base64: dataURL.split(",")[1]}
+            const before = ids().length, steps = []
+            window.full = true
+            // those uploaded for nothing are told, also one whose upload was refused; and none is uploaded that has no room
+            const unused = [], tell = names => { unused.push(names) }, room = () => ({images: 1, bytes: 1e6, imageBytes: 1e6})
+            const refused = await board.addPictures([picture]).catch(e => e.message)
+            await board.addPictures([picture], "", {unused: tell}).catch(e => e.message)
+            window.full = false
+            const crowded = await board.addPictures([picture, picture], "", {room, unused: tell}).catch(e => e.message)
+            const stopped = await board.addPictures([picture, picture], "Stopped", {stopped: () => uploads.length > 0, unused: tell})
+            const kept = ids().length === before && unused.length === 2 && unused[1].join() === uploads.join() && !Object.keys(board.metaFiles).length &&
+                uploads.splice(0).length === 1
+            await board.addPictures([picture, picture], "Report.pdf", {progress: (n, of) => steps.push(n + "/" + of)})
+            const [frame] = shown().filter(e => e.type === "frame"), pages = shown().filter(e => e.type === "image")
+            // what comes from the document at once after does not take off what was just added
+            const [mark] = board.addElements([{type: "ellipse", x: 0, y: 400, width: 30, height: 30}])
+            board.remote()
+            const held = ids().includes(mark.id) && pages.every(e => ids().includes(e.id) && uploads.includes(e.fileId + ".png"))
+
+            // a drawing of a file, twice: ids of its own each time, and nothing of what a board does not take
+            const at = {x: 0, y: 0, width: 50, height: 50}, words = {...at, type: "text", text: " ".repeat(45000) + "a"}
+            const scene = JSON.parse(JSON.stringify({type: "excalidraw", elements: [
+                {...at, id: "a", type: "rectangle", link: "javascript:alert(1)", groupIds: ["g"], boundElements: [{id: "t", type: "text"}, {id: "gone", type: "arrow"}]},
+                {...at, id: "t", type: "text", text: "Ask", containerId: "a", groupIds: ["g"], link: "https://example.com/"},
+                {...at, id: "l", type: "arrow", points: [[0, 0], [9, 9]], startBinding: {elementId: "a", focus: 0, gap: 1}, endBinding: {elementId: "page", focus: 0, gap: 1}},
+                {...at, id: "p", type: "image", fileId: "f"}, {...at, id: "q", type: "image", fileId: "text"}, {...at, id: "o", type: "image", fileId: "constructor"},
+                {...at, id: "page", type: "embeddable", link: "https://example.com/"}, {...at, id: "frame", type: "iframe"},
+                {...at, id: "made", type: "rectangle", customData: {generationData: {status: "done", html: "<b>"}}},
+                {...at, id: "far", type: "rectangle", x: 1e300}, {...at, id: "a", type: "rectangle"}, null, 7,
+                ...["1", "2", "3", "4"].map(id => ({...words, id}))],
+                files: {f: {mimeType: "image/png", dataURL}, text: {mimeType: "image/png", dataURL: "data:text/html;base64,PGI+"}}}).replace('"id":"far"', '"__proto__":{"hacked":1},"id":"far"'))
+            const had = new Set(ids()), sizes = updates.length, files = uploads.length
+            const left = [await board.addScene(scene), await board.addScene(scene)]
+            const fresh = shown().filter(e => !had.has(e.id)), one = (type, i) => fresh.filter(e => e.type === type)[i]
+            const texts = fresh.filter(e => e.text === "Ask")
+            const tied = [0, 1].every(i => texts[i].containerId === one("rectangle", i).id && one("rectangle", i).boundElements.some(b => b.id === texts[i].id) &&
+                one("arrow", i).startBinding.elementId === one("rectangle", i).id && !one("arrow", i).endBinding && texts[i].groupIds[0] === one("rectangle", i).groupIds[0])
+            // a line is drawn from its points, whatever sides it states: a fill or dashes that would take too long are plain, and too many
+            // large ones are refused
+            const line = more => ({...at, type: "line", width: 1, height: 1, backgroundColor: "#ff0000", fillStyle: "cross-hatch", strokeWidth: 0.5, ...more})
+            const corners = [[0, 0], [90000, 0], [90000, 90000], [0, 90000], [0, 0]], teeth = Array.from({length: 2000}, (_, i) => [i % 2 * 20000, i * 10])
+            const styles = (n, more) => {
+                try {
+                    const made = moqui.whiteboard.sceneParts({type: "excalidraw", elements: Array.from({length: n}, (_, i) => ({...line(more), id: "l" + i}))}).elements
+                    return made[n - 1].fillStyle + " " + made[n - 1].strokeStyle + " " + made[0].width
+                } catch (e) { return e.message }
+            }
+            const costly = [styles(4, {points: corners}), styles(1, {points: teeth, fillStyle: "hachure", strokeWidth: 2}), styles(300, {points: corners}),
+                styles(1, {points: teeth.map(([x, y]) => [x / 50, y / 50]), fillStyle: "hachure", strokeWidth: 2, strokeStyle: "dotted"}),
+                styles(8, {points: Array.from({length: 8000}, (_, i) => [i % 2 * 3000, i % 300]), strokeStyle: "dotted", backgroundColor: "transparent"}),
+                // a point of a wide pen, a letter of a large font, a stroke that turns back at every point
+                styles(400, {type: "freedraw", points: [[0, 0]], strokeWidth: 100}), styles(400, {type: "text", text: "a", fontSize: 2000}),
+                styles(100, {type: "freedraw", points: Array.from({length: 1000}, (_, i) => [i % 2 * 300, 0]), backgroundColor: "transparent"})]
+            // a flat arrow with a label takes a square of its length: the label of the second is let go
+            const labelled = moqui.whiteboard.sceneParts({type: "excalidraw", elements: [0, 1].flatMap(i => [
+                {...line({type: "arrow", points: [[0, 0], [16000, 0]], boundElements: [{id: "t" + i, type: "text"}]}), id: "a" + i},
+                {...at, id: "t" + i, type: "text", text: "Yes", containerId: "a" + i}])}).elements.map(e => e.type === "text" ? !!e.containerId : e.boundElements.length)
+            const refusals = []
+            for (const bad of [{type: "excalidraw", elements: Array(9000).fill(at)}, {elements: []}, "x", {type: "excalidraw", elements: [null]}])
+                refusals.push(await board.addScene(bad).then(() => "added", e => e.message))
+            await new Promise(done => setTimeout(done, 120))
+            return {refused, crowded, stopped, kept, costly, labelled, steps, frame: [frame.name, pages.length, pages.every(e => e.frameId === frame.id && e.width === 800)], held,
+                left: JSON.stringify(left), fresh: fresh.length, apart: new Set(fresh.map(e => e.id)).size === 16 && new Set(fresh.flatMap(e => e.groupIds)).size === 2,
+                links: [...new Set(fresh.map(e => e.link))].join(), tied, uploaded: uploads.length - files, hacked: {}.hacked || "", refusals,
+                sent: updates.length - sizes > 2 && Math.max(...updates) < 1048576, there: [...pages, ...fresh].every(e => synced().some(o => o.id === e.id)),
+                pages: ["1-3, 5", "2,2", "1-21", "3-1", "", "1-999999"].map(text => (moqui.whiteboard.pages(text, 20) || []).join("+")).join("|")}
+        })
+        // one pasted by hand is uploaded and in the files of the board, for everyone who has it open
+        page.evaluate(() => {
+            const {api} = vm.$refs.board, dataURL = document.createElement("canvas").toDataURL("image/png")
+            api.addFiles([{id: "pasted", mimeType: "image/png", dataURL, created: 1}])
+            const made = MoquiBoardEditor.convertToExcalidrawElements([{type: "image", fileId: "pasted", x: 0, y: 900, width: 30, height: 15}])
+            api.updateScene({elements: [...api.getSceneElements(), ...made]})
+            return true
+        })
+        page.waitFor(() => server.getMap("files").get("pasted")?.attachmentName === "pasted.png" && synced().some(e => e.fileId === "pasted"))
+        const none = "This drawing has nothing a board can take", unread = "This is not a drawing the board can read"
+        assert.deepEqual(added, {refused: "Board has reached its image limit",
+            crowded: "The board has no room for these pictures. Add them to a new board", stopped: false, kept: true,
+            costly: ["solid solid 90000", "solid solid 20000", "This drawing is too large to add to a board", "hachure dotted 400", "cross-hatch solid 3000",
+                "This drawing is too large to add to a board", "This drawing is too large to add to a board", "This drawing is too large to add to a board"],
+            labelled: [1, true, 0, false], steps: ["1/2", "2/2"],
+            frame: ["Report.pdf", 2, true], held: true, left: JSON.stringify([1, 2].map(() => ({pages: 3, links: 1, pictures: 2, others: 4}))),
+            fresh: 16, apart: true, links: ",https://example.com/", tied: true, uploaded: 2, hacked: "",
+            refusals: ["This drawing has too many shapes to add to a board", unread, unread, none], sent: true, there: true, pages: "1+2+3+5|2||||"})
     }
 })
 
@@ -138,6 +238,14 @@ feature("a file board saves a readable scene and hands a declared element link b
                 right: added.length === 1 && added[0].x > right && added[0].link === "hemp:x:outline/O#e1"}
         })
         assert.deepEqual(placed, {frames: 1, same: true, source: true, linked: 1, right: true})
+        // a host that opens the Mermaid dialog is told whether its diagram was put on the board
+        assert.deepEqual(page.evaluate(async () => {
+            const editor = vm.$refs.board, closed = editor.openMermaid("flowchart LR\n    A --> B")
+            editor.closeMermaid()
+            const answers = [await closed], inserted = editor.openMermaid("flowchart LR\n    A --> B")
+            await editor.insertMermaid()
+            return [...answers, await inserted, editor.source]
+        }), [false, true, null])
         assert.equal(page.evaluate(() => performance.getEntriesByType("resource").every(r =>
             !/^https?:/.test(r.name) || new URL(r.name).origin === location.origin)), true)
     }
