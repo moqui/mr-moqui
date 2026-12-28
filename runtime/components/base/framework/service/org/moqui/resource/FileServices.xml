@@ -2955,7 +2955,8 @@ along with this software (see the LICENSE.md file). If not, see
             (rows, sheetNames, sheetName, truncated); a text file (one to edit as text, by its name; none when it is no
             text after all) its first 4000 characters (text); of an archive (zip, tar, tgz, gz) what it holds (kind archive,
             rows of name and size), of a message (eml) its text, of a mailbox (mbox) its subjects (text), and of a SQLite
-            file a table as a sheet (spreadsheet, sheetName the table), by DocumentServices preview#Document; for an older format that is not read here (doc, ppt, xls,
+            file a table as a sheet (spreadsheet, sheetName the table), by DocumentServices preview#Document, where the preview of
+            a message or mailbox is kept for each language; for an older format that is not read here (doc, ppt, xls,
             msg) kind none with advice, what to save it as; a video's poster frame
             (previewLocation, a JPEG of at least 320 px a side by MediaServices make#Thumbnail) with durationMs and its width
             and height; an audio file's durationMs and 200 waveform peaks (0 to 255, get#MediaPeaks). Video and audio need
