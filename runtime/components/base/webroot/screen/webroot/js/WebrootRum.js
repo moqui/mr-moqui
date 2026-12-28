@@ -22,6 +22,10 @@
  * answer), clicks (browser.user_action.click), frustration (moqui.user_action.frustration: rage, dead, error) and
  * abandoned forms (moqui.form.abandon). What is read of an input is its type, the names of its form and field, and a
  * pointer's position: never a value, a key or a text.
+ *
+ * On a private page (docs/tools/Monitoring.md, Private paths; the conf's telemetry/private-path, clientTelemetry.privatePaths in
+ * the page config) nothing at all is recorded, and nothing elsewhere that names one: see onPrivate. The server drops what
+ * would come of one too (telemetry/private_path.rs, which has the same rule as privatePages here).
  */
 (function (root) {
     "use strict";
@@ -49,6 +53,32 @@
     // The path only: a query or fragment can carry what the page was given.
     const pathOf = (url) => {
         try { const parsed = new URL(url, root.location.href); return parsed.origin === root.location.origin ? parsed.pathname : parsed.origin + parsed.pathname; } catch (_) { return ""; }
+    };
+    // The private paths, as PrivatePaths of telemetry/private_path.rs: whether an address is one or below one, by whole segments,
+    // under any render mount and with a render extension or without, or as the page whose menu is asked for; and whether a
+    // text (an error's message or stack) names one.
+    const privatePages = (list) => {
+        const segmentsOf = (path) => path.split("/").filter((segment) => segment && segment !== ".");
+        const isMount = (segment) => /^[a-z]?apps$/.test(segment);
+        const paths = Array.from(list || [], (path) => segmentsOf(String(path).trim())).filter((segments) => segments.length);
+        for (const segments of paths) if (isMount(segments[0])) segments[0] = "apps";
+        const inText = paths.map((segments) => new RegExp("/" + (segments[0] === "apps" ? "[a-z]?" : "") +
+            segments.join("/").replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![A-Za-z0-9_~%-])"));
+        return {
+            any: paths.length > 0,
+            has(url) {
+                if (!paths.length) return false;
+                let path;
+                try { path = new URL(url, root.location.href).pathname; } catch (_) { return false; }
+                try { path = decodeURIComponent(path); } catch (_) { /* as it is written */ }
+                const at = segmentsOf(path);
+                if (at[0] === "menuData") at.shift();
+                return paths.some((segments) => at.length >= segments.length && segments.every((name, index) => at[index] === name ||
+                    (index === 0 && name === "apps" && isMount(at[0])) ||
+                    (index === segments.length - 1 && at[index].startsWith(name) && /^[.;]/.test(at[index].slice(name.length)))));
+            },
+            named(text) { return !!text && inText.some((pattern) => pattern.test(String(text))); }
+        };
     };
     // A share of sessions, decided from an id so one tab session is in or out for all its signals.
     const sampled = (id, ratio) => ratio >= 1 || (ratio > 0 && parseInt(String(id).slice(0, 8), 16) / 0xffffffff < ratio);
@@ -171,13 +201,20 @@
     const within = (element, selector) => { try { return !!(element && element.closest && element.closest(selector)); } catch (_) { return false; } };
     // The attempts, inputs, wait and frustration of a page (C3.3), apart from the page so the specs drive it: now(),
     // later(fn, ms) and cancel(id) are its clock, emit(name, attributes) writes an event, finish(span) ends an attempt,
-    // path() is the screen's path and timeoutMs ends an attempt left open.
+    // path() is the screen's path, timeoutMs ends an attempt left open, paused() says that nothing is measured now and
+    // aside(href) that a link leads where nothing is.
     const measure = (options) => {
         const now = options.now, later = options.later, cancel = options.cancel;
         const timeoutMs = options.timeoutMs || 600000;
-        let attempt = null, open = 0, settle = null, lastClick = null, clickWait = null, taps = [];
+        let attempt = null, open = 0, settle = null, lastClick = null, clickWait = null, taps = [], round = 0;
         const dirty = new Map();
         const screen = () => { try { return options.path() || undefined; } catch (_) { return undefined; } };
+        const aside = (target) => {
+            try {
+                const link = options.aside && target.closest("a[href]");
+                return !!link && options.aside(link.getAttribute("href"));
+            } catch (_) { return false; }
+        };
         const frustration = (type, control) => options.emit("moqui.user_action.frustration",
             { "moqui.frustration.type": type, "moqui.ui.control": control || undefined, "moqui.screen.path": screen() });
         // an attempt with nothing but its click so far
@@ -187,7 +224,7 @@
         // a click whose answer may be a change of the page alone: one that made no request, and in a form no input either
         const shown = () => attempt && attempt.clicked && open === 0 && !attempt.steps && (!attempt.form || idle());
         const start = (task, form, clicked) => {
-            attempt = { clicked: !!clicked, traceId: randomHex(32), spanId: randomHex(16), task: clip(task) || "unknown", form: form || "", start: now(),
+            attempt = { path: screen(), clicked: !!clicked, traceId: randomHex(32), spanId: randomHex(16), task: clip(task) || "unknown", form: form || "", start: now(),
                 count: 0, keys: 0, pointer: 0, steps: 0, backtracks: 0, wait: 0, waitFrom: 0, open: 0, failed: "" };
             attempt.timer = later(() => end("timeout"), timeoutMs);
         };
@@ -201,7 +238,7 @@
             if (done.open > 0) done.wait += at - done.waitFrom;
             const elapsed = Math.max(0, at - done.start);
             options.finish({ traceId: done.traceId, spanId: done.spanId, name: "moqui.attempt", start: done.start, end: at,
-                attributes: { "moqui.attempt.task": done.task, "moqui.attempt.outcome": outcome, "moqui.attempt.reason": done.failed || undefined,
+                attributes: { "moqui.attempt.task": done.task, "moqui.screen.path": done.path, "moqui.attempt.outcome": outcome, "moqui.attempt.reason": done.failed || undefined,
                     "moqui.attempt.steps": done.steps, "moqui.attempt.backtracks": done.backtracks, "moqui.input.count": done.count,
                     "moqui.input.keys": done.keys, "moqui.input.pointer": done.pointer, "moqui.wait.ms": Math.round(done.wait),
                     "moqui.active.ms": Math.round(Math.max(0, elapsed - done.wait)) } });
@@ -219,7 +256,7 @@
         };
         const changed = () => { if (clickWait) clickWait.changed = true; };
         const abandon = () => {
-            for (const [form, item] of dirty) options.emit("moqui.form.abandon", { "moqui.form.name": form, "moqui.input.count": item.count,
+            for (const [form, item] of dirty) options.emit("moqui.form.abandon", { "moqui.form.name": form, "moqui.screen.path": item.path, "moqui.input.count": item.count,
                 "moqui.attempt.elapsed_ms": Math.round(Math.max(0, now() - item.start)) });
             dirty.clear();
         };
@@ -234,13 +271,15 @@
                 if (!attempt && formName) start(formName, formName);
                 if (attempt) { if (type === "keydown") attempt.keys++; else attempt.count++; }
                 if (formName && type !== "keydown") {
-                    const item = dirty.get(formName) || { count: 0, start: now() };
+                    // its page is the one it was filled in on: with Back the address is another one before it is told
+                    const item = dirty.get(formName) || { path: screen(), count: 0, start: now() };
                     item.count++;
                     dirty.set(formName, item);
                 }
             },
             // rage: 4 presses on one element within 1 s and 24 px
             pointer(target, x, y) {
+                if (aside(target)) return;
                 if (attempt) attempt.pointer++;
                 if (within(target, EXCLUDED)) { taps = []; return; }
                 const at = now();
@@ -250,7 +289,7 @@
             },
             // dead: a click on a control that changes nothing, starts no request and goes nowhere within 1 s
             click(target) {
-                if (!within(target, ACTIONABLE) || within(target, EXCLUDED)) return;
+                if (!within(target, ACTIONABLE) || within(target, EXCLUDED) || aside(target)) return;
                 const control = controlOf(target);
                 lastClick = { at: now(), control };
                 if (control) options.emit("browser.user_action.click", { "moqui.ui.control": control, "moqui.screen.path": screen() });
@@ -258,10 +297,10 @@
                     const formName = clip(nameOf(target.closest("form")));
                     start(formName || control, formName, true);
                 }
-                const waiting = clickWait = { changed: false };
+                const waiting = clickWait = { changed: false }, clickedIn = round;
                 later(() => {
                     if (clickWait === waiting) clickWait = null;
-                    if (waiting.changed) return;
+                    if (waiting.changed || clickedIn !== round) return;
                     frustration("dead", control);
                     if (idle() && open === 0) drop();
                 }, 1000);
@@ -295,6 +334,16 @@
             error() {
                 if (lastClick && now() - lastClick.at <= 1000) { frustration("error", lastClick.control); lastClick = null; }
             },
+            // the page answers in a way that is not counted
+            changed,
+            // everything held open is forgotten and told to nobody. The requests that still run stay counted, as they end later
+            discard() {
+                drop();
+                dirty.clear();
+                taps = [];
+                lastClick = clickWait = null;
+                round++;
+            },
             // a route change in the app: a form left with input and no submit is abandoned
             navigated() { changed(); abandon(); },
             // the page hidden or left, or Back
@@ -306,7 +355,7 @@
             },
             listen(target) {
                 const on = (type, handle) => target.addEventListener(type, (event) => {
-                    try { handle(event); } catch (_) { /* never in the page's way */ }
+                    try { if (!options.paused || !options.paused()) handle(event); } catch (_) { /* never in the page's way */ }
                 }, true);
                 on("input", (event) => api.input("input", event.target));
                 on("change", (event) => api.input("change", event.target));
@@ -320,7 +369,7 @@
     };
 
     const otlp = {
-        nanos, pathOf, sampled, randomHex, replayQueue, levelOf, controlOf, measure,
+        nanos, pathOf, privatePages, sampled, randomHex, replayQueue, levelOf, controlOf, measure,
         // a client event: a log record with its event name, also as otel.event.name, and no body
         event(item) {
             const record = { timeUnixNano: nanos(item.time), eventName: item.name, severityNumber: 9, severityText: "INFO",
@@ -371,7 +420,7 @@
         client = config.clientTelemetry || null;
     } catch (_) { settings = null; client = null; }
     if (taskLevel) {
-        client = {level: taskLevel};
+        client = {level: taskLevel, privatePaths: client?.privatePaths};
         settings = null;
         moqui.sessionToken = root.document.querySelector('meta[name="moquiSessionToken"]')?.content;
     }
@@ -402,7 +451,29 @@
     // the sampled tab session's replay recorder, set below
     let replay = null;
     const MAX_QUEUE = 500;
-    const queue = (list, item) => { if (list.length < MAX_QUEUE) list.push(item); };
+    // ---- private pages ----
+    // Whether the page is a private one now: by its address, or as it is on its way to one, whose requests go before the
+    // address changes. Each part below puts what forgets its open work in discards, which run as the page comes to one, so
+    // nothing of it is told afterwards either. privateVisits counts how often it came to one: a request that was sent before
+    // is of no use to a trace that was forgotten.
+    const secluded = privatePages(client && client.privatePaths);
+    const here = () => { try { return pathOf(root.location.href); } catch (_) { return ""; } };
+    const discards = [];
+    let heading = null, isInside = false, privateVisits = 0, address = null, isPrivateAddress = false;
+    const onPrivate = () => {
+        if (!secluded.any) return false;
+        const at = root.location.href;
+        if (at !== address) { address = at; isPrivateAddress = secluded.has(at); }
+        if (heading !== null && heading !== root.location.pathname) heading = null;
+        const isPrivate = isPrivateAddress || heading !== null;
+        if (isPrivate && !isInside) {
+            isInside = true;
+            privateVisits++;
+            for (const discard of discards) try { discard(); } catch (_) { /* the others still are */ }
+        } else if (!isPrivate) isInside = false;
+        return isPrivate;
+    };
+    const queue = (list, item) => { if (list.length < MAX_QUEUE && !onPrivate()) list.push(item); };
     rum.sessionId = sessionId;
 
     // ---- client events and attempts ----
@@ -412,7 +483,8 @@
     let eventCount = 0, measured = null;
     rum.event = (name, attributesOf) => {
         try {
-            if (level < (EVENT_LEVELS[name] || LEVELS.interaction) || eventCount >= 1000) return false;
+            if (level < (EVENT_LEVELS[name] || LEVELS.interaction) || eventCount >= 1000 || onPrivate()) return false;
+            if (Object.values(attributesOf || {}).some((value) => typeof value === "string" && secluded.named(value))) return false;
             eventCount++;
             const attempt = measured && measured.current();
             queue(logs, otlp.event({ time: now(), name, attributes: attributesOf, traceId: attempt ? attempt.traceId : undefined,
@@ -423,13 +495,14 @@
     // Callers pass literal registry IDs. Only the fields below enter the span.
     if (level >= LEVELS.error) {
         const running = new Set();
+        discards.push(() => { for (const finish of running) finish(null); });
         rum.beginTask = (task, reasonCodes = []) => {
             if (typeof task !== "string" || task.length > 64 || !/^[a-z][a-z0-9-]*:[A-Za-z][A-Za-z0-9]*\/[a-z][a-z0-9]{2,12}$/.test(task)
-                    || running.size >= 32 || spans.length >= MAX_QUEUE || !moqui.sessionToken) return;
+                    || running.size >= 32 || spans.length >= MAX_QUEUE || !moqui.sessionToken || onPrivate()) return;
             // Ignore unregistered detail, even if it looks like a short code.
             const reasons = new Set(Array.isArray(reasonCodes) ? reasonCodes.slice(0, 64) : []);
             reasons.add("timeout");
-            const start = now();
+            const start = now(), path = here();
             let waitFrom = start, wait = 0, steps = 1, pointers = 0, keys = 0, otherInputs = 0, backtracks = 0;
             const ready = () => {
                 if (waitFrom !== null) wait += Math.max(0, now() - waitFrom);
@@ -444,7 +517,7 @@
                 const end = now(), elapsed = Math.max(0, Math.round(end - start));
                 const blocked = Math.min(elapsed, Math.round(wait));
                 const attrs = {
-                    "moqui.attempt.task": task, "moqui.attempt.outcome": outcome, "moqui.attempt.revision": "1",
+                    "moqui.attempt.task": task, "moqui.screen.path": path, "moqui.attempt.outcome": outcome, "moqui.attempt.revision": "1",
                     "moqui.attempt.steps": steps, "moqui.attempt.backtracks": backtracks,
                     "moqui.input.count": pointers + keys + otherInputs, "moqui.input.pointer": pointers, "moqui.input.keys": keys,
                     "moqui.wait.ms": blocked, "moqui.active.ms": elapsed - blocked
@@ -462,21 +535,22 @@
     }
     if (!taskLevel && level >= LEVELS.error) {
         measured = measure({ now, later: (fn, ms) => root.setTimeout(fn, ms), cancel: (id) => root.clearTimeout(id),
-            timeoutMs: (Number(client.attemptTimeoutSeconds) || 600) * 1000, path: () => pathOf(root.location.href),
-            emit: rum.event,
+            timeoutMs: (Number(client.attemptTimeoutSeconds) || 600) * 1000, path: here,
+            emit: rum.event, paused: onPrivate, aside: secluded.has,
             // a failed or timed-out attempt is an error; the others are interactions
             finish(item) {
                 const outcome = item.attributes["moqui.attempt.outcome"];
                 if (level >= LEVELS.interaction || outcome === "failed" || outcome === "timeout") queue(spans, otlp.span(item));
             } });
         rum.measure = measured;
+        discards.push(measured.discard);
         measured.listen(root.document);
         try {
-            new root.MutationObserver(() => measured.mutation()).observe(root.document.documentElement,
+            new root.MutationObserver(() => { if (!onPrivate()) measured.mutation(); }).observe(root.document.documentElement,
                 { subtree: true, childList: true, attributes: true, characterData: true });
         } catch (_) { /* no observer: dead clicks are not told */ }
-        root.addEventListener("pagehide", () => { measured.leave("pagehide"); flush(); });
-        root.addEventListener("popstate", () => measured.leave("back"));
+        root.addEventListener("pagehide", () => { if (!onPrivate()) measured.leave("pagehide"); flush(); });
+        root.addEventListener("popstate", () => { if (!onPrivate()) measured.leave("back"); });
     }
 
     // ---- posting ----
@@ -530,7 +604,9 @@
     observe("event", (entry) => { if (entry.interactionId && entry.duration > vitals.inp) vitals.inp = entry.duration; });
     const loadTrace = randomHex(32);
     const loadSpan = randomHex(16);
-    let loadDone = false;
+    // The load of a private page is told nowhere, also not from the page that is gone to afterwards; nor is one that ends in one.
+    let loadDone = onPrivate();
+    discards.push(() => { loadDone = true; });
     const finishLoad = () => {
         if (loadDone || !traced) return;
         const entry = root.performance.getEntriesByType ? root.performance.getEntriesByType("navigation")[0] : null;
@@ -543,7 +619,7 @@
                 "browser.web_vital.lcp": Math.round(vitals.lcp), "browser.web_vital.cls": Math.round(vitals.cls * 1000) / 1000,
                 "browser.web_vital.inp": Math.round(vitals.inp), "browser.dom_content_loaded": Math.round(entry.domContentLoadedEventEnd),
                 "http.response.body.size": entry.transferSize || undefined } }));
-        const slow = (root.performance.getEntriesByType("resource") || []).filter((item) => item.duration > 1000).slice(0, 20);
+        const slow = (root.performance.getEntriesByType("resource") || []).filter((item) => item.duration > 1000 && !secluded.has(item.name)).slice(0, 20);
         for (const item of slow) {
             queue(spans, otlp.span({ traceId: loadTrace, spanId: randomHex(16), parentSpanId: loadSpan, name: "resource " + item.initiatorType,
                 start: origin + item.startTime, end: origin + item.responseEnd, attributes: { "url.path": pathOf(item.name), "http.response.body.size": item.transferSize || undefined } }));
@@ -561,8 +637,14 @@
         queue(spans, otlp.span({ traceId: navigation.traceId, spanId: navigation.spanId, name: "navigation", start: navigation.start, end: now(),
             attributes: { "url.path": navigation.path, "moqui.navigation.requests": navigation.requests } }));
     };
+    discards.push(() => {
+        if (current) root.clearTimeout(current.timer);
+        current = null;
+    });
     rum.navigate = (url) => {
         try {
+            heading = secluded.has(url) ? root.location.pathname : null;
+            if (onPrivate()) return;
             if (measured) measured.navigated();
             if (!traced) return;
             if (current) { current.pending = 0; endNavigation(current); }
@@ -580,7 +662,10 @@
     moqui.request = (url, options) => {
         let item = null, step = false;
         try {
-            const own = new URL(url, root.location.href).origin === root.location.origin;
+            // on a private page, or to one that lies behind this page's: no trace is begun and nothing is counted
+            const isAside = onPrivate() || secluded.has(url);
+            if (isAside && measured) measured.changed();
+            const own = !isAside && new URL(url, root.location.href).origin === root.location.origin;
             const attempt = own && measured ? measured.current() : null;
             if (own && measured) { measured.requestStart(((options && options.method) || "GET").toUpperCase()); step = true; }
             // the server's request joins the attempt's trace when no RUM navigation takes it
@@ -591,7 +676,7 @@
             if (traced && own) {
                 const navigation = current;
                 item = { traceId: navigation ? navigation.traceId : randomHex(32), spanId: randomHex(16), parentSpanId: navigation ? navigation.spanId : undefined,
-                    start: now(), navigation, method: ((options && options.method) || "GET").toUpperCase(), path: pathOf(url) };
+                    start: now(), navigation, visits: privateVisits, method: ((options && options.method) || "GET").toUpperCase(), path: pathOf(url) };
                 if (navigation) { navigation.pending++; navigation.requests++; }
                 options = Object.assign({}, options, { headers: Object.assign({}, options && options.headers, { traceparent: "00-" + item.traceId + "-" + item.spanId + "-01" }) });
                 if (replay && !navigation) replay.trace(item.traceId);
@@ -602,7 +687,7 @@
                 step = false;
                 try { measured.requestEnd(status, !!error || Number(status) >= 400); } catch (_) { /* never in the page's way */ }
             }
-            if (!item) return;
+            if (!item || onPrivate() || item.visits !== privateVisits) return;
             try {
                 queue(spans, otlp.span({ traceId: item.traceId, spanId: item.spanId, parentSpanId: item.parentSpanId, name: item.method, kind: "client",
                     start: item.start, end: now(), error, attributes: { "http.request.method": item.method, "url.path": item.path, "http.response.status_code": status || undefined } }));
@@ -616,9 +701,11 @@
     // ---- errors ----
     let errorCount = 0;
     const seen = new Set();
+    // the town may lie behind the page of an app, and its scripts still run
+    const isOfPrivate = (error) => secluded.named((error && error.message) || error) || secluded.named(error && error.stack);
     rum.error = (error, where) => {
         try {
-            if (!errorsKept || errorCount >= 50) return;
+            if (!errorsKept || errorCount >= 50 || onPrivate() || isOfPrivate(error)) return;
             const message = (error && error.message) || String(error);
             const stack = (error && error.stack) ? String(error.stack).slice(0, 8000) : "";
             const key = message + "\n" + stack.slice(0, 500);
@@ -632,13 +719,16 @@
         } catch (_) { /* never in the page's way */ }
     };
     root.addEventListener("error", (event) => {
+        if (onPrivate() || (event && (isOfPrivate(event.error || event.message) || secluded.named(event.filename)))) return;
         if (measured) measured.error();
         if (event && (event.error || event.message)) rum.error(event.error || event.message, "window");
     });
     root.addEventListener("unhandledrejection", (event) => rum.error(event && event.reason, "promise"));
 
     // ---- replay ----
-    if (rumOn && settings.replay && sampled(sessionId.slice(16), Number(settings.replaySampleRatio))) {
+    // It does not begin on a private page, and ends for good as the page comes to one: begun again, it could show the
+    // private page where that lies behind another.
+    if (rumOn && settings.replay && !onPrivate() && sampled(sessionId.slice(16), Number(settings.replaySampleRatio))) {
         const replayId = sessionId.slice(0, 8) + "-" + randomHex(24);
         let dispose = null, reported = false;
         const recorder = otlp.replayQueue({ replayId, bodyLimit: settings.replayBodyLimit,
@@ -654,11 +744,12 @@
         });
         replay = recorder;
         rum.replayId = replayId;
+        discards.push(() => recorder.stop("private page", false));
         rum.replayStatus = { state: "starting" };
         moqui.loadScript("/libs/rrweb/rrweb.umd.min.js", null, () => !!root.rrweb).then(() => {
             if (!recorder.accepting) return;
             // record() can synchronously emit a FullSnapshot that stops capture before it returns its disposer.
-            const stop = root.rrweb.record(otlp.replayOptions(settings, (event) => recorder.add(event)));
+            const stop = root.rrweb.record(otlp.replayOptions(settings, (event) => { if (!onPrivate()) recorder.add(event); }));
             if (typeof stop !== "function") { recorder.stop("recorder could not start"); return; }
             if (!recorder.accepting) { stop(); }
             else { dispose = stop; rum.replayStatus = { state: "recording" }; }

@@ -16,7 +16,7 @@
 // No screen render or database is needed for the policy/choice precedence rule.
 spec({database: false})
 
-function configFor(policy, savedMode, getConfValue = () => null) {
+function configFor(policy, savedMode, getConfValue = () => null, options = {}) {
     const configModule = runInContext(ec.resource.getLocationText('component://webroot/screen/includes/QvtConfig.js'), {
         System: {getProperty: () => ''}
     })
@@ -35,8 +35,16 @@ function configFor(policy, savedMode, getConfValue = () => null) {
         logger: {error: message => { throw new Error(message) }}
     }
     const sri = {getThemeValues: () => [], getCurrentThemeId: () => 'DEFAULT_QUASAR', buildUrl: path => ({url: path})}
-    return configModule.build(context, sri, {localeTag: 'en-US', quasarLang: 'en-US'})
+    return configModule.build(context, sri, {localeTag: 'en-US', quasarLang: 'en-US', ...options})
 }
+
+feature('the page is told where its browser reports nothing', {
+    expect() {
+        assert.equal(configFor({}).clientTelemetry.privatePaths.length, 0)
+        const told = configFor({}, 'true', () => null, {privatePaths: ['/apps/village']})
+        assert.equal(told.clientTelemetry.privatePaths.join(), '/apps/village')
+    }
+})
 
 feature('the shell ignores obsolete printer preferences on upgraded accounts', {
     expect() {
