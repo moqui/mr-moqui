@@ -1685,6 +1685,51 @@ fn attach_at_the_ssh_prompt_takes_a_kept_session() {
             .any(|text| text.contains(r#""type":"role""#) && text.contains(r#""viewer":true"#)),
         "{texts:?}"
     );
+
+    // shared with a user, who watches it over SSH: out of their last group, their account is one from outside, and the
+    // window is let go though watching needs no permission
+    let shared = page.call(
+        "share",
+        Some(serde_json::json!({"sessionId": id, "username": "shell.only"})),
+    );
+    assert_eq!(shared["session"]["shares"][0]["username"], "shell.only", "{shared}");
+    let (whole, factory) = (id.clone(), gate.server.factory().clone());
+    moqui_host::edge::block_on(async move {
+        let handle = connect(address, "shell.only", "moqui")
+            .await
+            .expect("shell.only logs in");
+        let mut channel = apps::pty(&handle, 100, 40).await;
+        channel.request_shell(true).await.unwrap();
+        let mut seen = Vec::new();
+        read_until(&mut channel, &mut seen, "moqui> ", false).await.unwrap();
+        send(&channel, format!("attach {whole}\r").as_bytes()).await;
+        read_until(&mut channel, &mut seen, "y-9", true).await.unwrap();
+        tokio::task::spawn_blocking(move || {
+            let context = factory.new_context();
+            let _entered = context.enter();
+            let _authz = context.disable_authz();
+            let ended = factory
+                .entity()
+                .unwrap()
+                .find("moqui.security.UserGroupMember")
+                .unwrap()
+                .eq("userId", Value::string("SHELL_ONLY"))
+                .update_all([("thruDate".to_string(), moqui_core::user::now_value())])
+                .unwrap();
+            assert_eq!(ended, 1);
+        })
+        .await
+        .unwrap();
+        read_until(
+            &mut channel,
+            &mut seen,
+            "the terminal is not open to this account",
+            true,
+        )
+        .await
+        .unwrap();
+    })
+    .unwrap();
     page.call("close", Some(serde_json::json!({"sessionId": id})));
 }
 
