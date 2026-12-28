@@ -789,6 +789,10 @@ left:
   recorded, `telemetry::unrecorded`; `cluster/latest.rs` and the topic `room-presence`): that one
   who is not shown is sent to nobody, that a mark of a veiled zone tells no person, and what one member of a cluster believes
   of another ([Routes](../docs/security/Attack-Surface-Routes.md), [Cluster-Edge](../docs/security/Attack-Surface-Cluster-Edge.md)).
+- **Built after the reading too:** a room's call walked into (mr-moqui `b70787f38`, `c0dfe8ade`, `cbd8b7068`): who `get#RoomCalls` and the
+  push `roomCall` tell of a call (`Calls.js` `roomCalls` and `sendRoomCall`, two forms of one rule), that a quiet start writes of nobody
+  else, what the media node keeps of a leg and for how long (`Said` in `rtc/driver.rs`), and `CallTransitions.xml`, whose transitions are
+  open to whom the including screen is ([Comms](../docs/security/Attack-Surface-Comms.md#call-services)).
 - **The final pin**, and the check of every entry here at those commits, just before the release.
 - **Of the units, still to read:** the MySQL driver's `transmute` of a lifetime (E5), and the four untriaged shapes of
   P5 (unbounded work, git, sign-in entry points, global flags).
