@@ -211,6 +211,63 @@ feature("a user with no party sees the mail settings, the wizard and no Internal
     }
 })
 
+feature("an .mbox file of one's own Files is imported into a folder of an account one may send from, and only there", {
+    requires: ["imap"],
+    when() {
+        const Mail = "org.moqui.mail.EmailClientServices."
+        const account = fields => sys(() => call(Mail + "create#EmailAccount", Object.assign({statusId: "EasActive", smtpHost: "127.0.0.1",
+            smtpPort: "1", smtpStartTls: "N", smtpSsl: "N"}, fields))).emailAccountId
+        const folderOf = (emailAccountId, folderKindEnumId) => sys(() => ec.entity.find("moqui.basic.email.EmailFolder")
+            .condition({emailAccountId, folderKindEnumId}).one()).emailFolderId
+        const message = name => `From x@example.invalid Mon Oct 12 10:00:00 2026\r\nFrom: x@example.invalid\r\nSubject: ${name}\r\nMessage-ID: <${name}@example.invalid>\r\n\r\nHello.\r\n\r\n`
+        // an account of another user's, which this one may only read
+        const readOnly = account({accountKindEnumId: "EakShared", emailAddress: "basic.comms.readonly@example.invalid"})
+        const owner = ec.user.userId
+        sys(() => ec.entity.makeValue("moqui.basic.email.EmailAccountUser").setSequencedIdPrimary()
+            .setAll({emailAccountId: readOnly, userId: USER, permissionEnumId: "EapRead", fromDate: ec.user.nowTimestamp}).create())
+        ec.user.internalLoginUser("basic.comms.spec")
+        const own = account({accountKindEnumId: "EakHosted", emailAddress: "basic.comms.import@example.invalid", accountName: "Spec old mail"})
+        const source = {kind: "drive", path: "old mail.mbox"}
+        source.driveId = sys(() => call("org.moqui.resource.FileServices.ensure#PersonalDrive", {})).driveId
+        const root_ = sys(() => ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", source.driveId).one()).rootLocation.replace(/\/+$/, "")
+        const file = ec.resource.getLocationReference(root_ + "/" + source.path)
+        sys(() => file.putText(message("one") + message("two")))
+        const fileSource = JSON.stringify(source)
+        const archive = folderOf(own, "EfkArchive")
+        const count = () => sys(() => ec.entity.find("moqui.basic.email.EmailMessage").condition("emailAccountId", "in", [own, readOnly]).count())
+        const post = parameters => {
+            const out = ec.screen.makeTest().rootScreen(root).render("Settings/MailAccounts/Import/importFile", parameters, "post")
+            ec.message.clearErrors()
+            return {errors: out.errorMessages.join(" | "), count: count(), output: String(out.output || "")}
+        }
+        const out = {archive, folders: [folderOf(own, "EfkInbox"), folderOf(readOnly, "EfkArchive"), folderOf(own, "EfkTrash")],
+            qvt: render(root, "Settings/MailAccounts/Import", "qvt", {lastStandalone: "-3", fileSource}),
+            tui: render(root, "Settings/MailAccounts/Import", "tui", {lastStandalone: "-3", fileSource}), opened: count(),
+            refused: post({fileSource, emailFolderId: folderOf(readOnly, "EfkArchive")}),
+            gone: post({fileSource: JSON.stringify({...source, path: "none.mbox"}), emailFolderId: archive}),
+            imported: post({fileSource, emailFolderId: archive}), again: post({fileSource, emailFolderId: archive}),
+            inArchive: sys(() => ec.entity.find("moqui.basic.email.EmailMessage").condition("emailFolderId", archive).count())}
+        sys(() => file.delete())
+        removeAccount(own)
+        assert.ok(ec.user.internalLoginUser("john.doe"))
+        assert.ok(ec.user.userId === owner)
+        removeAccount(readOnly)
+        ec.message.clearErrors()
+        ec.factory.waitWorkerPoolEmpty(50)
+        return out
+    },
+    then({archive, folders, qvt, tui, opened, refused, gone, imported, again, inArchive}) {
+        // each names the file and offers the folders of the user's own account, its Archive chosen
+        [qvt, tui].every(({errors, broken, output}) => errors === "" && !broken && output.includes("old mail.mbox · ") && output.includes("Spec old mail · Archive"))
+        qvt.output.includes(archive) && qvt.output.includes(folders[0]) && !qvt.output.includes(folders[1]) && !qvt.output.includes(folders[2])
+        opened == 0
+        refused.errors.includes("You may not change the mail") && refused.count == 0
+        gone.errors == "This file is not there, or you may not open it." && gone.count == 0
+        imported.errors == "" && imported.count == 2 && inArchive == 2
+        again.errors == "" && again.count == 2
+    }
+})
+
 feature("the user search finds active people by name and leaves out disabled and system accounts", {
     when() {
         assert.ok(ec.user.internalLoginUser("john.doe"))
@@ -377,15 +434,20 @@ feature("an app that mounts BasicComms shows its screens with its extensions und
             sys(() =>
                 call("org.moqui.ui.ShellServices.call#Providers", {hook: "inbox-source", parameters: {operation: "accounts"}})
             ) || {}
-        return {own, app, appNames, inbox}
+        const openers = (shell.apps || []).flatMap(found => found.providers?.fileOpeners || [])
+        return {own, app, appNames, inbox, openers}
     },
-    then({skip, own, app, appNames, inbox}) {
+    then({skip, own, app, appNames, inbox, openers}) {
         skip || own.status == 200
         skip || app.status == 200
         // the extension applies by screen location, so through either mount
         skip || own.output.includes("Reading and keys")
         skip || app.output.includes("Reading and keys")
         skip || (appNames.includes("Comms") && !appNames.includes("BasicComms"))
+        // a mail file and an event's file have a screen each to be opened with
+        skip || openers.filter(one => one.name === "mail").map(one => [one.url, one.dialog, one.extensions]) ==
+            [["/qapps/Comms/Settings/MailAccounts/Import", true, ["eml", "mbox"]]]
+        skip || openers.some(one => one.name === "calendar" && one.extensions.includes("ics"))
         skip || inbox.results.map(result => result.sourceId).includes("boss.internal")
         skip || inbox.failedParts.length == 0
     }
