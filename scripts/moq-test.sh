@@ -1316,10 +1316,10 @@ check "clean-dev kept the generated types" 0 '' -- test -d "$R/runtime/types"
 check "clean-dev kept build" 0 '' -- test -x "$R/target/release/moqui"
 check "clean-dev kept cargo untouched" 1 '' -- test -f "$R/cargo.log"
 # Components with browser libraries: a build/js-build.json each. A stub node runs the build script with bash, so these
-# checks need neither Node nor the network.
+# checks need neither Node nor the network; the Node tests that verify-js runs beside the libraries pass on it.
 JSBIN=$FIX/js-bin
 mkdir -p "$JSBIN"
-printf '#!/usr/bin/env bash\ncase "$1" in -e) exit 0 ;; --version) echo v24.0.0; exit 0 ;; esac\nexec bash "$@"\n' >"$JSBIN/node"
+printf '#!/usr/bin/env bash\ncase "$1" in -e) exit 0 ;; --version) echo v24.0.0; exit 0 ;; --test | *.test.mjs) exit 0 ;; esac\nexec bash "$@"\n' >"$JSBIN/node"
 printf '#!/usr/bin/env bash\necho 11.0.0\n' >"$JSBIN/npm"
 chmod +x "$JSBIN/node" "$JSBIN/npm"
 js_component() { # name script-body
