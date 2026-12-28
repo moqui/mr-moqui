@@ -169,6 +169,9 @@ test("what two made of one text is put together: each change where it belongs, a
     const began = performance.now();
     assert.equal(merge(lines.join("\n"), mine.join("\n"), theirs.join("\n")), both.join("\n"));
     assert.ok(performance.now() - began < 1000, "in " + (performance.now() - began) + " ms");
+    // both put the same long text, and one much more after it
+    const long = lines.join(" ");
+    assert.equal(merge("old", long, long + " more".repeat(700)), long + " more".repeat(700));
 });
 
 // ---- the page ----
@@ -751,6 +754,59 @@ test("a longer text saved again by one who was not in the room is what the next 
     room.old = undefined;
 });
 
+test("what somebody saved is put in a text that the server does not take, and one that is short again is shared again", async () => {
+    await readAnew({ note: "one two" });
+    room.old = false;
+    await press("together");
+    const reads = async (note) => {
+        vm.shown = false;
+        await settle();
+        vm.first = Object.assign({}, vm.first, { note });
+        vm.shown = true;
+        await until("the page", () => form());
+        await settle();
+    };
+    const told = [];
+    const notify = moqui.notifyMessages;
+    moqui.notifyMessages = (messages, errors) => told.push(...errors);
+    // the server says that both together are too long
+    room.refuses = true;
+    await type("note", "one two mine");
+    await until("refused", () => told.length);
+    await reads("one zero two");
+    await until("both", () => form().fields.note === "one zero two mine");
+    let before = sets().length;
+    await allSent();
+    await allSent();
+    assert.ok(setsOf("note", before).length <= 2, "not again and again");
+    // what the user takes out of that stays out
+    await type("note", "one two mine");
+    await allSent();
+    await allSent();
+    assert.equal(form().fields.note, "one two mine");
+
+    // one that no message holds is not taken either, and not asked for
+    before = sets().length;
+    const long = "one two " + "long ".repeat(40000);
+    await reads(long);
+    await until("both again", () => form().fields.note.length > long.length && form().fields.note.includes("mine"));
+    assert.deepEqual([setsOf("note", before).length, watch.state.conflicts.length, told.length], [0, 0, 1]);
+    // it is short again, and saved
+    moqui.notifyMessages = notify;
+    room.refuses = false;
+    answer = null;
+    await type("note", "short");
+    form().submitForm();
+    await until("the save", () => answer);
+    answer({});
+    await until("saved", () => !watch.typedNames(form()).includes("note"));
+    await reads("short");
+    await until("shared", () => room.record.note === "short");
+    await type("note", "short and new");
+    await until("the change", () => room.draft.note && room.draft.note[0].includes("and new"));
+    room.old = undefined;
+});
+
 test("a save answered after the join says which saved value the user had seen", async () => {
     for (const [kept, version] of [["Fence", "970-0"], ["Gate", "971-0"]]) {
         await readAnew({ name: "Fence" });
@@ -1139,4 +1195,19 @@ test("what another chose stays for the user who goes on alone, also when they ar
     await press("together-stop");
     await searchWood("ee");
     assert.equal(form().fields.wood, "e5");
+});
+
+test("lines that the user saved are not another's when the record ends them in its own way", async () => {
+    await readAnew({ note: "one" });
+    await type("note", "one\ntwo");
+    const before = form();
+    watch.goesOn(before, Object.assign({}, before.fields));
+    await type("note", "one\ntwo three");
+    vm.shown = false;
+    await settle();
+    vm.first = Object.assign({}, vm.first, { note: "one\r\ntwo" });
+    vm.shown = true;
+    await until("the next form", () => form() && form() !== before);
+    await settle();
+    assert.deepEqual([form().fields.note, watch.state.conflicts.length], ["one\ntwo three", 0]);
 });

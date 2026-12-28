@@ -458,6 +458,18 @@ fn changes_of_a_longer_text_are_merged() {
         note(&server, &bob, bad, json!({}));
         assert_eq!(bob.told()[0]["refused"], true);
     }
+    // neither is one that comes to too much in a few bytes, nor one beside a record that the room could not have
+    let long = "word ".repeat(13_000);
+    let line = |many: usize| -> Vec<Json> { (0..many).map(|no| json!([no + 1, [[0, 0, ""]]])).collect() };
+    let of_long = |many: usize| json!([vec![json!(["", long])], line(many)].concat());
+    note(&server, &bob, of_long(5), json!({ "no": 6 }));
+    note(
+        &server,
+        &bob,
+        json!([["", "one two"]]),
+        json!({ "shows": format!("{long}{long}"), "no": 7 }),
+    );
+    assert!(bob.told().iter().all(|frame| frame["refused"] == true));
     server.say(
         &bob,
         "set",
@@ -647,6 +659,24 @@ fn members_of_a_cluster_share_a_draft() {
     two.say(&bob, "leave", json!({}));
     pass(1);
     assert_eq!(ada.all().last().unwrap()["peers"], json!([]));
+}
+
+/// A page that comes with a text of the other member, whose draft is not here yet, sends it again when that was asked for.
+#[test]
+fn a_text_of_the_other_member_is_asked_for_first() {
+    let cluster = Cluster::open();
+    let [_, two] = &cluster.servers;
+    let mut moved = two.page("ada", &[NOTE]);
+    two.say(&moved, "join", json!({}));
+    let _ = moved.all();
+    // the version is one of a member of another number
+    let line = json!([["5-7", "one two"], [6, [[7, 0, " three"]]]]);
+    note(two, &moved, line.clone(), json!({ "no": 6 }));
+    let told = moved.told();
+    assert_eq!((kinds(&told), &told[0]["field"]), (vec!["busy"], &json!("note")));
+    assert!(lock(&cluster.sent).iter().any(|body| body["op"] == "ask"));
+    note(two, &moved, line, json!({ "no": 6 }));
+    assert_eq!(moved.told()[0]["form"], "ack");
 }
 
 /// A longer text has the words of each once on both members of a cluster: also of a page that goes from one to the other with a

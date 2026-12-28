@@ -20,7 +20,7 @@
 
 mod long;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
@@ -95,6 +95,8 @@ pub struct Draft {
     texts: BTreeMap<String, LongText>,
     /// The bytes of the changes made to `texts`.
     changes: usize,
+    /// The longer texts that another member's draft was to be asked for.
+    sought: BTreeSet<String>,
 }
 
 /// What came of a longer text that a page sent.
@@ -124,6 +126,8 @@ pub enum NotEdited {
     Refused,
     /// The version it was made in is not here any more: the page is to send its line.
     Again,
+    /// The page has it from another member of the cluster, whose draft is to be asked for first. Said once for each text.
+    Elsewhere,
 }
 
 /// What another member's edit of a longer text led to.
@@ -177,6 +181,7 @@ impl Draft {
             entries: BTreeMap::new(),
             texts: BTreeMap::new(),
             changes: 0,
+            sought: BTreeSet::new(),
         }
     }
 
@@ -237,7 +242,7 @@ impl Draft {
     ///
     /// # Errors
     ///
-    /// A text that is not taken: it is too much.
+    /// A text that is not taken: it is too much, or another member's is to be asked for.
     pub fn line(&mut self, field: &str, line: &Line) -> Result<Edited, NotEdited> {
         let (Some(first), Some(last)) = (line.items.first(), line.items.last()) else {
             return Err(NotEdited::Refused);
@@ -264,6 +269,12 @@ impl Draft {
                 began: None,
                 news: Json::Null,
             });
+        }
+        // one that begins here beside that member's own would end one of the two, with what was typed in it
+        let is_others = |item: &Item| matches!(item.name, Named::Draft(version) if version.member != self.member);
+        if !self.texts.contains_key(field) && line.items.iter().any(is_others) && self.sought.insert(field.to_string())
+        {
+            return Err(NotEdited::Elsewhere);
         }
         let begun = |mut text: LongText| {
             text.passes(line, version);

@@ -24,6 +24,8 @@ const MOST_PLACES: usize = 300;
 const MOST_ITEMS: usize = 10;
 /// And of those the most that were saved and not sent.
 const MOST_SAVED: usize = 3;
+/// The bytes of a text that the server takes.
+const MOST_TEXT: usize = 64 * 1024;
 
 /// What the room knows a text by.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -482,11 +484,7 @@ impl Line {
             return asks;
         }
         let Some(version) = message.get("version").and_then(Json::as_str) else {
-            let post = self.post.as_ref().map(|(item, _)| item.clone());
-            let is_post = |item: &Item| post.as_ref().is_some_and(|post| post.is(item));
-            self.items.retain(|item| !item.is(&sent.last) || is_post(item));
-            self.refused = Some(sent.last.text);
-            return Does::default();
+            return self.is_not_taken(sent, shows, here);
         };
         (self.heard, self.refused) = (true, None);
         if let Some((item, _)) = self
@@ -516,6 +514,35 @@ impl Line {
         does
     }
 
+    /// The room does not take the text: it stays here. What somebody saved since is put in it here then, as the next save would take
+    /// that out of the record.
+    fn is_not_taken(&mut self, sent: Sent, shows: Shows, here: Here) -> Does {
+        let post = self.post.as_ref().map(|(item, _)| item.clone());
+        let is_post = |item: &Item| post.as_ref().is_some_and(|post| post.is(item));
+        self.items.retain(|item| !item.is(&sent.last) || is_post(item));
+        self.refused = Some(sent.last.text);
+        let mut does = Does::default();
+        if let Some(record) = sent.shows.filter(|_| !here.asked) {
+            let base = post.map_or_else(|| self.root.clone(), |post| post.text);
+            let all = merge(&base, &self.now_of(shows.now), &record);
+            if shows.now.is_some_and(|shown| shown != all) {
+                self.theirs = (all == record || self.is_theirs(shows.now)).then(|| all.clone());
+                does.put = Some(all.clone());
+            }
+            (self.now, self.root, self.post, self.hold) = (all, record, None, None);
+        }
+        // the texts between may have been too much, and no line with a longer one is taken, however short the text is by now
+        let is_long = self.first.text.len() > MOST_TEXT && self.root.len() <= MOST_TEXT;
+        if is_long {
+            self.first = Item::new(Name::Read, &self.root);
+        }
+        if is_long || !self.items.is_empty() {
+            self.items.clear();
+            (self.refused, self.asks, does.typed) = (None, true, true);
+        }
+        does
+    }
+
     // ---- what goes ----
 
     /// What the user has, as it is sent.
@@ -523,12 +550,14 @@ impl Line {
         let is_new = self.notice(shows.now);
         let is = self.now == self.last().text;
         let waits = self.waits() && !here.last;
-        if (!is_new && !self.asks) || (!is && !is_new) || waits || here.asked {
+        let told = self.told.as_deref() == Some(shows.came);
+        let record = (!told && here.tellable).then_some(shows.came);
+        // one that was refused goes again only with a text of the record that it has not
+        let is_refused = !is && !is_new && record.is_none_or(|record| record == self.root);
+        if (!is_new && !self.asks) || is_refused || waits || here.asked {
             return None;
         }
         let claims = self.post.clone().and_then(|(item, load)| Some((item, load?)));
-        let told = self.told.as_deref() == Some(shows.came);
-        let record = (!told && here.tellable).then_some(shows.came);
         let is_quiet = self.heard && !self.asks && self.sent.is_none() && self.items.is_empty();
         let base = match &self.first.name {
             Name::At(at) if is_quiet && record.is_none() && claims.is_none() => Some(at.clone()),

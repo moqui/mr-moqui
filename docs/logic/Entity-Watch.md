@@ -116,6 +116,8 @@ field they are in, until they choose **Stop editing together** or leave the page
   is not saved is kept nowhere else but in the forms that show it. Who comes back after that starts a new draft with what they typed
   themselves, and with all that a longer text has in their form; what another brings of the same text is there once.
 - **A text over 64 KiB** (less when much of it is changed at once) stays in the user's form, and they are told once that the others do not see it. They can save it.
+  What somebody else saved meanwhile is put in the text of each as their page is read again, so that a save does not take it out of the record.
+  While the record has a longer text than that, the others do not see what is typed in the field.
 - A date and time shows in each user's own time zone, a number with their own separators.
 - **What may still go wrong.** Seldom, and nearly always when a connection was lost, the server was started again, or somebody
   saved while others joined. Text can be lost in the first two:
@@ -298,6 +300,7 @@ the changes made on it only.
 A form edited together has its draft on each server with one of its editors. What is typed goes between them on a topic of its
 own, `form-draft`, and of two values set at once all servers take the same one; of a text area each takes the changes of all,
 with which texts of each page are in it and what the record has, so a page that comes to another server goes on there.
+One that brings a text the server does not have yet sends it again a few seconds later, when the other servers were asked for it.
 A page or a sheet is edited together from any server, and the version of a page is made once those who edit it have left on
 all of them. Where the servers talk through the
 database (`cluster-member@transport="notify"`) drafts are not sent, since a message may be stored there: a form is then edited

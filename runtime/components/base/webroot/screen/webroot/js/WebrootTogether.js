@@ -149,7 +149,10 @@
     const MOST_PLACES = 300;
     // the bytes of a message it reads (moqui-host notws/form.rs)
     const MOST_SENT = 128 * 1024;
-    const tooLarge = (what) => { const text = JSON.stringify(what); return text.length * 3 > MOST_SENT && new root.TextEncoder().encode(text).length > MOST_SENT - 200; };
+    const holdsMore = (text, most) => text.length * 3 > most && new root.TextEncoder().encode(text).length > most;
+    const tooLarge = (what) => holdsMore(JSON.stringify(what), MOST_SENT - 200);
+    // no line with a text of more is taken
+    const isLong = ({ text }) => holdsMore(text, MOST_SENT / 2);
     const changesOf = (a, b) => {
         if (a === b) return [];
         let [from, to] = [wordsOf(a), wordsOf(b)];
@@ -222,6 +225,10 @@
     };
     const ways = (from, to) => {
         const [n, m] = [from.length, to.length];
+        // one goes on where the other ends, however much that is
+        let both = 0;
+        while (both < n && both < m && from[both] === to[both]) both++;
+        if (both === n || both === m) return Array(both).fill("same").concat(Array(n - both).fill("out"), Array(m - both).fill("put"));
         const most = Math.min(n + m, MOST_CHANGES);
         const middle = most + 1;
         const reach = new Int32Array(2 * most + 3);
@@ -372,7 +379,7 @@
     // now: what the user has. hold: a form made again may show another text (shown) than the user's (own) until the room answers
     // post: the text that the user saved last, until the room knows. load: the load of the page then, once it is known to be saved
     // sent: the last that was sent, until the answer. heard: one came on this connection. asks: the line is to be sent, also with nothing new
-    // told: what the record has, as the room was told. refused: a text that is too long
+    // told: what the record has, as the room was told. refused: a text that the room does not take
     const lineOf = (value) => ({ first: { text: value }, items: [], root: value, now: value, hold: null, post: null, sent: null, heard: false, asks: false, told: undefined, refused: undefined });
     const lastOf = (line) => line.items[line.items.length - 1] || line.first;
     // the most texts of one
@@ -990,10 +997,12 @@
             const now = line.now = together.textNow(share, name);
             const came = together.textCame(share, name);
             const [is, before] = [now === lastOf(line).text, lastOf(line)];
-            if ((is && !line.asks) || (line.sent && !last && !line.asks) || (!is && now === line.refused) || together.isAsked(share, name)) return;
             const { post } = line;
             const claims = post && post.load !== undefined ? post : null;
             const shows = came !== line.told && together.tellable(share);
+            // one that was refused goes again only with a text of the record that it has not
+            const isRefused = !is && now === line.refused && !(line.asks && shows && came !== line.root);
+            if ((is && !line.asks) || (line.sent && !last && !line.asks) || isRefused || together.isAsked(share, name)) return;
             const isPlain = line.heard && !line.asks && !line.sent && !line.items.length && !shows && !claims && !!line.first.at;
             // a line is not to grow without end: the rest goes when this was answered
             const no = ++together.no;
@@ -1002,7 +1011,7 @@
             const what = isPlain ? { base: line.first.at, edit: editsOf(before.text, now) } : together.lineSent(share, line, shows ? came : undefined);
             if (claims) what.saved = claims.load;
             Object.assign(line, { asks: false, sent: { no, node, shows: shows ? came : undefined, claims } });
-            if (tooLarge(what)) { together.ackedText(share, { field: name, no }); return; }
+            if (tooLarge(what)) { together.hear({ form: "ack", tab: watch.tab, key: share.key, field: name, no }); return; }
             line.items.forEach((item) => { item.sent = true; });
             // no socket now: it goes when the page is back in the room
             together.send(share, "set", Object.assign({ field: name, no }, what));
@@ -1030,12 +1039,7 @@
             line.sent = null;
             // the version it was made in is not there any more
             if (message.again) { line.heard = false; together.asks(share, name); return; }
-            if (!message.version) {
-                line.items = line.items.filter((item) => item !== sent.node || item === line.post);
-                line.refused = sent.node.text;
-                together.tooLong(share, name);
-                return;
-            }
+            if (!message.version) { together.refusedText(share, name, sent); return; }
             share.told.delete(name);
             Object.assign(line, { heard: true, refused: undefined });
             if (sent.claims && line.post === sent.claims) Object.assign(line, { root: line.post.text, post: null });
@@ -1049,6 +1053,24 @@
             }
             together.isText(share, name, sent.node.text, own(message, "value") ? message.value : sent.node.text, message.version);
             if (line.post && line.post.load !== undefined) together.asks(share, name);
+        },
+        // The room does not take the text: it stays here, and the user is told once. What somebody saved since is put in it here then, as
+        // the next save would take that out of the record.
+        refusedText(share, name, { node, shows }) {
+            const line = share.lines[name];
+            line.items = line.items.filter((item) => item !== node || item === line.post);
+            line.refused = node.text;
+            if (shows !== undefined && !together.isAsked(share, name)) {
+                const all = merge(line.post ? line.post.text : line.root, together.textNow(share, name), shows);
+                const users = all !== shows && !together.theirs(share, name);
+                Object.assign(line, { root: shows, post: null, hold: null, now: all });
+                if (all !== together.textShown(share, name)) together.put(share, name, all, users);
+            }
+            // the texts between may have been too much, and no line with a longer one is taken, however short the text is by now
+            const first = isLong(line.first) && !isLong({ text: line.root }) ? { text: line.root } : line.first;
+            if (first === line.first && !line.items.length) { together.tooLong(share, name); return; }
+            Object.assign(line, { first, items: [], refused: undefined });
+            together.asks(share, name);
         },
         // The form is sent to be saved: what it shows of each longer text, of which the line has it.
         postsTexts(share) {

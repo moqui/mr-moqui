@@ -56,6 +56,8 @@ const ASK_FOR: Duration = Duration::from_secs(2);
 const MAX_MEMBERS: usize = 50;
 /// The places of a longer text one frame may change.
 const MAX_PLACES: usize = 300;
+/// The bytes of the texts of one line, as so many of the longest.
+const MOST_WHOLE: usize = 4;
 /// The bytes of one frame: a value and what names it.
 const MAX_FRAME: usize = MAX_VALUE * 2;
 /// How a value may be written that every page knows. One that knows others says so as it joins (`kinds`): the script of a page
@@ -677,6 +679,11 @@ fn long(at: &At<'_>, room: &mut Room, tab: &TabKey, socket: u64, message: &Json,
             at.push(socket, tab, answer);
             tell_long(at, room, tab, field, edited);
         }
+        Err(NotEdited::Elsewhere) => {
+            at.publish(json!({ "op": "ask" }));
+            // it is sent again in a moment
+            at.push(socket, tab, json!({ "form": "busy", "field": field }));
+        }
         Err(why) => {
             answer[if why == NotEdited::Again { "again" } else { "refused" }] = json!(true);
             at.push(socket, tab, answer);
@@ -713,8 +720,9 @@ fn tell_long(at: &At<'_>, room: &mut Room, tab: &TabKey, field: &str, edited: Ed
 /// when it `is_now`.
 fn line_of(message: &Json, tab: String, (is_now, is_saved): (bool, bool)) -> Option<Line> {
     let mut items: Vec<Item> = Vec::new();
-    // counted before any is made: a few bytes may say as much as the longest text
+    // counted before any is compared, as a few bytes may say as much as the longest text: all other forms wait for that
     let line = message.get("line")?.as_array().filter(|line| line.len() <= MAX_LINE)?;
+    let mut left = MAX_VALUE * MOST_WHOLE;
     for one in line {
         let name = match one.get(0)? {
             Json::Number(no) => Named::Own(no.as_u64()?),
@@ -729,6 +737,7 @@ fn line_of(message: &Json, tab: String, (is_now, is_saved): (bool, bool)) -> Opt
             Json::String(text) => text.clone(),
             edits => edited(&items.last()?.text, &edits_of(Some(edits))?)?,
         };
+        left = left.checked_sub(text.len())?;
         let flags = one.get(2).and_then(Json::as_str).unwrap_or_default();
         items.push(Item {
             name,
@@ -744,11 +753,17 @@ fn line_of(message: &Json, tab: String, (is_now, is_saved): (bool, bool)) -> Opt
             .map(|item| item.text.clone()),
         _ => None,
     };
+    let shows = shows.filter(|_| is_now);
+    // a page is to know that the room does not have what somebody saved
+    if shows.as_ref().is_some_and(|text| text.len() > MAX_VALUE) {
+        return None;
+    }
     Some(Line {
         tab,
         items,
-        shows: shows.filter(|text| is_now && text.len() <= MAX_VALUE),
-        saved: is_saved,
+        shows,
+        saved: message.get("saved").is_some(),
+        stands: is_saved,
     })
 }
 

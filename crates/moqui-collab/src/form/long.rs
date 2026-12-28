@@ -75,14 +75,16 @@ pub struct Line {
     pub items: Vec<Item>,
     /// What the record has now, when the page knows.
     pub shows: Option<String>,
-    /// The last text that was posted is saved, and nobody saved since.
+    /// The last text that was posted is saved.
     pub saved: bool,
+    /// And nobody saved since.
+    pub stands: bool,
 }
 
 impl Line {
     /// What the record has, by what the page read or saved.
     pub(super) fn record(&self) -> Option<&str> {
-        let posted = || self.items.iter().rfind(|item| item.posted).filter(|_| self.saved);
+        let posted = || self.items.iter().rfind(|item| item.posted).filter(|_| self.stands);
         self.shows
             .as_deref()
             .or_else(|| posted().map(|item| item.text.as_str()))
@@ -456,6 +458,12 @@ impl LongText {
         None
     }
 
+    /// How many of the edits kept were made by `version`.
+    fn made_by(&self, version: Version) -> usize {
+        let last = self.made.iter().rposition(|made| made.version <= version);
+        last.map_or(0, |last| last + 1)
+    }
+
     /// The text as it was after the first `made` of the edits kept.
     fn text_at(&self, made: usize) -> Vec<u16> {
         let mut text = self.now.clone();
@@ -476,9 +484,14 @@ impl LongText {
             return false;
         }
         // one that the text had since is the work of those here, but one it had before is another's, who put it back
-        let was = units(&self.record);
+        let own = hash(&self.record);
+        let came = self.outside.iter().rfind(|(text, _)| *text == own);
+        let was = match came {
+            Some((_, at)) => Some(self.made_by(*at)),
+            None => self.first_of(&units(&self.record)),
+        };
         let last = self.since_text(&units(record));
-        last.is_none_or(|last| self.first_of(&was).is_some_and(|first| first > last))
+        last.is_none_or(|last| was.is_some_and(|was| was > last))
     }
 
     /// `now` with what such a text has of its own.
@@ -604,7 +617,13 @@ impl LongText {
         let last = line.items.last().map(|item| &item.name);
         let is_whole = self.wholes(line).last().map(|item| &item.name) == last;
         let posted = self.wholes(line).filter(|item| item.posted && item.text != self.record);
-        for text in posted.map(|item| hash(&item.text)).collect::<Vec<_>>() {
+        let mut posted: Vec<u64> = posted.map(|item| hash(&item.text)).collect();
+        if line.saved && line.shows.is_some() {
+            // the record had them, and has another now: who saves the same again does so anew
+            self.posted.retain(|text| !posted.contains(text));
+            posted.clear();
+        }
+        for text in posted {
             self.posts(text);
         }
         for item in &line.items {

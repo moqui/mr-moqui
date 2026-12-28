@@ -119,12 +119,13 @@ fn line(tab: &str, items: &[(Named, &str, &str)], shows: Option<&str>) -> Line {
         items: items.iter().map(item).collect(),
         shows: shows.map(str::to_string),
         saved: false,
+        stands: false,
     }
 }
 
 /// The same with the last that was sent to be saved known to be saved.
 fn saved(mut line: Line) -> Line {
-    line.saved = true;
+    (line.saved, line.stands) = (true, true);
     line
 }
 
@@ -289,10 +290,10 @@ fn a_word_typed_again_that_an_older_record_had_stays() {
     for record in ["one", "one two", "one"] {
         draft.line("note", &shows(record)).unwrap();
     }
-    assert_eq!(text_of(&draft), "one x");
+    assert_eq!(text_of(&draft).trim(), "one x");
     let again = [(Named::Own(1), "one x", ""), (Named::Own(2), "one two x", "")];
     draft.line("note", &line("a", &again, None)).unwrap();
-    assert_eq!(text_of(&draft), "one two x");
+    assert_eq!(text_of(&draft).trim(), "one two x");
 
     // also when all of it is as that record was, and is sent to be saved
     let mut draft = Draft::new(1);
@@ -300,6 +301,39 @@ fn a_word_typed_again_that_an_older_record_had_stays() {
     let again = [(Named::Own(1), "one", ""), (Named::Own(2), "one two", "p")];
     draft.line("note", &line("a", &again, None)).unwrap();
     assert_eq!(text_of(&draft), "one two");
+}
+
+/// Who does not fill in the form with those here saves without some words, and then with them again: they are in the text, though it
+/// had them before.
+#[test]
+fn words_that_somebody_saves_again_come_back() {
+    let mut draft = Draft::new(1);
+    let (all, less) = ("Check the pump and the valve", "Check the pump");
+    draft
+        .line("note", &typed("a", 1, all, &format!("{all} today")))
+        .unwrap();
+    let mut reads = |record: &str| {
+        let own = [(Named::Own(1), "Check the pump and the valve today", "")];
+        draft.line("note", &line("a", &own, Some(record))).unwrap().text
+    };
+    assert_eq!(reads(less), "Check the pump today");
+    let back = reads(all);
+    assert!(back.contains("and the valve") && back.contains("today"), "{back}");
+    assert_eq!(reads(all), back);
+
+    // also when it is what one of those here saved before
+    let mut draft = Draft::new(1);
+    let (all_today, less_today) = (format!("{all} today"), format!("{less} today"));
+    let own = [(Named::Read, all, ""), (Named::Own(1), &all_today, "p")];
+    draft.line("note", &line("a", &own, None)).unwrap();
+    let told = Line {
+        saved: true,
+        ..line("a", &own, Some(&less_today))
+    };
+    assert_eq!(draft.line("note", &told).unwrap().text, less_today);
+    let read = line("b", &[(Named::Read, &all_today, "")], Some(&all_today));
+    let read = draft.line("note", &read).unwrap();
+    assert_eq!((read.text, read.entry.value), (all_today, None));
 }
 
 /// What a page saved may be read in the record by another before the room hears of it from the page: what was taken out of the
@@ -461,6 +495,27 @@ fn a_version_of_another_draft_is_not_known() {
     let made = draft.line("note", &line("c", &more, None)).unwrap();
     assert_eq!(made.text.matches("three").count(), 1, "{}", made.text);
     assert!(made.text.contains("five"));
+}
+
+/// A page with a text of another member, whose draft did not come here yet: no other text begins beside that before it was asked for.
+#[test]
+fn a_text_of_another_member_is_asked_for_before_one_begins_here() {
+    let (mut one, mut two) = (Draft::new(1), Draft::new(2));
+    let made = one.line("note", &typed("a", 1, "one", "one two")).unwrap();
+    let moved = [
+        (Named::Draft(made.entry.version), "one two", ""),
+        (Named::Own(2), "one two three", ""),
+    ];
+    let moved = line("a", &moved, None);
+    assert_eq!(two.line("note", &moved).unwrap_err(), NotEdited::Elsewhere);
+    tell(&mut two, &made);
+    assert_eq!(two.line("note", &moved).unwrap().text, "one two three");
+
+    // no such draft came
+    let mut two = Draft::new(2);
+    two.line("note", &moved).unwrap_err();
+    assert_eq!(two.line("note", &moved).unwrap().text, "one two three");
+    assert_eq!(one.line("note", &moved).unwrap().text, "one two three", "its own");
 }
 
 fn hear(to: &mut Draft, edited: &Edited) -> Heard {

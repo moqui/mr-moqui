@@ -1136,7 +1136,7 @@ impl Room {
             return;
         };
         let does = hear(&mut line, values.shows(name), self.here(values, name, false));
-        let is_refused = line.is_refused();
+        let (is_refused, is_taken) = (line.is_refused(), !line.is_refused() && !line.is_asking());
         self.lines.insert(name.to_string(), line);
         if let Some(text) = does.put {
             values.put(name, &Json::from(text));
@@ -1145,9 +1145,9 @@ impl Room {
             self.typed(name, now);
         }
         // it is too long, and stays here, which the user is told once
-        if !is_refused {
+        if is_taken {
             self.too_long.remove(name);
-        } else if self.too_long.insert(name.to_string()) {
+        } else if is_refused && self.too_long.insert(name.to_string()) {
             values.refused.push(name.to_string());
         }
     }
@@ -1942,6 +1942,52 @@ mod tests {
         assert_eq!(sent["edit"], json!([[3, 0, " and"]]));
         room.hear(&ack(&sent, "3-1", None), &mut form, now);
         assert_eq!(refused(&mut room, &mut form, "One and much more"), 1);
+    }
+
+    /// The room does not take the user's text with what somebody saved in it, as that is too long together: the two are put together
+    /// here, as a save of the user's would take the other's words out of the record else. One that is short again is shared again.
+    #[test]
+    fn what_somebody_saved_is_put_in_a_text_that_is_not_taken() {
+        let now = Instant::now();
+        let (mut room, _) = at_the_note("One two", now);
+        let refuse = |room: &mut Room, form: &mut Values, sent: &Json| {
+            let ack = json!({ "form": "ack", "field": "note", "no": sent["no"], "refused": true });
+            room.hear(&ack, form, now);
+        };
+        let mut form = note("One two!", "One two");
+        let sent = sends(&mut room, &form, now).unwrap();
+        room.hear(&ack(&sent, "3-1", None), &mut form, now);
+        let mut form = note("One two!", "Zero One two");
+        room.reread(&mut form, now);
+        let sent = sends(&mut room, &form, now).unwrap();
+        assert_eq!(sent["shows"], "Zero One two");
+        refuse(&mut room, &mut form, &sent);
+        assert_eq!((&form.now["note"], form.refused.len()), (&json!("Zero One two!"), 1));
+        assert!(
+            !room.is_theirs("note", form.now.get("note")),
+            "the user's is not saved yet"
+        );
+        // what the user takes out of that stays out
+        form.now.insert("note".into(), json!("One two!"));
+        while let Some(sent) = sends(&mut room, &form, now) {
+            refuse(&mut room, &mut form, &sent);
+        }
+        assert_eq!(form.now["note"], "One two!");
+
+        let long = "One two ".repeat(10_000);
+        let (mut room, mut form) = (joining(now), note(&long, &long));
+        room.hear(&joined_to("1", json!({})), &mut form, now);
+        form.now.insert("note".into(), json!("Short"));
+        let sent = sends(&mut room, &form, now).unwrap();
+        refuse(&mut room, &mut form, &sent);
+        room.posted(&form, now);
+        room.saved(true, 1, &mut form, now);
+        let mut form = note("Short", "Short");
+        room.reread(&mut form, now);
+        let sent = sends(&mut room, &form, now).unwrap();
+        refuse(&mut room, &mut form, &sent);
+        let sent = sends(&mut room, &form, now).unwrap();
+        assert_eq!(sent["line"], json!([["", "Short"]]));
     }
 
     /// What was sent goes again by the same name, with what was typed since, whether it arrived or not: the room knows that. No
