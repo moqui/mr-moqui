@@ -1026,6 +1026,18 @@ impl Component for CalcGrid {
             if value["seq"].as_i64().is_some_and(|seq| seq > view.seq) {
                 view.need_state = true;
             }
+        } else if let (true, Some(room), true) = (
+            errors.is_empty(),
+            value["roomId"].as_str(),
+            value["definitionId"].is_string(),
+        ) {
+            // Save the document: a sheet that was none is the document's room now, under an id and an edit log of its own
+            if Some(room) != view.room_id() {
+                view.room["roomId"] = json!(room);
+                view.seq = 0;
+                view.need_state = true;
+            }
+            view.message = "Document saved".to_string();
         } else if let (true, Some(name), true) = (errors.is_empty(), value["name"].as_str(), value["path"].is_string())
         {
             // Save to Files: the name it has there

@@ -601,6 +601,33 @@ fn a_sheet_with_edits_saved_nowhere_is_kept_on_the_server() {
     assert_eq!(CalcGrid.poll_millis(&props, &state), None);
 }
 
+/// A sheet of a file saved as a document is the document's room, under another id: the view goes on in that one, from the
+/// start of its edit log, and does not ask for the room that is gone.
+#[test]
+fn a_sheet_saved_as_a_document_goes_on_in_the_documents_room() {
+    let (mut props, mut state) = loaded(true);
+    let answer = |room: &str, shared: bool, seq: i64| json!({"roomId": room, "shared": shared, "seq": seq, "sheets": props["room"]["sheets"]});
+    let (opened, edited, now) = (answer("s1", false, 0), answer("s1", false, 5), answer("d9", true, 0));
+    props["room"] = opened;
+    state.local = Value::Null;
+    CalcGrid.receive(&props, &mut state, edited);
+    let saved = json!({"roomId": "d9", "definitionId": "calc-budget", "version": 1, "title": "Budget", "errors": null});
+    CalcGrid.receive(&props, &mut state, saved.clone());
+    let (url, asked) = CalcGrid.source(&props, &state).unwrap();
+    assert_eq!((url.as_str(), asked["roomId"].as_str()), ("calcState", "d9"));
+    CalcGrid.receive(&props, &mut state, now);
+    let view = View::of(&props, &state);
+    assert_eq!((view.seq, view.message.as_str()), (0, "Document saved"));
+    assert_eq!(
+        CalcGrid.poll_millis(&props, &state),
+        Some(POLL_MILLIS),
+        "followed as the others' edits are"
+    );
+    // one that was a document already stays where it is
+    CalcGrid.receive(&props, &mut state, saved);
+    assert!(!View::of(&props, &state).need_state);
+}
+
 /// The `charts` edit an answer posts: the document's whole list of charts.
 fn charts_sent(acts: &[Act]) -> Value {
     let [Act::Call { url, parameters }] = acts else {
