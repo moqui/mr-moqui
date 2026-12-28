@@ -269,7 +269,6 @@ function saveFile() {
     const row = Array.from(saved.uploadedList || [])[0]
     if (!row || row.outcome === "failed") return {errors: ec.l10n.localize(row?.error || "The file was not saved")}
     const now = {kind: "drive", driveId: place.driveId, path: row.path}
-    const written = fileFor(now, {maxBytes: Number.MAX_SAFE_INTEGER})
     return {
         errors: null,
         name: row.name,
