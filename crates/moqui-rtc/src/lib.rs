@@ -39,6 +39,9 @@ pub mod sfu;
 pub mod tap;
 pub mod turn;
 
+#[cfg(test)]
+mod voices_tests;
+
 pub use sfu::{
     Layer, LegKey, Proto, RelayMessage, RelayRole, Sfu, SfuConfig, SfuError, SfuEvent, SfuOutput, SfuStats, Source,
     TapId, Transmit,

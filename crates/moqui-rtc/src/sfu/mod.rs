@@ -1393,7 +1393,7 @@ fn codec_name(codec: Codec) -> &'static str {
 }
 
 #[cfg(test)]
-mod testnet;
+pub(crate) mod testnet;
 
 #[cfg(test)]
 mod tests;
