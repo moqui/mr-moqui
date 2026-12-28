@@ -246,7 +246,7 @@ tokens, nonces), by directory.
 - `crates/moqui-ml/src/weights`: `cache.rs` hash; `mod.rs` hash
 - `crates/moqui-mobile/gen/android/app/src/main/java/org/moqui/mobile`: `ChatRules.kt` hash; `ContactsRules.kt` hash; `CredentialActivity.kt` random; `MoquiAutofillService.kt` hash, random; `PageStorage.kt` random
 - `crates/moqui-mobile/src`: `native.rs` random; `share.rs` random; `speech.rs` hash
-- `crates/moqui-release/src`: `licenses.rs` hash; `test_report.rs` hash
+- `crates/moqui-release/src`: `licenses.rs` hash; `test_report.rs` hash; `torrent.rs` hash
 - `crates/moqui-report/src`: `annotations.rs` hash; `browser.rs` hash; `dataset_scope.rs` hash; `delivery.rs` hash; `monitor.rs` hash, random
 - `crates/moqui-sip/src`: `media.rs` random; `registrar.rs` random; `sdp.rs` random; `srtp.rs` hash, random
 - `crates/moqui-tools/src`: `maps_extract.rs` hash; `sql.rs` hash

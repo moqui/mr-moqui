@@ -23,7 +23,8 @@
 //! - `sbom`: the inventory of a release's third-party components, as CycloneDX JSON (sbom.rs);
 //! - `advisories`: the security advisories of the crates, and newer releases of the pinned programs, against the
 //!   project's patching goals (advisories.rs, programs.rs);
-//! - `mirror-sets`: the generated lists of the components' git-mirrors.xml, written from the locks (mirror_sets.rs).
+//! - `mirror-sets`: the generated lists of the components' git-mirrors.xml, written from the locks (mirror_sets.rs);
+//! - `torrent`: a torrent beside each file of a release, with the release's homes as web seeds (torrent.rs).
 
 mod advisories;
 mod audit;
@@ -46,6 +47,7 @@ mod tag;
 mod test_report;
 #[cfg(test)]
 mod testutil;
+mod torrent;
 mod versions;
 
 use std::path::PathBuf;
@@ -63,7 +65,8 @@ const USAGE: &str = "usage:
   moqui-release sbom --build PACKAGE=FEATURES... [--target TRIPLE,...] [--lock FILE]... [--pins FILE]... [--version X] [--out FILE]
                      [--root DIR]
   moqui-release advisories [--release] [--app DIR=TARGET]... [--pins FILE]... [--root DIR]
-  moqui-release mirror-sets [component...] [--check] [--check-urls] [--root DIR]";
+  moqui-release mirror-sets [component...] [--check] [--check-urls] [--root DIR]
+  moqui-release torrent --web-seed URL... <file>...";
 
 #[derive(Default)]
 struct Args {
@@ -80,6 +83,7 @@ struct Args {
     features: Option<String>,
     target: Option<String>,
     title: Option<String>,
+    web_seeds: Vec<String>,
     check: bool,
     check_urls: bool,
     push: bool,
@@ -107,6 +111,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--features" => parsed.features = Some(value("--features")?),
             "--target" => parsed.target = Some(value("--target")?),
             "--title" => parsed.title = Some(value("--title")?),
+            "--web-seed" => parsed.web_seeds.push(value("--web-seed")?),
             "--app" => {
                 let spec = value("--app")?;
                 let (dir, target) = spec.split_once('=').ok_or("--app takes DIR=TARGET")?;
@@ -170,6 +175,7 @@ fn main() -> ExitCode {
             let repository = args.positional.first().map_or("moqui/mr-moqui", String::as_str);
             known_issues::run(&root, repository).map(|out| print!("{out}"))
         }
+        "torrent" => torrent::run(&args.web_seeds, &args.positional).map(|out| print!("{out}")),
         "tag" => tag::run(
             &root,
             &tag::Options {

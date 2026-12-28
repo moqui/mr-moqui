@@ -183,8 +183,16 @@ while [ $# -gt 0 ]; do
 done
 [ "$p" != dev ] || p=debug
 if [ "$pkg" = moqui-release ]; then
-    # the release tools: a report or the notices written where --out says, naming the command
+    # the release tools: a report or the notices written where --out says, naming the command, and a torrent's bytes
+    # beside each file it is asked for
     [ -z "${CARGO_STUB_NOTICES_FAIL:-}" ] || exit 1
+    case $all in
+        *' torrent '*)
+            [ -z "${CARGO_STUB_TORRENT_FAIL:-}" ] || exit 1
+            for file in ${all#* torrent }; do [ ! -f "$file" ] || printf 'torrent of %s: %s\n' "$file" "$all" >"$file.torrent"; done
+            exit 0
+            ;;
+    esac
     [ -z "$out" ] || printf 'moqui-release stub: %s\n' "$all" >"$out"
     exit 0
 fi
@@ -2754,6 +2762,29 @@ if have ssh-keygen; then
     check "release-archives --sign refuses another key" 1 'the signature does not verify' -- rel999 --sign "$FIX/other-key" --dir "$A"
     check "release-archives --sign" 0 'Signed: ' -- rel999 --sign "$FIX/release-key" --dir "$A"
     check "the sums name every file" 0 '^8$' -- sh -c "wc -l <'$A/SHA256SUMS' | tr -d ' '"
+    # one home, no torrents; two, one for each file but the inventory, with both as seeds, under the signature
+    echo 'https://one.example/v<version>' >"$R/docs/release-homes"
+    check "one home makes no torrents" 0 'No torrents: docs/release-homes lists one home' -- rel999 --sign "$FIX/release-key" --dir "$A"
+    check "and none is there" 1 '' -- sh -c "ls '$A' | grep torrent"
+    echo 'https://two.example/v<version>' >>"$R/docs/release-homes"
+    T=$FIX/torrents
+    cp -R "$A" "$T"
+    rm -f "$R/cargo.log"
+    check "two homes make them" 0 'Signed: ' -- rel999 --sign "$FIX/release-key" --dir "$T"
+    check "with both as web seeds" 0 'cargo: run -q -p moqui-release -- torrent --web-seed https://one.example/v9.9.9 --web-seed https://two.example/v9.9.9 /' -- \
+        cat "$R/cargo.log"
+    check "the sums name the torrents too" 0 '^15$' -- sh -c "wc -l <'$T/SHA256SUMS' | tr -d ' '"
+    check "but none of the inventory" 1 '' -- grep 'cdx.json.torrent' "$T/SHA256SUMS"
+    check "release-archives --check takes the torrents" 0 'ok        mr-moqui-9.9.9-source.tar.gz.torrent' -- rel999 --check "$T"
+    echo tampered >"$T/mr-moqui-9.9.9-source.tar.gz.torrent"
+    check "a changed torrent" 1 'mismatch  mr-moqui-9.9.9-source.tar.gz.torrent' -- rel999 --check "$T"
+    rm -f "$T/mr-moqui-9.9.9-source.tar.gz.torrent"
+    check "a missing torrent" 1 'missing   mr-moqui-9.9.9-source.tar.gz.torrent' -- rel999 --check "$T"
+    check "signing makes it again" 0 'Signed: ' -- rel999 --sign "$FIX/release-key" --dir "$T"
+    check "nothing is signed without the torrents" 1 'not signed: the torrents could not be made' -- \
+        env CARGO_STUB_TORRENT_FAIL=1 "$M" release-archives --version 9.9.9 --sign "$FIX/release-key" --dir "$T"
+    check "so no signature is left" 1 '' -- test -e "$T/SHA256SUMS.sig"
+    rm -rf "$T" "$R/docs/release-homes"
     check "release-archives --check takes the signature" 0 'signed    SHA256SUMS' -- rel999 --check "$A"
     # the published release at its homes, here directories: whole, then each thing that can be wrong at one of them
     if have curl; then

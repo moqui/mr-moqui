@@ -1430,7 +1430,7 @@ names a file that is missing or does not match its sum. Then `./moq release-arch
 them again, writes `SHA256SUMS` of them all and signs it with the release's SSH key (`ssh-keygen -Y sign`) as
 `SHA256SUMS.sig`; from then on `--check` verifies the signature too. The public key is in
 [`release-signers`](release-signers), and what a user does with it in
-[Downloads](Downloads.md#check-what-you-downloaded).
+[Downloads](Downloads.md#check-what-you-downloaded). `--sign` also makes the torrents (below), so it needs cargo.
 
 - **Ready.** Each repository of the release (mr-moqui, the add-ons `addons.xml` names and `helpers/mr-gpl-helper`, all
   git clones: an unpacked zip has no tag to be checked by) is clean and at its tag `v<version>`; `--untagged` makes a rehearsal, with those as warnings and `DOWNLOADS.md`
@@ -1466,6 +1466,12 @@ them again, writes `SHA256SUMS` of them all and signs it with the release's SSH 
 
   `If-None-Match` has the store refuse to replace a file that is there (412), so a loop that stopped can run again and a
   published release is never overwritten. This has not been run against R2 yet.
+- **The torrents.** Once `release-homes` lists two homes, `--sign` makes `<file>.torrent` of each file but the inventory,
+  with the homes as web seeds, before the sums, so the signature covers them. With GitHub alone it makes none: GitHub
+  sends each download on to a link that expires within an hour, and the clients on libtorrent do not ask for another, so
+  a slow download would stop for good. A published release's torrents stay as signed: a home added later is in the next
+  release's. The maker is `crates/moqui-release/src/torrent.rs`; what was tried, and why one torrent a file, is in
+  [Distribution](../plans/Distribution.md).
 
 ## Rust tests and lints
 
