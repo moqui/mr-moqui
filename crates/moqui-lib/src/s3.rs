@@ -308,6 +308,7 @@ pub struct S3Client {
     config: S3Config,
     http: RestClient,
     max_attempts: u32,
+    retry_wait: Duration,
 }
 
 /// One request before it is signed: the key (empty for the bucket) and query pairs, not encoded.
@@ -360,6 +361,7 @@ impl S3Client {
             // a part of 16 MB and more on a slow link takes minutes; each request sets its own limit
             http: RestClient::new().timeout(Duration::from_secs(600)),
             max_attempts: ATTEMPTS,
+            retry_wait: Duration::from_secs(4),
         }
     }
 
@@ -378,6 +380,14 @@ impl S3Client {
         self
     }
 
+    /// The wait before the second attempt, four times as long before each later one (default 4 seconds, for a job): a
+    /// request somebody waits for takes a shorter one.
+    #[must_use]
+    pub fn retry_wait(mut self, wait: Duration) -> Self {
+        self.retry_wait = wait;
+        self
+    }
+
     #[must_use]
     pub fn config(&self) -> &S3Config {
         &self.config
@@ -389,6 +399,16 @@ impl S3Client {
     ///
     /// When a request fails or the store refuses it.
     pub fn list(&self, prefix: &str) -> Result<Vec<S3Object>, Error> {
+        self.list_after(prefix, "", usize::MAX)
+    }
+
+    /// The first `max` objects, in the order of their keys, whose key starts with `prefix` and comes after `after` (empty:
+    /// from the first).
+    ///
+    /// # Errors
+    ///
+    /// When a request fails or the store refuses it.
+    pub fn list_after(&self, prefix: &str, after: &str, max: usize) -> Result<Vec<S3Object>, Error> {
         let mut found = Vec::new();
         let mut token: Option<String> = None;
         loop {
@@ -397,6 +417,12 @@ impl S3Client {
             request.query.push(("prefix", prefix.to_string()));
             if let Some(token) = &token {
                 request.query.push(("continuation-token", token.clone()));
+            } else if !after.is_empty() {
+                request.query.push(("start-after", after.to_string()));
+            }
+            let left = max - found.len();
+            if left < 1000 {
+                request.query.push(("max-keys", left.to_string()));
             }
             let response = self.send(request)?;
             let root = parse_xml(&response.body)?;
@@ -406,7 +432,8 @@ impl S3Client {
                 found.push(S3Object { key, size });
             }
             token = Some(child_text(&root, "NextContinuationToken")).filter(|token| !token.is_empty());
-            if child_text(&root, "IsTruncated") != "true" || token.is_none() {
+            if child_text(&root, "IsTruncated") != "true" || token.is_none() || found.len() >= max {
+                found.truncate(max);
                 return Ok(found);
             }
         }
@@ -849,7 +876,7 @@ impl S3Client {
         let mut last = None;
         for attempt in 0..self.max_attempts {
             if attempt > 0 {
-                std::thread::sleep(Duration::from_secs(1 << (2 * attempt)));
+                std::thread::sleep(self.retry_wait.saturating_mul(4_u32.saturating_pow(attempt - 1)));
             }
             match attempt_fn() {
                 Ok(value) => return Ok(value),
@@ -911,7 +938,14 @@ impl S3Client {
             })
             .map_err(|err| {
                 let message = format!("S3 {} {} transport error: {err}", request.method, request.key);
-                (make_s3_error(S3ErrorKind::Transient, None, None, message), true)
+                // an address the client may not reach is refused the next time too
+                let refused = crate::http::guard_refusal(&err).is_some();
+                let kind = if refused {
+                    S3ErrorKind::Other
+                } else {
+                    S3ErrorKind::Transient
+                };
+                (make_s3_error(kind, None, None, message), !refused)
             })
     }
 

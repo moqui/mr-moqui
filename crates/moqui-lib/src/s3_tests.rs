@@ -206,7 +206,14 @@ fn answer(
             let mut xml = String::from(
                 "<?xml version=\"1.0\"?><ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><IsTruncated>false</IsTruncated>",
             );
-            for (name, obj) in store.objects.iter().filter(|(name, _)| name.starts_with(&prefix)) {
+            let after = query.get("start-after").cloned().unwrap_or_default();
+            let max = query.get("max-keys").map_or(1000, |max| max.parse::<usize>().unwrap());
+            let found = store
+                .objects
+                .iter()
+                .filter(|(name, _)| name.starts_with(&prefix) && **name > after)
+                .take(max);
+            for (name, obj) in found {
                 xml.push_str(&format!(
                     "<Contents><Key>{name}</Key><Size>{}</Size></Contents>",
                     obj.data.len()
@@ -619,4 +626,31 @@ fn http_errors_are_classified_into_typed_kinds() {
         assert_eq!(s3_err.status_code(), Some(status));
         assert_eq!(s3_err.code(), Some(code));
     }
+}
+
+#[test]
+fn a_list_goes_on_after_a_key_and_stops_at_its_limit() {
+    let (client, _) = fake_s3();
+    for key in ["a/1", "a/2", "a/3", "b/1"] {
+        client.put_with_meta(key, b"x".to_vec(), None, None).unwrap();
+    }
+    let keys = |after: &str, max: usize| -> Vec<String> {
+        let found = client.list_after("a/", after, max).unwrap();
+        found.into_iter().map(|object| object.key).collect()
+    };
+    assert_eq!(keys("", 2), ["a/1", "a/2"]);
+    assert_eq!(keys("a/2", 2), ["a/3"]);
+    assert_eq!(client.list("a/").unwrap().len(), 3);
+}
+
+#[test]
+fn an_address_that_is_refused_is_not_asked_again() {
+    let (client, store) = fake_s3();
+    let guarded = S3Client::new(client.config().clone()).deny_internal_addresses(true);
+    let begun = std::time::Instant::now();
+    let err = guarded.head("any/key").unwrap_err();
+    assert!(err.to_string().contains("internal address"), "{err}");
+    assert_eq!(error_kind(&err), S3ErrorKind::Other);
+    assert!(begun.elapsed() < Duration::from_secs(3), "no wait for another attempt");
+    assert!(store.lock().unwrap().requests.is_empty());
 }

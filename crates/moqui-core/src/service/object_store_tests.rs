@@ -21,7 +21,7 @@ use moqui_lib::codec::hex_encode;
 use moqui_lib::object::{to_plain_string, Value, ValueMap};
 use sha2::{Digest as _, Sha256};
 
-use super::{plain_segment, INTERNAL_DIR};
+use super::{extract_parts, plain_segment, LocalStore, INTERNAL_DIR, UPLOAD_DAYS};
 use crate::context::{conf_env, conf_schema, ExecutionContext, ExecutionContextFactory};
 use crate::service::ServicePools;
 
@@ -400,6 +400,35 @@ fn exercise_ten_operations(store_name: &str, forbidden_secrets: &[&str]) {
         })
         .collect();
     assert_eq!(all_keys, vec!["docs/hello.bin", "mp/assembled.bin"]);
+    assert!(!listed_all.contains_key("nextAfterKey"));
+
+    // one at a time, from the last key on
+    let keys_of = |listed: &BTreeMap<String, Value>| match listed.get("objects") {
+        Some(Value::List(items)) => items
+            .iter()
+            .map(|entry| match entry {
+                Value::Map(map) => to_plain_string(map.get("key").unwrap()),
+                _ => panic!("expected map"),
+            })
+            .collect::<Vec<_>>(),
+        _ => panic!("expected objects list"),
+    };
+    let page = |after: &str| {
+        call_ok(
+            "list#Objects",
+            [
+                ("storeName", Value::string(store_name)),
+                ("maxCount", Value::I64(1)),
+                ("afterKey", Value::string(after)),
+            ],
+        )
+    };
+    let first = page("");
+    assert_eq!(keys_of(&first), vec!["docs/hello.bin"]);
+    assert_eq!(first.get("nextAfterKey"), Some(&Value::string("docs/hello.bin")));
+    let second = page("docs/hello.bin");
+    assert_eq!(keys_of(&second), vec!["mp/assembled.bin"]);
+    assert!(!second.contains_key("nextAfterKey"));
 
     let listed_prefix = call_ok(
         "list#Objects",
@@ -529,6 +558,57 @@ fn local_store_requires_auth_and_runs_all_ten_operations_safely() {
         ],
     );
     assert!(missing_etag_err.contains("etag"), "{missing_etag_err}");
+}
+
+#[test]
+fn what_is_kept_of_a_local_object_is_of_the_content_that_is_there() {
+    let dir = TempDir::new("kept");
+    let store = LocalStore { root: dir.path.clone() };
+    let put = store.put("a.txt", b"first".to_vec(), Some("text/plain"), None).unwrap();
+    let head = store.head("a.txt").unwrap().unwrap();
+    assert_eq!(
+        (head.etag, head.content_type.as_deref()),
+        (put.etag, Some("text/plain"))
+    );
+    // replaced by another program
+    std::fs::write(dir.path.join("a.txt"), b"second one").unwrap();
+    let head = store.head("a.txt").unwrap().unwrap();
+    let digest = hex_encode(&Sha256::digest(b"second one"));
+    assert_eq!((head.etag, head.content_type), (Some(format!("\"{digest}\"")), None));
+}
+
+#[test]
+fn an_upload_left_unfinished_for_days_goes_when_another_starts() {
+    let dir = TempDir::new("uploads");
+    let store = LocalStore { root: dir.path.clone() };
+    let left = store.start_multipart("old.bin", None).unwrap();
+    let recent = store.start_multipart("recent.bin", None).unwrap();
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs((UPLOAD_DAYS + 1) * 86_400);
+    std::fs::File::open(store.upload_dir(&left).unwrap())
+        .unwrap()
+        .set_modified(long_ago)
+        .unwrap();
+    store.start_multipart("new.bin", None).unwrap();
+    assert!(!store.upload_dir(&left).unwrap().exists());
+    assert!(store.upload_dir(&recent).unwrap().exists());
+}
+
+#[test]
+fn a_part_is_named_once_when_an_upload_is_completed() {
+    let part = |number: i64| {
+        let mut map = ValueMap::default();
+        map.insert("partNumber".to_string(), Value::I64(number));
+        map.insert("etag".to_string(), Value::string("e"));
+        Value::Map(map)
+    };
+    let parts = |numbers: &[i64]| {
+        extract_parts(&BTreeMap::from([(
+            "parts".to_string(),
+            Value::List(numbers.iter().map(|number| part(*number)).collect()),
+        )]))
+    };
+    assert_eq!(parts(&[1, 2]).unwrap().len(), 2);
+    assert!(parts(&[1, 2, 1]).unwrap_err().to_string().contains("named twice"));
 }
 
 #[test]
@@ -695,7 +775,13 @@ mod s3_integration {
             "GET" if query.get("list-type").map(String::as_str) == Some("2") => {
                 let prefix = query.get("prefix").cloned().unwrap_or_default();
                 let mut xml = String::from("<?xml version=\"1.0\"?><ListBucketResult><IsTruncated>false</IsTruncated>");
-                for (name, obj) in state.objects.iter().filter(|(k, _)| k.starts_with(&prefix)) {
+                let after = query.get("start-after").cloned().unwrap_or_default();
+                let max = query.get("max-keys").map_or(1000, |max| max.parse::<usize>().unwrap());
+                let found = state
+                    .objects
+                    .iter()
+                    .filter(|(k, _)| k.starts_with(&prefix) && **k > after);
+                for (name, obj) in found.take(max) {
                     xml.push_str(&format!(
                         "<Contents><Key>{name}</Key><Size>{}</Size></Contents>",
                         obj.data.len()

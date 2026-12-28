@@ -37,6 +37,10 @@ use crate::service::rust_services::RustServiceFn;
 const DEFAULT_MAX_READ_BYTES: usize = 16 * 1024 * 1024;
 const DEFAULT_MAX_PART_BYTES: usize = 64 * 1024 * 1024;
 const INTERNAL_DIR: &str = ".moqui-object-store";
+/// The objects one list#Objects answers at most; the caller asks for the rest from the last key.
+const MAX_LISTED: usize = 10_000;
+/// How long a local store keeps an upload that is neither completed nor aborted.
+const UPLOAD_DAYS: u64 = 7;
 const COPY_BUF_BYTES: usize = 64 * 1024;
 
 pub(in crate::service) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
@@ -116,10 +120,12 @@ fn get_object_range(
     };
     let result = store.get_range(key, range, max_bytes)?;
     let size = result.bytes.len() as u64;
-    let encoded = base64::engine::general_purpose::STANDARD.encode(&result.bytes);
     let mut out = BTreeMap::new();
+    if optional_text(parameters, "includeBase64").as_deref() != Some("false") {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&result.bytes);
+        out.insert("contentBase64".to_string(), Value::string(encoded));
+    }
     out.insert("bytes".to_string(), Value::Bytes(result.bytes));
-    out.insert("contentBase64".to_string(), Value::string(encoded));
     out.insert("size".to_string(), as_i64(size));
     if let Some(total) = result.total_size {
         out.insert("totalSize".to_string(), as_i64(total));
@@ -214,11 +220,19 @@ fn complete_multipart_upload(
     let upload_id = validate_upload_id(required_text(parameters, "uploadId")?)?;
     let parts = extract_parts(parameters)?;
     let result = store.complete_multipart(key, upload_id, &parts)?;
+    // the bytes of S3's answer are the sum of the sizes given: with one missing, the store is asked
+    let bytes = if parts.iter().all(|part| part.size > 0) || matches!(store.backend, StoreBackend::Local(_)) {
+        Some(result.bytes)
+    } else {
+        store.head(key).ok().flatten().map(|meta| meta.size)
+    };
     let mut out = BTreeMap::new();
     if let Some(etag) = result.etag {
         out.insert("etag".to_string(), Value::string(etag));
     }
-    out.insert("bytes".to_string(), as_i64(result.bytes));
+    if let Some(bytes) = bytes {
+        out.insert("bytes".to_string(), as_i64(bytes));
+    }
     Ok(out)
 }
 
@@ -250,7 +264,17 @@ fn list_objects(
     let store = open_store(required_text(parameters, "storeName")?)?;
     let raw_prefix = optional_text(parameters, "prefix");
     let prefix = validate_prefix(raw_prefix.as_deref().unwrap_or(""))?;
-    let objects = store.list(prefix)?;
+    let max = match optional_usize(parameters, "maxCount")? {
+        Some(0) => return Err(LibError::new("maxCount must be greater than zero")),
+        Some(max) => max.min(MAX_LISTED),
+        None => MAX_LISTED,
+    };
+    let after = optional_text(parameters, "afterKey").unwrap_or_default();
+    // one more than is given says whether there are more
+    let mut objects = store.list(prefix, &after, max + 1)?;
+    let more = objects.len() > max;
+    objects.truncate(max);
+    let next = objects.last().filter(|_| more).map(|object| object.key.clone());
     let list = objects
         .into_iter()
         .map(|obj| {
@@ -260,7 +284,11 @@ fn list_objects(
             Value::Map(map)
         })
         .collect();
-    Ok(BTreeMap::from([("objects".to_string(), Value::List(list))]))
+    let mut out = BTreeMap::from([("objects".to_string(), Value::List(list))]);
+    if let Some(next) = next {
+        out.insert("nextAfterKey".to_string(), Value::string(next));
+    }
+    Ok(out)
 }
 
 // ---- Common domain types ----
@@ -408,11 +436,12 @@ impl ConfiguredStore {
         }
     }
 
-    fn list(&self, prefix: &str) -> Result<Vec<ListedObject>, LibError> {
+    /// The first `max` objects after the key `after` (empty: from the first), in the order of their keys.
+    fn list(&self, prefix: &str, after: &str, max: usize) -> Result<Vec<ListedObject>, LibError> {
         match &self.backend {
-            StoreBackend::Local(local) => local.list(prefix),
+            StoreBackend::Local(local) => local.list(prefix, after, max),
             #[cfg(feature = "backup-s3")]
-            StoreBackend::S3(s3) => s3.list(prefix),
+            StoreBackend::S3(s3) => s3.list(prefix, after, max),
         }
     }
 }
@@ -549,7 +578,11 @@ impl S3Store {
             config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
         }
         plain_endpoint_refusal(config.endpoint.as_deref(), crate::web::is_production())?;
-        let client = moqui_lib::s3::S3Client::new(config).deny_internal_addresses(!allow_private);
+        // somebody waits for the answer: one more attempt, soon
+        let client = moqui_lib::s3::S3Client::new(config)
+            .deny_internal_addresses(!allow_private)
+            .max_attempts(2)
+            .retry_wait(std::time::Duration::from_millis(250));
         Ok(Self { client, prefix })
     }
 
@@ -664,10 +697,15 @@ impl S3Store {
         self.client.delete(&full)
     }
 
-    fn list(&self, prefix: &str) -> Result<Vec<ListedObject>, LibError> {
+    fn list(&self, prefix: &str, after: &str, max: usize) -> Result<Vec<ListedObject>, LibError> {
         let full_prefix = self.full_key(prefix);
-        let listed = self.client.list(&full_prefix)?;
-        let mut out: Vec<ListedObject> = listed
+        let after = if after.is_empty() {
+            String::new()
+        } else {
+            self.full_key(after)
+        };
+        let listed = self.client.list_after(&full_prefix, &after, max)?;
+        Ok(listed
             .into_iter()
             .filter_map(|obj| {
                 let relative = if self.prefix.is_empty() {
@@ -680,9 +718,7 @@ impl S3Store {
                     size: obj.size,
                 })
             })
-            .collect();
-        out.sort_by(|a, b| a.key.cmp(&b.key));
-        Ok(out)
+            .collect())
     }
 }
 
@@ -731,6 +767,21 @@ struct LocalStore {
 struct StoredMeta {
     etag: String,
     content_type: Option<String>,
+    /// The size and the modified time (nanoseconds) of the file this is about, so what is kept of an earlier content is
+    /// not given for a later one.
+    #[serde(default)]
+    size: u64,
+    #[serde(default)]
+    modified: u64,
+}
+
+/// A file's modified time in nanoseconds, 0 when the system tells none.
+fn modified_nanos(meta: &fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .and_then(|time| u64::try_from(time.as_nanos()).ok())
+        .unwrap_or(0)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -781,9 +832,43 @@ impl LocalStore {
         Ok(self.internal_dir().join("uploads").join(upload_id))
     }
 
-    fn read_stored_meta(&self, key: &str) -> Option<StoredMeta> {
+    /// What was kept of the object of `key` when it was written, when that is the file `file` tells of.
+    fn read_stored_meta(&self, key: &str, file: &fs::Metadata) -> Option<StoredMeta> {
         let text = fs::read_to_string(self.meta_path(key)).ok()?;
-        serde_json::from_str(&text).ok()
+        let saved: StoredMeta = serde_json::from_str(&text).ok()?;
+        (saved.size == file.len() && saved.modified == modified_nanos(file)).then_some(saved)
+    }
+
+    /// Take away the uploads and staged files nobody finished in [`UPLOAD_DAYS`], when another upload starts. One that
+    /// cannot be removed is logged and left for the next time.
+    fn remove_stale(&self) {
+        let Some(before) = SystemTime::now().checked_sub(std::time::Duration::from_secs(UPLOAD_DAYS * 86_400)) else {
+            return;
+        };
+        for dir in ["uploads", "tmp"] {
+            let Ok(entries) = fs::read_dir(self.internal_dir().join(dir)) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                if !meta.modified().is_ok_and(|modified| modified < before) {
+                    continue;
+                }
+                let removed = if meta.is_dir() {
+                    fs::remove_dir_all(entry.path())
+                } else {
+                    fs::remove_file(entry.path())
+                };
+                if let Err(err) = removed {
+                    tracing::warn!(
+                        "could not remove the unfinished upload {}: {err}",
+                        entry.path().display()
+                    );
+                }
+            }
+        }
     }
 
     fn write_stored_meta(&self, key: &str, meta: &StoredMeta) -> Result<(), LibError> {
@@ -794,7 +879,7 @@ impl LocalStore {
         }
         let json = serde_json::to_vec(meta)
             .map_err(|err| LibError::new("could not encode object metadata").with_source(err))?;
-        write_atomic(&self.internal_dir().join("tmp"), &path, &json)
+        write_atomic(&self.internal_dir().join("tmp"), &path, &json).map(|_| ())
     }
 
     fn head(&self, key: &str) -> Result<Option<ObjectMeta>, LibError> {
@@ -805,7 +890,7 @@ impl LocalStore {
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(LibError::new(format!("could not stat object {key}")).with_source(err)),
         };
-        let sidecar = self.read_stored_meta(key);
+        let sidecar = self.read_stored_meta(key, &meta);
         let etag = match sidecar.as_ref() {
             Some(saved) => Some(saved.etag.clone()),
             None => Some(file_etag(&path)?),
@@ -834,7 +919,7 @@ impl LocalStore {
             return Err(LibError::new(format!("object {key} is not a file")));
         }
         let total = meta.len();
-        let sidecar = self.read_stored_meta(key);
+        let sidecar = self.read_stored_meta(key, &meta);
         let etag = match sidecar.as_ref() {
             Some(saved) => Some(saved.etag.clone()),
             None => Some(file_etag(&path)?),
@@ -908,7 +993,7 @@ impl LocalStore {
             fs::create_dir_all(parent)
                 .map_err(|err| LibError::new(format!("could not create directory for {key}")).with_source(err))?;
         }
-        write_atomic(&self.internal_dir().join("tmp"), &path, &body)?;
+        let written = write_atomic(&self.internal_dir().join("tmp"), &path, &body)?;
         let etag = format!("\"{digest}\"");
         let saved = StoredMeta {
             etag: etag.clone(),
@@ -916,6 +1001,8 @@ impl LocalStore {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string),
+            size: written.len(),
+            modified: modified_nanos(&written),
         };
         self.write_stored_meta(key, &saved)?;
         Ok(PutResult {
@@ -927,6 +1014,7 @@ impl LocalStore {
     fn start_multipart(&self, key: &str, content_type: Option<&str>) -> Result<String, LibError> {
         // Validate target path components before allocating an upload ID
         let _ = self.object_path(key)?;
+        self.remove_stale();
         let mut raw = [0_u8; 16];
         getrandom::fill(&mut raw)
             .map_err(|err| LibError::new("could not allocate multipart uploadId").with_source(err))?;
@@ -1042,7 +1130,7 @@ impl LocalStore {
         let mut total_bytes: u64 = 0;
         let mut buf = vec![0_u8; COPY_BUF_BYTES];
 
-        let assemble = (|| -> Result<(), LibError> {
+        let assemble = (|| -> Result<fs::Metadata, LibError> {
             for part in &ordered {
                 let meta_path = dir.join(format!("part-{:06}.meta.json", part.part_number));
                 let meta_text = fs::read_to_string(&meta_path).map_err(|_| {
@@ -1081,16 +1169,20 @@ impl LocalStore {
                     total_bytes = total_bytes.saturating_add(read as u64);
                 }
             }
+            // on the disk before it takes its name, as the parts go once it has it
             out_file
-                .flush()
-                .map_err(|err| LibError::new("could not flush assembled object").with_source(err))?;
-            Ok(())
+                .sync_all()
+                .and_then(|()| out_file.metadata())
+                .map_err(|err| LibError::new("could not write assembled object").with_source(err))
         })();
         drop(out_file);
-        if let Err(err) = assemble {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(err);
-        }
+        let written = match assemble {
+            Ok(written) => written,
+            Err(err) => {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(err);
+            }
+        };
 
         let target = self.object_path(key)?;
         if let Some(parent) = target.parent() {
@@ -1107,6 +1199,8 @@ impl LocalStore {
             &StoredMeta {
                 etag: etag.clone(),
                 content_type: upload_meta.content_type,
+                size: written.len(),
+                modified: modified_nanos(&written),
             },
         )?;
         let _ = fs::remove_dir_all(&dir);
@@ -1146,13 +1240,15 @@ impl LocalStore {
         Ok(())
     }
 
-    fn list(&self, prefix: &str) -> Result<Vec<ListedObject>, LibError> {
+    fn list(&self, prefix: &str, after: &str, max: usize) -> Result<Vec<ListedObject>, LibError> {
         if !self.root.exists() {
             return Ok(Vec::new());
         }
         let mut out = Vec::new();
         walk_local(&self.root, "", prefix, &mut out)?;
+        out.retain(|object| object.key.as_str() > after);
         out.sort_by(|a, b| a.key.cmp(&b.key));
+        out.truncate(max);
         Ok(out)
     }
 }
@@ -1196,24 +1292,29 @@ fn walk_local(dir: &Path, rel: &str, prefix: &str, out: &mut Vec<ListedObject>) 
     Ok(())
 }
 
-fn write_atomic(tmp_dir: &Path, target: &Path, data: &[u8]) -> Result<(), LibError> {
+/// Write `data` beside and give it its name once it is on the disk. Answers what the system tells of the file, read before
+/// another write of the same name can take its place.
+fn write_atomic(tmp_dir: &Path, target: &Path, data: &[u8]) -> Result<fs::Metadata, LibError> {
     fs::create_dir_all(tmp_dir).map_err(|err| LibError::new("could not create staging directory").with_source(err))?;
     let tmp = temp_file_path(tmp_dir)?;
-    let write_res = (|| -> io::Result<()> {
+    let written = (|| -> io::Result<fs::Metadata> {
         let mut file = File::create(&tmp)?;
         file.write_all(data)?;
-        file.flush()?;
-        Ok(())
+        file.sync_all()?;
+        file.metadata()
     })();
-    if let Err(err) = write_res {
-        let _ = fs::remove_file(&tmp);
-        return Err(LibError::new("could not write object file").with_source(err));
-    }
+    let written = match written {
+        Ok(written) => written,
+        Err(err) => {
+            let _ = fs::remove_file(&tmp);
+            return Err(LibError::new("could not write object file").with_source(err));
+        }
+    };
     fs::rename(&tmp, target).map_err(|err| {
         let _ = fs::remove_file(&tmp);
         LibError::new("could not move object file into place").with_source(err)
     })?;
-    Ok(())
+    Ok(written)
 }
 
 fn temp_file_path(tmp_dir: &Path) -> Result<PathBuf, LibError> {
@@ -1417,6 +1518,9 @@ fn extract_parts(parameters: &BTreeMap<String, Value>) -> Result<Vec<PartInfo>, 
             .map_err(|_| LibError::new(format!("invalid partNumber {num_text:?}")))?;
         if part_number == 0 || part_number > 10_000 {
             return Err(LibError::new(format!("invalid partNumber {part_number}")));
+        }
+        if parts.iter().any(|part: &PartInfo| part.part_number == part_number) {
+            return Err(LibError::new(format!("part {part_number} is named twice")));
         }
         let etag = map
             .get("etag")

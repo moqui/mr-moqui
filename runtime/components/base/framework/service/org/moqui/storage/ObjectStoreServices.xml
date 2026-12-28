@@ -37,13 +37,15 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="ObjectRange" type="rust" location="moqui_core::service::object_store::get_object_range"
             authenticate="true" allow-remote="false" transaction="ignore">
         <description>Read a bounded object or byte range from a configured object-store profile. Enforces maxBytes and
-            the store profile's max-read-bytes cap.</description>
+            the store profile's max-read-bytes cap. The content comes as bytes and as contentBase64; includeBase64="false" leaves
+            the second out, which takes more memory than the bytes.</description>
         <in-parameters>
             <parameter name="storeName" required="true"/>
             <parameter name="objectKey" required="true"/>
             <parameter name="startByte" type="Long"/>
             <parameter name="endByte" type="Long"/>
             <parameter name="maxBytes" type="Long"/>
+            <parameter name="includeBase64" type="Boolean" default-value="true"/>
         </in-parameters>
         <out-parameters>
             <parameter name="bytes" type="byte[]"/>
@@ -77,7 +79,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="start" noun="MultipartUpload" type="rust" location="moqui_core::service::object_store::start_multipart_upload"
             authenticate="true" allow-remote="false" transaction="ignore" outside-effect="resource">
-        <description>Start a resumable multipart upload in a configured object-store profile.</description>
+        <description>Start a resumable multipart upload in a configured object-store profile. A local store removes an upload
+            that is neither completed nor aborted after 7 days; for a bucket, set its lifecycle rule for incomplete multipart
+            uploads.</description>
         <in-parameters>
             <parameter name="storeName" required="true"/>
             <parameter name="objectKey" required="true"/>
@@ -123,7 +127,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="complete" noun="MultipartUpload" type="rust" location="moqui_core::service::object_store::complete_multipart_upload"
             authenticate="true" allow-remote="false" transaction="ignore" outside-effect="resource">
-        <description>Complete a multipart upload by assembling the named parts into the final object.</description>
+        <description>Complete a multipart upload by assembling the named parts ({partNumber, etag, size}), each once, into the
+            final object.</description>
         <in-parameters>
             <parameter name="storeName" required="true"/>
             <parameter name="objectKey" required="true"/>
@@ -163,13 +168,18 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="list" noun="Objects" type="rust" location="moqui_core::service::object_store::list_objects"
             authenticate="true" allow-remote="false" transaction="ignore">
-        <description>List objects whose keys start with an optional prefix in a configured object-store profile.</description>
+        <description>List objects whose keys start with an optional prefix in a configured object-store profile, in the order of
+            their keys: at most maxCount (10000, the most one call gives). When there are more, nextAfterKey is the afterKey of
+            the next call.</description>
         <in-parameters>
             <parameter name="storeName" required="true"/>
             <parameter name="prefix" default-value=""/>
+            <parameter name="afterKey"/>
+            <parameter name="maxCount" type="Integer"/>
         </in-parameters>
         <out-parameters>
             <parameter name="objects" type="List"/>
+            <parameter name="nextAfterKey"/>
         </out-parameters>
     </service>
 
