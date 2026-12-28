@@ -59,7 +59,7 @@ owns them, and lie on the disk, which the deployer encrypts ([Key policy](Key-Po
 | `ServiceJobRun.parameters`, `ServiceJobRun.results`, `OperationReceipt.resultJson` | What a job or an operation was given and answered | Shown to operators; a secret is given by a private file or a stored setting |
 
 These have such a name and hold no person's content: `AgentSkill.body`, `EmailTemplate.subject`, `DevArtifact.summary`, `MonitorIncident.summary`,
-`MonitorIncidentEvidence.summary`, `ReportDefinition.bodyJson`, `ReportDefinitionVersion.bodyJson`, `WikiBlog.summary`, `DbFormFieldOption.text`,
+`MonitorIncidentEvidence.summary`, `MonitorBaseline.subject`, `MonitorRegression.subject` (the service and task or event a client metric is of), `ReportDefinition.bodyJson`, `ReportDefinitionVersion.bodyJson`, `WikiBlog.summary`, `DbFormFieldOption.text`,
 `DbFormFieldEntOpts.text`, `TransferItem.resultText`; `GeoPoint.latitude`, `GeoPoint.longitude`, `OverturePlace.latitude`, `OverturePlace.longitude`,
 `OvertureAddress.latitude`, `OvertureAddress.longitude` (places of a map; whose place a `GeoPoint` is, the application's record says).
 

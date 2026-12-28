@@ -67,7 +67,7 @@ more waiting up to 10 seconds for a place. "No" under "Tried again" means that t
 | Report alert webhook; backup alert webhook | One | 10 s; 5 s | No | Logged, without the URL |
 | Recovery webhook | One | 10 s | 5 attempts | The recovery's record has the failure |
 | S3 for backups | One backup | 60 s a request, and a second more for each 100 KB of a part; an hour to complete or copy an object | A lost connection or an answer of 500 or more: 4 tries, 4, 16 and 64 s apart | That backup's copy is missing, and reported |
-| S3 object stores (`resource-facade/object-store`) | One a call | As for backups | As for backups | The caller gets the error; nothing is tried again later |
+| S3 object stores (`resource-facade/object-store`) | One a call | As for backups | As for backups, but 2 tries, 250 ms apart | The caller gets the error; nothing is tried again later |
 | SFTP servers (system messages, backup copies, scripts, git mirrors over SSH) | One a call | 120 s for a connection, a sign-in or a call; a command 30 minutes. A file read whole is at most `resource-facade@sftp-max-read` bytes | No; its job runs again | The message, copy or mirror keeps the error |
 | A CI runner's server, seen from the runner | One a runner | 10 s; 120 s a call, an hour a transfer | A job's calls after a lost connection or an answer of 500 or more: 4 tries, 2, 4 and 6 s apart; registering and asking for a job once | The job fails |
 | OpenTelemetry collector | One, and 64 batches waiting | 2 s; 5 s | 2 retries on 429 and 503, each wait at most 15 s | Batches past the 64 are dropped |

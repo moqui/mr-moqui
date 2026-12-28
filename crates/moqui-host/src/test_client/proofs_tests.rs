@@ -831,8 +831,26 @@ const DOCUMENTED: &[Documented] = &[
     (
         "S3 for backups",
         "crates/moqui-lib/src/s3.rs",
-        "Duration::from_secs(1 << (2 * attempt))",
+        "retry_wait: Duration::from_secs(4),",
         "4, 16 and 64 s apart",
+    ),
+    (
+        "S3 for backups",
+        "crates/moqui-lib/src/s3.rs",
+        "self.retry_wait.saturating_mul(4_u32.saturating_pow(attempt - 1))",
+        "4, 16 and 64 s apart",
+    ),
+    (
+        "S3 object stores",
+        "crates/moqui-core/src/service/object_store.rs",
+        ".max_attempts(2)",
+        "2 tries",
+    ),
+    (
+        "S3 object stores",
+        "crates/moqui-core/src/service/object_store.rs",
+        ".retry_wait(std::time::Duration::from_millis(250))",
+        "250 ms apart",
     ),
     (
         "SFTP servers",

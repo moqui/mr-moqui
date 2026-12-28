@@ -120,7 +120,8 @@ more. "By hand" is `moqui operator secret put NAME`, or `secret rm` and a restar
 
 **Issued elsewhere**, and changed at the provider first, then here with `moqui operator secret put` or where it is set: `user-facade/login@initial-admin-secret` (used once),
 `search-facade/cluster@password`, `llm-facade/endpoint@api-key`, `llm-facade/mcp@request-state-key`, `calls/agent@token`,
-`calls/presenter@token`, `database-backup@alert-webhook`, `push/fcm@service-account` (signs with RSA, SHA-256),
+`calls/presenter@token`, `database-backup@alert-webhook`,
+`resource-facade/object-store@access-key` and `resource-facade/object-store@secret-key`, `push/fcm@service-account` (signs with RSA, SHA-256),
 `email-client/oauth-provider@client-secret`, the encrypted fields for mail, git, gateways and trunks
 ([Encrypted fields](Attack-Surface-Data.md#encrypted-fields)), and the age identity of a sealed backup, which never comes to the server.
 **A managed instance's credentials** are vault items the manager rotates at their age
