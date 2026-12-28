@@ -424,14 +424,16 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="find" noun="CiEnvironments" type="rust" location="moqui_git::ci::service::secrets::find_ci_environments">
         <description>The environments of a repository the caller may view, or of an owner (authorization disabled).
-            The target and clone URLs only to a maintainer (the delete right) or the application.</description>
+            The target and clone URLs and the approver group only to a maintainer (the delete right) or the application;
+            anyone else is told that a group is set.</description>
         <in-parameters>
             <parameter name="repositoryId"/>
             <parameter name="ownerId"/>
         </in-parameters>
         <out-parameters><parameter name="environmentList" type="List"><description>Maps: environmentId, name,
             targetUrl and cloneUrl (a maintainer's only), dataTypes, requiredPipeline, approvalRequired,
-            approverGroupId, allowedRefs, instanceEnvironmentId, vaultId, machineAccess, hasToken (whether the vault
+            approverGroupSet (whether an approver group is set), approverGroupId (which, a maintainer's only, else
+            empty), allowedRefs, instanceEnvironmentId, vaultId, machineAccess, hasToken (whether the vault
             holds the token's item; never the token), lastCommitId, lastDeploymentId, lastDeployDate</description></parameter></out-parameters>
     </service>
     <service verb="store" noun="CiEnvironment" type="rust" location="moqui_git::ci::service::secrets::store_ci_environment">
@@ -466,7 +468,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="approvalRequired" type="Boolean"/>
             <parameter name="approverGroupId"><description>The user group whose members approve its deployments; a
                 maintainer of the repository (the delete right) when none is set, and for a run with a job in it always. Left out, empty or null on a change, the stored one
-                stays (a caller with no groups sends null)</description></parameter>
+                stays, so a caller that has no groups or is not told of them loses none</description></parameter>
             <parameter name="allowedRefs"><description>Branch patterns, separated by spaces, whose runs get the
                 environment's secrets, and which deploy to it, besides protected refs (a deployment of one no branch
                 rule protects waits for an approver)</description></parameter>
@@ -532,7 +534,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="decide" noun="GitDeployment" type="rust" location="moqui_git::ci::service::deploys::decide_git_deployment">
         <description>Approve or refuse a deployment whose pipeline passed and that waits for approval: by a member of
             the environment's approverGroupId who views the repository, else a maintainer (the delete right), or the
-            application with authorization disabled; never by who asked for it. An approved one deploys. One with a
+            application with authorization disabled; never by who asked for it. A refusal names no group. An approved one deploys. One with a
             lease (leaseId) is approved by opening it: leaseApproval is the approver's client's approval of the lease,
             sent to approve#VaultLease under the caller's own rights, unless the lease is open already (an approval in
             the lease dialog by one who may decide the deployment is its decision too). A refusal ends the

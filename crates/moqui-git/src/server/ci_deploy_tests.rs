@@ -194,6 +194,16 @@ fn site(name: &str) -> (Fixture, String, Work, String) {
     (fixture, base, work, commit)
 }
 
+/// How many refused uses of `repository` by `user` are recorded.
+fn refusals(fixture: &Fixture, repository: &str, user: &str) -> usize {
+    rows(
+        fixture,
+        "moqui.security.ArtifactAuthzFailure",
+        &[("artifactName", repository), ("userId", user)],
+    )
+    .len()
+}
+
 fn environment(fixture: &Fixture, target: &str, token: &str, approval: bool) -> String {
     let out = ok(
         fixture,
@@ -728,7 +738,8 @@ fn the_deploy_step_is_claimed_once_and_resume_starts_or_ends_a_step() {
 }
 
 /// An environment refuses a clone URL with credentials in it, an approver group that does not exist and a token
-/// shorter than 32 characters.
+/// shorter than 32 characters. Its approver group is named to who maintains the repository; a reader is told that one is
+/// set, and that read is no refused use.
 #[test]
 fn an_environment_refuses_a_clone_url_with_credentials_an_unknown_group_and_a_short_token() {
     if !git_available() {
@@ -770,15 +781,27 @@ fn an_environment_refuses_a_clone_url_with_credentials_an_unknown_group_and_a_sh
     assert!(stored(&[
         ("cloneUrl", s("ssh://git@source.example.com/site.git")),
         ("dataTypes", s("seed, seed-initial")),
+        ("approverGroupId", s("GIT_WRITERS")),
     ])
     .is_empty());
-    let found = ok(
-        &fixture,
-        WRITER,
-        &format!("{DEPLOYMENTS}.find#CiEnvironments"),
-        &[("repositoryId", s("site"))],
-    );
-    assert!(format!("{found:?}").contains("seed, seed-initial"), "{found:?}");
+    let shown = |user: &str| {
+        let found = ok(
+            &fixture,
+            user,
+            &format!("{DEPLOYMENTS}.find#CiEnvironments"),
+            &[("repositoryId", s("site"))],
+        );
+        let Value::List(environments) = &found["environmentList"] else {
+            panic!("a list: {found:?}");
+        };
+        let Value::Map(environment) = &environments[0] else {
+            panic!("a map: {found:?}");
+        };
+        ["dataTypes", "approverGroupSet", "approverGroupId"].map(|name| to_plain_string(&environment[name]))
+    };
+    assert_eq!(shown(WRITER), ["seed, seed-initial", "true", "GIT_WRITERS"]);
+    assert_eq!(shown(READER), ["seed, seed-initial", "true", ""]);
+    assert_eq!(refusals(&fixture, "site", READER), 0);
 }
 
 /// An environment names the vault of its target's token only for a current member of that operational vault (any
@@ -855,7 +878,7 @@ fn a_failed_pipeline_refuses_and_an_approval_is_another_approvers() {
     }
     let (fixture, _base, _work, commit) = site("ci-deploy-approve");
     let (target, received) = fake_target(TOKEN);
-    environment(&fixture, &target, TOKEN, true);
+    let environment_id = environment(&fixture, &target, TOKEN, true);
     let decide = format!("{DEPLOYMENTS}.decide#GitDeployment");
 
     // a run that fails fails the deployment, and nothing is sent
@@ -880,13 +903,46 @@ fn a_failed_pipeline_refuses_and_an_approval_is_another_approvers() {
         &[("deploymentId", s(&waiting)), ("decision", s("approve"))],
     );
     assert!(errors.contains("another than who asked"), "{errors}");
-    let (_, errors) = call(
-        &fixture,
-        READER,
-        &decide,
-        &[("deploymentId", s(&waiting)), ("decision", s("approve"))],
-    );
+    // reading it, its list and its run is no refused use of a reader's
+    for (service, name, value) in [
+        ("get#GitDeployment", "deploymentId", waiting.clone()),
+        ("find#GitDeployments", "repositoryId", "site".to_string()),
+        (
+            "get#PipelineRun",
+            "pipelineRunId",
+            text(&deployment(&fixture, &waiting), "pipelineRunId"),
+        ),
+    ] {
+        ok(
+            &fixture,
+            READER,
+            &format!("{DEPLOYMENTS}.{service}"),
+            &[(name, s(&value))],
+        );
+        assert_eq!(refusals(&fixture, "site", READER), 0, "{service}");
+    }
+    let refused_reader = || {
+        let parameters = [("deploymentId", s(&waiting)), ("decision", s("approve"))];
+        call(&fixture, READER, &decide, &parameters).1
+    };
+    let errors = refused_reader();
     assert!(errors.contains("delete right"), "{errors}");
+    // with an approver group its members decide, and a refusal says that the environment names one, not which
+    ok(
+        &fixture,
+        WRITER,
+        &format!("{DEPLOYMENTS}.store#CiEnvironment"),
+        &[
+            ("repositoryId", s("site")),
+            ("environmentId", s(&environment_id)),
+            ("approverGroupId", s("GIT_WRITERS")),
+        ],
+    );
+    let errors = refused_reader();
+    assert!(
+        errors.contains("a deployment is decided only by members of the approver group its environment names"),
+        "{errors}"
+    );
     let got = ok(
         &fixture,
         "git.second",
@@ -1490,7 +1546,10 @@ fn a_deployment_to_managed_instances_is_decided_by_their_environments_approver_g
         &decide,
         &[("deploymentId", s(&deployment_id)), ("decision", s("refuse"))],
     );
-    assert!(errors.contains("approver group PROD_APPROVERS"), "{errors}");
+    assert!(
+        errors.contains("decided only by members of the approver group their environment names"),
+        "{errors}"
+    );
     assert_eq!(word(&deployment(&fixture, &deployment_id)), deploy::WAITING_APPROVAL);
     {
         let _entered = fixture.context.enter();

@@ -282,8 +282,9 @@ fn delete_ci_secret(parameters: &Parameters, facade: &EntityFacade) -> Out {
 }
 
 /// `find#CiEnvironments`: the environments of a repository (the caller views it) or an owner. Out:
-/// `environmentList`, without the target's token; the target and clone URLs only to a maintainer (the delete right)
-/// or the application, since they name the instances a repository deploys to.
+/// `environmentList`, without the target's token; the target and clone URLs, which name the instances a repository deploys
+/// to, and the approver group only to a maintainer (the delete right) or the application. `approverGroupSet` says to
+/// everybody whether a group is set.
 fn find_ci_environments(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let scope = match (text(parameters, "repositoryId"), text(parameters, "ownerId")) {
         (Some(repository), None) if may(&repository, "view") => (Some(repository), None),
@@ -297,7 +298,7 @@ fn find_ci_environments(parameters: &Parameters, facade: &EntityFacade) -> Out {
         },
     };
     let maintainer = match &scope.0 {
-        Some(repository) => super::authz_disabled() || crate::server::permitted_unrecorded(repository, "delete"),
+        Some(repository) => crate::service::hosting::tells_groups(repository),
         // an owner's are read by the application only (scope_of)
         None => true,
     };
@@ -325,7 +326,11 @@ fn find_ci_environments(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 copy("requiredPipeline"),
                 ("approvalRequired", Value::Bool(is_yes(row, "approvalRequired"))),
                 // the interface's name for the row's approverUserGroupId
-                ("approverGroupId", field_value(row, "approverUserGroupId")),
+                ("approverGroupId", maintainers("approverUserGroupId").1),
+                (
+                    "approverGroupSet",
+                    Value::Bool(field(row, "approverUserGroupId").is_some()),
+                ),
                 copy("allowedRefs"),
                 copy("instanceEnvironmentId"),
                 copy("vaultId"),
@@ -408,9 +413,10 @@ fn store_ci_environment(parameters: &Parameters, facade: &EntityFacade) -> Out {
             row.set(field_name, opt(text(parameters, field_name)));
         }
     }
-    // an approver group absent, empty or null on a change keeps the stored one: a caller that has no groups (Smithy sends
-    // null on every save) does not clear one set elsewhere, nor clear the secrets with it (SEC-GIT-91)
-    if let Some(group) = text(parameters, "approverGroupId") {
+    // an approver group absent, empty or null on a change keeps the stored one: a caller that has no groups, or is not
+    // told of them, does not clear one set elsewhere, nor clear the secrets with it (SEC-GIT-91)
+    let given_group = text(parameters, "approverGroupId");
+    if let Some(group) = &given_group {
         row.set("approverUserGroupId", Value::string(group));
     }
     // the target and the clone URL are checked when stored, and again when a deployment calls the target
@@ -434,7 +440,12 @@ fn store_ci_environment(parameters: &Parameters, facade: &EntityFacade) -> Out {
             .count()?
             > 0;
         if !known {
-            add_error(format!("no user group {group}"));
+            // the group a call names is its own word; one the environment has is not named
+            add_error(if given_group.is_some() {
+                format!("no user group {group}")
+            } else {
+                "the approver group the environment names is not there: name another (approverGroupId)".to_string()
+            });
             return none();
         }
     }

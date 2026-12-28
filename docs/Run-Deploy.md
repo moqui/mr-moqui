@@ -2607,6 +2607,10 @@ all types there adds `confirmDemoData=true`. Development and test instances load
   `protectedPathGroupSet`. A refusal says that a rule names a group, not which. `store#GitBranchRule` leaves the push group of a
   rule as it is when a call does not name `pushUserGroupId`; to take it out, pass it empty
   ([Branch rules](interfaces/Git-Hosting.md#branch-rules)).
+- The user group that approves the deployments of an environment (`approverGroupId` of `find#CiEnvironments`, by service and
+  REST) is answered to who maintains the repository (the delete right). A client of anyone else reads that a group is set:
+  `approverGroupSet`. The refusal of a decision says that an environment names a group, not which
+  ([Deployments](interfaces/Pipelines.md#deployments)).
 - A dataset's fields and conditions of a data document made before keep no mark that the dataset added them, so the dataset
   no longer changes or removes them: edit those in Tools › Data Document.
 

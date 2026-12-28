@@ -16,7 +16,8 @@
 //! update right on the repository, approved or refused by an approver who is not the requester, cancelled by the
 //! requester or with the update right, read with the view right. A repository the caller does not view is not found,
 //! and so is its deployment. Why one failed (`errorText`, which may hold the target's own words) is read by a
-//! maintainer (the delete right) only. The moves are [`crate::ci::deploy`]'s.
+//! maintainer (the delete right) only. A refusal names no approver group, whoever is refused: `find#CiEnvironments` names
+//! an environment's to who maintains the repository. The moves are [`crate::ci::deploy`]'s.
 
 use std::collections::BTreeMap;
 
@@ -25,12 +26,13 @@ use moqui_core::rust_service;
 use moqui_lib::object::Value;
 
 use super::{
-    add_caught, add_error, authz_disabled, current_user, field_value, int, may, none, number, out, provider, refuse,
-    status_value, text, word_of,
+    add_caught, add_error, authz_disabled, current_user, field_value, int, may, may_unrecorded, none, number, out,
+    provider, refuse, status_value, text, word_of,
 };
 use super::{Out, Parameters};
 use crate::ci::file::Event;
 use crate::ci::{deploy, field, one, CI_ENVIRONMENT, DEPLOYMENT, PIPELINE_RUN};
+use crate::server::permitted_unrecorded;
 use crate::values::map;
 
 pub(super) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::RustServiceFn>) -> Result<(), String> {
@@ -270,8 +272,13 @@ fn environment_row(facade: &EntityFacade, deployment: &EntityValue) -> Option<En
 }
 
 /// Whether the caller approves `deployment`: an approver of its environment who did not ask for it, or the application
-/// (authorization disabled) for a requester other than its own user.
-fn may_decide(facade: &EntityFacade, deployment: &EntityValue) -> Result<(), String> {
+/// (authorization disabled) for a requester other than its own user. Why not, naming no group. `permitted` asks for a
+/// right on the repository: `crate::server::permitted` for a decision, `permitted_unrecorded` for what is told of one.
+fn may_decide(
+    facade: &EntityFacade,
+    deployment: &EntityValue,
+    permitted: fn(&str, &str) -> bool,
+) -> Result<(), String> {
     let repository = field(deployment, "repositoryId").unwrap_or_default();
     let user = current_user();
     if user.is_some() && user == field(deployment, "requestedByUserId") {
@@ -283,12 +290,13 @@ fn may_decide(facade: &EntityFacade, deployment: &EntityValue) -> Result<(), Str
     // managed instances: their environment's approver group too, the decider checked as themselves
     deploy::instance_approver(facade, deployment)?;
     let group = environment_row(facade, deployment).and_then(|environment| field(&environment, "approverUserGroupId"));
-    if deploy::approver_now(group.as_deref(), &repository) {
+    if deploy::approver_now(group.as_deref(), &repository, permitted) {
         Ok(())
     } else {
-        Err(match group {
-            Some(group) => format!("deciding a deployment needs the approver group {group}"),
-            None => format!("deciding a deployment needs the delete right on repository {repository} (a maintainer)"),
+        Err(if group.is_some() {
+            "a deployment is decided only by members of the approver group its environment names".to_string()
+        } else {
+            format!("deciding a deployment needs the delete right on repository {repository} (a maintainer)")
         })
     }
 }
@@ -309,7 +317,7 @@ fn decide_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out 
             return none();
         }
     };
-    if let Err(why) = may_decide(facade, &deployment) {
+    if let Err(why) = may_decide(facade, &deployment, crate::server::permitted) {
         add_error(why);
         return none();
     }
@@ -360,7 +368,7 @@ fn cancel_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out 
 
 /// Whether the caller is given a deployment's lease: a maintainer, or who may approve it, by opening the lease.
 fn sees_lease(facade: &EntityFacade, row: &EntityValue, maintainer: bool) -> bool {
-    maintainer || (field(row, "leaseId").is_some() && may_decide(facade, row).is_ok())
+    maintainer || (field(row, "leaseId").is_some() && may_decide(facade, row, permitted_unrecorded).is_ok())
 }
 
 /// What a `deployResult` tells whoever views the repository: whether it went through, of which component and commit. The
@@ -446,7 +454,7 @@ fn find_git_deployments(parameters: &Parameters, facade: &EntityFacade) -> Out {
         add_error(format!("repository {repository} not found"));
         return none();
     }
-    let maintainer = may(&repository, "delete");
+    let maintainer = may_unrecorded(&repository, "delete");
     let rows = crate::rows_guard();
     let filtered = || -> Result<_, moqui_lib::error::Error> {
         let mut find = facade.find(DEPLOYMENT)?.eq("repositoryId", Value::string(&repository));
@@ -495,15 +503,15 @@ fn get_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     let repository = field(&deployment, "repositoryId").unwrap_or_default();
     let state = word_of(&deployment).unwrap_or_default();
-    let can_decide = state == deploy::WAITING_APPROVAL && may_decide(facade, &deployment).is_ok();
+    let can_decide = state == deploy::WAITING_APPROVAL && may_decide(facade, &deployment, permitted_unrecorded).is_ok();
     let mine = current_user().is_some() && current_user() == field(&deployment, "requestedByUserId");
-    let can_cancel = (mine || may(&repository, "update"))
+    let can_cancel = (mine || may_unrecorded(&repository, "update"))
         && (matches!(
             state.as_str(),
             deploy::REQUESTED | deploy::WAITING_PIPELINE | deploy::WAITING_APPROVAL
         ) || (state == deploy::DEPLOYING && field(&deployment, "startedDate").is_none()));
     let value = {
-        let maintainer = may(&repository, "delete");
+        let maintainer = may_unrecorded(&repository, "delete");
         let lease = sees_lease(facade, &deployment, maintainer);
         let _rows = crate::rows_guard();
         deployment_value(facade, &deployment, maintainer, lease)

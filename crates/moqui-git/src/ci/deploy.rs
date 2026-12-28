@@ -578,7 +578,8 @@ fn lease_approver_decides(entity: &EntityFacade, deployment: &EntityValue, appro
             .and_then(|environment| field(&environment, "approverUserGroupId"))
     };
     moqui_core::user::as_user(approver, || {
-        approver_now(group.as_deref(), &repository) && instance_approver(entity, deployment).is_ok()
+        approver_now(group.as_deref(), &repository, crate::server::permitted)
+            && instance_approver(entity, deployment).is_ok()
     })
     .unwrap_or(false)
 }
@@ -604,7 +605,7 @@ fn refuse_by_lease(
 
 /// For a deployment to managed instances, whether the current user (the decider, checked as themselves) is a member of
 /// the `InstanceEnvironment`'s approver group when it names one: approving the deployment opens what that environment
-/// holds (plans/archive/Vault-Instances.md §4.6). Why not.
+/// holds (plans/archive/Vault-Instances.md §4.6). Why not, naming no group.
 pub(crate) fn instance_approver(entity: &EntityFacade, deployment: &EntityValue) -> Result<(), String> {
     let group = {
         let _rows = crate::rows_guard();
@@ -624,20 +625,20 @@ pub(crate) fn instance_approver(entity: &EntityFacade, deployment: &EntityValue)
             .and_then(|environment| field(&environment, "approverUserGroupId"))
     };
     match group {
-        Some(group) if !moqui_core::user::is_in_group(&group).unwrap_or(false) => Err(format!(
-            "deciding a deployment to these managed instances needs their environment's approver group {group}"
-        )),
+        Some(group) if !moqui_core::user::is_in_group(&group).unwrap_or(false) => Err(
+            "a deployment to these managed instances is decided only by members of the approver group their environment names"
+                .to_string(),
+        ),
         _ => Ok(()),
     }
 }
 
-/// Whether the current user approves for an environment of `repository_id` whose approver group is `group`.
-pub(crate) fn approver_now(group: Option<&str>, repository_id: &str) -> bool {
+/// Whether the current user approves for an environment of `repository_id` whose approver group is `group`; `permitted`
+/// asks for a right on the repository, recording a refusal or not.
+pub(crate) fn approver_now(group: Option<&str>, repository_id: &str, permitted: fn(&str, &str) -> bool) -> bool {
     match group {
-        Some(group) => {
-            moqui_core::user::is_in_group(group).unwrap_or(false) && crate::server::permitted(repository_id, "view")
-        }
-        None => crate::server::permitted(repository_id, "delete"),
+        Some(group) => moqui_core::user::is_in_group(group).unwrap_or(false) && permitted(repository_id, "view"),
+        None => permitted(repository_id, "delete"),
     }
 }
 
