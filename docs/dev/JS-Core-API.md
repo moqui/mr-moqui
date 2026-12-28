@@ -316,6 +316,7 @@ helpers.recalculate(orderId)
 | `getLocationStream(location)` | The file as a stream, null for a file that is not there |
 | `getContentType(filename)`, `contentTypeOf(filename)` | The content type of a file name, or null |
 | `isTextFilename(filename)` | Whether the file name's content type is text; also `ResourceReference.isTextFilename` |
+| `isEditableTextFilename(filename)` | Whether a file of this name is one to edit as text: a text content type, or a source, data or exchange format with none (`sql`, `py`, `toml`, `tsv`, `ics`, ...; `TEXT_EXTENSIONS` in `crates/moqui-lib/src/resource.rs`). By the name only: the content may still not be text. Where a file is kept, served or indexed goes by `isTextFilename` |
 
 A resource reference is data (`location`, `fileName`, `exists`, `directory`, `file`, `contentType`, `text`, `binary`,
 and `size` and `lastModified`, read when asked for) with Java's `ResourceReference` methods:

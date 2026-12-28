@@ -61,8 +61,9 @@ along with this software (see the LICENSE.md file). If not, see
             if (!hasDrive || !includeRecent) return
             const recent = ec.service.sync().name('org.moqui.resource.FileServices.find#Recent').parameter('limit', recentLimit || 12).call()
             if (ec.message.hasError()) return
+            const {kindOf} = ec.resource.script('component://framework/service/org/moqui/resource/FileKinds.js')
             recentList = Array.from(recent.resultList || []).map((row) => {
-                const kind = ec.service.sync().name('org.moqui.comms.FilePickerServices.get#FileType').parameters({name: row.name, isDirectory: false}).call()
+                const kind = kindOf(row.name, false)
                 const slash = String(row.path || '').lastIndexOf('/')
                 return {driveId: row.driveId, driveName: row.driveName ?? null, path: row.path, folderPath: slash > 0 ? String(row.path).slice(0, slash) : '',
                     name: row.name, isDirectory: false, size: row.size ?? null, modified: row.modified ?? null, fileType: kind.fileType, icon: kind.icon}
@@ -72,7 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="list" noun="PickerFolder">
         <description>A folder of a drive for the picker (FileServices.list#Folder): its files and folders, folders first, each
-            with its fileType and icon (get#FileType), and the breadcrumbs from the drive's top. A folder the user may not
+            with its fileType and icon (resource/FileKinds.js), and the breadcrumbs from the drive's top. A folder the user may not
             open, or a path with "..", is "Folder not found".</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
@@ -92,9 +93,9 @@ along with this software (see the LICENSE.md file). If not, see
             canWrite = !!(out.folder && (out.folder.canWrite || out.folder.canUpload))
             breadcrumbList = Array.from(out.breadcrumbList || []).map((crumb, index) => ({name: index === 0 && out.drive && out.drive.driveKindEnumId === 'RdkPersonal'
                 ? ec.l10n.localize('My files') : crumb.name, path: crumb.path}))
+            const {kindOf} = ec.resource.script('component://framework/service/org/moqui/resource/FileKinds.js')
             fileList = Array.from(out.fileList || []).map((row) => {
-                const kind = ec.service.sync().name('org.moqui.comms.FilePickerServices.get#FileType').parameters({name: row.name,
-                    isDirectory: row.isDirectory === true}).call()
+                const kind = kindOf(row.name, row.isDirectory === true)
                 return {driveId: driveId, path: row.path, name: row.name, isDirectory: row.isDirectory === true, size: row.size ?? null,
                     modified: row.modified ?? null, fileType: row.isDirectory ? 'folder' : (row.fileType || kind.fileType), icon: kind.icon}
             })
@@ -118,47 +119,15 @@ along with this software (see the LICENSE.md file). If not, see
             if (!term) return
             const found = ec.service.sync().name('org.moqui.resource.FileServices.find#Resources').parameters({text: term, limit: limit || 50}).call()
             if (ec.message.hasError()) return
+            const {kindOf} = ec.resource.script('component://framework/service/org/moqui/resource/FileKinds.js')
             fileList = Array.from(found.resultList || []).map((row) => {
                 const isDirectory = row.isDirectory === true
-                const kind = ec.service.sync().name('org.moqui.comms.FilePickerServices.get#FileType').parameters({name: row.name, isDirectory: isDirectory}).call()
+                const kind = kindOf(row.name, isDirectory)
                 const slash = String(row.path || '').lastIndexOf('/')
                 return {driveId: row.driveId, driveName: row.driveName ?? null, path: row.path,
                     folderPath: slash > 0 ? String(row.path).slice(0, slash) : '', name: row.name, isDirectory: isDirectory, size: row.size ?? null,
                     modified: row.modified ?? null, fileType: isDirectory ? 'folder' : (row.fileType || kind.fileType), icon: kind.icon}
             })
-        ]]></script></actions>
-    </service>
-
-    <service verb="get" noun="FileType" allow-remote="false">
-        <description>The kind of a file by its name, as FileServices names it (image, video, audio, pdf, spreadsheet,
-            presentation, document, archive, text, other; folder for a folder), with the icon the picker shows for it.</description>
-        <in-parameters>
-            <parameter name="name"/>
-            <parameter name="isDirectory" type="Boolean" default="false"/>
-        </in-parameters>
-        <out-parameters>
-            <parameter name="fileType"/>
-            <parameter name="icon"/>
-        </out-parameters>
-        <actions><script><![CDATA[
-            const text = String(name || '')
-            const ext = text.includes('.') ? text.slice(text.lastIndexOf('.') + 1).toLowerCase() : ''
-            const contentType = isDirectory ? '' : (ec.resource.contentTypeOf(text) || '')
-            if (isDirectory) fileType = 'folder'
-            else if (contentType.startsWith('image/')) fileType = 'image'
-            else if (contentType.startsWith('video/')) fileType = 'video'
-            else if (contentType.startsWith('audio/')) fileType = 'audio'
-            else if (ext === 'pdf') fileType = 'pdf'
-            else if (['xls', 'xlsx', 'ods', 'csv'].includes(ext)) fileType = 'spreadsheet'
-            else if (['ppt', 'pptx', 'odp'].includes(ext)) fileType = 'presentation'
-            else if (['doc', 'docx', 'odt', 'rtf'].includes(ext)) fileType = 'document'
-            else if (['zip', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'tar'].includes(ext)) fileType = 'archive'
-            else if (contentType.startsWith('text/') || ['md', 'txt', 'json', 'xml', 'yaml', 'yml'].includes(ext)) fileType = 'text'
-            else fileType = 'other'
-            const icons = {folder: 'sym_o_folder', image: 'sym_o_image', video: 'sym_o_movie', audio: 'sym_o_music_note', pdf: 'sym_o_picture_as_pdf',
-                spreadsheet: 'sym_o_table_chart', presentation: 'sym_o_slideshow', document: 'sym_o_article', archive: 'sym_o_folder_zip',
-                text: 'sym_o_description', other: 'sym_o_draft'}
-            icon = icons[fileType]
         ]]></script></actions>
     </service>
 </services>

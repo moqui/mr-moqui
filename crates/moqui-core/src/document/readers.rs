@@ -137,40 +137,8 @@ pub(super) fn parse(name: &str, mime: &str, bytes: &[u8], doc: &mut Document) ->
         "png" | "jpg" | "jpeg" | "gif" | "tiff" | "tif" | "bmp" | "webp" | "heif" | "heic" => image(doc, bytes),
         _ if mime.starts_with("image/") => image(doc, bytes),
         _ if mime.starts_with("audio/") || mime.starts_with("video/") => Err("needsTranscript"),
-        _ if matches!(
-            kind,
-            "txt"
-                | "md"
-                | "markdown"
-                | "log"
-                | "csv"
-                | "tsv"
-                | "xml"
-                | "json"
-                | "html"
-                | "htm"
-                | "yaml"
-                | "yml"
-                | "edi"
-                | "x12"
-                | "edifact"
-                | "itrade"
-                | "rs"
-                | "py"
-                | "js"
-                | "java"
-                | "ts"
-                | "css"
-                | "sql"
-                | "toml"
-                | "jsonl"
-                | "sh"
-                | "qvue"
-                | "vue"
-                | "properties"
-                | "adoc"
-                | "ini"
-        ) || moqui_lib::resource::is_text_content_type(&mime)
+        _ if moqui_lib::resource::TEXT_EXTENSIONS.contains(&kind)
+            || moqui_lib::resource::is_text_content_type(&mime)
             || mime == "application/csv"
             || mime == "application/x-yaml" =>
         {

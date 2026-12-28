@@ -18455,7 +18455,7 @@
               ], 40, ["onFocusin"]))
             }
         } },
-        "m-text-area": { hash: "25a95597", make: function (Vue) {
+        "m-text-area": { hash: "17b4e17f", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createElementBlock: _createElementBlock, createVNode: _createVNode, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, mergeProps: _mergeProps } = Vue
 
             return function render(_ctx, _cache) {
@@ -18500,13 +18500,14 @@
                         "model-value": _ctx.local,
                         "onUpdate:modelValue": _ctx.onInput,
                         language: _ctx.language,
+                        "file-name": _ctx.fileName,
                         "read-only": _ctx.readonly || _ctx.disable,
                         name: _ctx.name,
                         form: _ctx.form,
                         "aria-label": _ctx.label || undefined,
                         "min-height": "8rem",
                         "max-height": "32rem"
-                      }, null, 8, ["model-value", "onUpdate:modelValue", "language", "read-only", "name", "form", "aria-label"])
+                      }, null, 8, ["model-value", "onUpdate:modelValue", "language", "file-name", "read-only", "name", "form", "aria-label"])
                     ]))
                   : (_ctx.editorType === 'html')
                     ? (_openBlock(), _createElementBlock("div", {

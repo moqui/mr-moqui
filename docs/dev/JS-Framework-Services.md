@@ -484,6 +484,8 @@ A drive is a tree of files with members and permissions; every user has a person
 | `share#Resource` | `driveId*`, `path`, `sharedWithUserId` (or a group, party, email, or `isLink`), `permissionEnumId`, `expireDate`, `password` → `shareId`, `linkToken`, `linkPath` |
 | `download#Zip` | `driveId*`, `path` or `pathList` → `zipLocation`, `zipFilename`, `fileCount` |
 
+What a file is by its name (`fileType`, `icon`, `isEditableText`), and what to do with one of an older Office format, is `kindOf(name, isDirectory)` and `adviceFor(name)` of `component://framework/service/org/moqui/resource/FileKinds.js`.
+
 Also members and ownership, favorites, tags, activity, previews, public share links (`open#PublicShare`, `list#PublicShare`, ...) and the index jobs.
 
 ### TrashServices

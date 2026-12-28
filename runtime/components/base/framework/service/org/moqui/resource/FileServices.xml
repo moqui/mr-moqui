@@ -808,7 +808,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The entries of a folder of a drive: name, path, isDirectory, size, modified (milliseconds) and
             modifiedByUserId with modifiedByName (on a git drive the commit that last changed the entry, from the path
             index; on the database tree the file's current version), versionName and versionNote, shared, favorite (the
-            current user's), tags, contentType and fileType, and of a video or audio file durationMs, width and height
+            current user's), tags, contentType, fileType and isEditableText (resource/FileKinds.js), and of a video or audio file durationMs, width and height
             once a probe of its version is kept (a preview, an upload; MediaServices get#CachedProbes: never a job here);
             folders first, then by name. On a records drive the top
             level is its ResourceDriveRecordFolder map (label, recordEntityName), and the record folders below a mapped
@@ -861,7 +861,7 @@ along with this software (see the LICENSE.md file). If not, see
                     try { change = ec.resource.getLastChange(`${root}/${mappedPath}`) } catch (e) { ec.logger.warn(`Records folder ${mappedPath} of drive ${driveId}: ${e}`) }
                     fileList.push({name: mapped.label || mappedPath, path: mappedPath, isDirectory: true, size: null,
                         modified: change ? change.date : null, modifiedByUserId: null, modifiedByName: null, versionName: null,
-                        versionNote: null, shared: false, favorite: false, tags: [], contentType: null, fileType: 'folder',
+                        versionNote: null, shared: false, favorite: false, tags: [], contentType: null, fileType: 'folder', isEditableText: false,
                         recordEntityName: mapped.recordEntityName ?? null, idField: mapped.idField ?? null, exists: change != null,
                         isRecordFolder: true})
                 }
@@ -930,30 +930,17 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 return names[id]
             }
-            const fileType = (name, isFile) => {
-                if (!isFile) return 'folder'
-                const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : ''
-                const contentType = ec.resource.contentTypeOf(name) || ''
-                if (contentType.startsWith('image/')) return 'image'
-                if (contentType.startsWith('video/')) return 'video'
-                if (contentType.startsWith('audio/')) return 'audio'
-                if (ext === 'pdf') return 'pdf'
-                if (['xls', 'xlsx', 'xlsb', 'xlsm', 'ods', 'csv'].includes(ext)) return 'spreadsheet'
-                if (['ppt', 'pptx', 'odp'].includes(ext)) return 'presentation'
-                if (['doc', 'docx', 'odt', 'rtf', 'epub'].includes(ext)) return 'document'
-                if (['zip', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'tar'].includes(ext)) return 'archive'
-                if (contentType.startsWith('text/') || ['md', 'txt', 'json', 'xml', 'yaml', 'yml', 'csv'].includes(ext)) return 'text'
-                return 'other'
-            }
+            const {kindOf} = ec.resource.script('component://framework/service/org/moqui/resource/FileKinds.js')
             changes.forEach((change, index) => {
                 if (!path && String(change.name).toLowerCase() === '.trash' && !change.isFile) return
                 if (change.isFile && change.name === '.gitkeep') return
                 const childPath = paths[index]
+                const {fileType, isEditableText} = kindOf(change.name, !change.isFile)
                 const row = {name: change.name, path: childPath, isDirectory: !change.isFile, size: change.size ?? null,
                     modified: change.date ?? null, modifiedByUserId: change.userId ?? null, modifiedByName: userName(change.userId),
                     versionName: change.versionName ?? null, versionNote: change.note ?? null, shared: shared.has(childPath),
                     favorite: favorites.has(childPath), tags: tagsByPath[childPath] || [],
-                    contentType: change.isFile ? (ec.resource.contentTypeOf(change.name) ?? null) : null, fileType: fileType(change.name, change.isFile)}
+                    contentType: change.isFile ? (ec.resource.contentTypeOf(change.name) ?? null) : null, fileType, isEditableText}
                 if (recordMatch && recordMatch.depth === 0 && !change.isFile)
                     Object.assign(row, {recordEntityName: recordMatch.mapped.recordEntityName ?? null, idField: recordMatch.mapped.idField ?? null, recordId: change.name})
                 fileList.push(row)
@@ -987,7 +974,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>One file or folder of a drive with what list#Folder shows of it, its location (for a download through
             the resource facade, with #versionName for a past version: getLocationReference(location).openStream() and
             ec.web.sendResourceResponse read that version), and whether it may be compared (text). recordList: on a records
-            drive the records the path is in, innermost first. Records the open in the user's recent files when opened is
+            drive the records the path is in, innermost first. isText: its name is of a file to edit as text. Records the open in the user's recent files when opened is
             true. View permission on the drive, or a share of the path.</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
@@ -1012,7 +999,7 @@ along with this software (see the LICENSE.md file). If not, see
             resource = {driveId: driveId, path: path, name: name, isDirectory: !change.isFile, size: change.size ?? null,
                 modified: change.date ?? null, modifiedByUserId: change.userId ?? null, versionName: change.versionName ?? null,
                 versionNote: change.note ?? null, contentType: contentType, location: versionName ? `${location}#${versionName}` : location,
-                isText: change.isFile && ec.resource.isTextFilename(name), canWrite: access.canWrite,
+                isText: change.isFile && ec.resource.isEditableTextFilename(name), canWrite: access.canWrite,
                 recordList: Array.from(access.recordList || [])}
             if (opened && ec.user.userId) {
                 const recent = ec.entity.makeValue('moqui.resource.ResourceRecent')
@@ -1029,7 +1016,8 @@ along with this software (see the LICENSE.md file). If not, see
             modifiedPeriod (day, week, month, year), tagId, and modifiedByUserId. Through the MoquiDriveFile search
             document when search is available (usedIndex true), else a walk of the folders that stops at 5000 entries per
             drive. On a records drive below the manage level only what is in records the user may see (check#RecordPaths;
-            the walk does not go into the others). Newest first, at most limit. retrieval hybrid with a text also finds
+            the walk does not go into the others). Newest first, at most limit; each row has fileType and isEditableText
+            (resource/FileKinds.js). retrieval hybrid with a text also finds
             files by meaning, fused with the words and the best match first, when the install has an embedding model (the
             search's semantic and hybrid capabilities), else as without it; the drives and every other filter are the
             search's filter on every branch, and each hit is checked again.</description>
@@ -1086,21 +1074,7 @@ along with this software (see the LICENSE.md file). If not, see
             const needle = String(text || '').trim().toLowerCase()
             const taggedPaths = tagId ? new Set(Array.from(ec.entity.find('moqui.resource.ResourceTagMember').condition('resourceTagId', tagId).list())
                     .map((member) => `${member.driveId}\n${member.path}`)) : null
-            const typeOf = (name, isDirectory) => {
-                if (isDirectory) return 'folder'
-                const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : ''
-                const contentType = ec.resource.contentTypeOf(name) || ''
-                if (contentType.startsWith('image/')) return 'image'
-                if (contentType.startsWith('video/')) return 'video'
-                if (contentType.startsWith('audio/')) return 'audio'
-                if (ext === 'pdf') return 'pdf'
-                if (['xls', 'xlsx', 'xlsb', 'xlsm', 'ods', 'csv'].includes(ext)) return 'spreadsheet'
-                if (['ppt', 'pptx', 'odp'].includes(ext)) return 'presentation'
-                if (['doc', 'docx', 'odt', 'rtf', 'epub'].includes(ext)) return 'document'
-                if (['zip', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'tar'].includes(ext)) return 'archive'
-                if (contentType.startsWith('text/') || ['md', 'txt', 'json', 'xml', 'yaml', 'yml'].includes(ext)) return 'text'
-                return 'other'
-            }
+            const {kindOf} = ec.resource.script('component://framework/service/org/moqui/resource/FileKinds.js')
             const excluded = (id, itemPath) => {
                 const base = normalizedLocation(drives[id]?.rootLocation || '')
                 const location = base + (itemPath ? '/' + itemPath : '')
@@ -1171,7 +1145,8 @@ along with this software (see the LICENSE.md file). If not, see
                         rows.push({driveId: body.driveId, driveName: drive.driveName, path: body.path, name: body.name,
                             isDirectory: body.isDirectory === 'Y', size: body.size ?? null,
                             modified: body.modifiedDate ? new Date(body.modifiedDate).getTime() : null,
-                            modifiedByUserId: body.modifiedByUserId ?? null, contentType: body.contentType ?? null, fileType: body.fileType ?? null})
+                            modifiedByUserId: body.modifiedByUserId ?? null, contentType: body.contentType ?? null, fileType: body.fileType ?? null,
+                            isEditableText: kindOf(body.name, body.isDirectory === 'Y').isEditableText})
                     }
                     const hidden = new Set()
                     for (const id of gated) {
@@ -1208,10 +1183,11 @@ along with this software (see the LICENSE.md file). If not, see
                         if (!folder && String(change.name).toLowerCase() === '.trash') continue
                         if (change.name === '.gitkeep') continue
                         const childPath = folder ? `${folder}/${change.name}` : change.name
+                        const kind = kindOf(change.name, !change.isFile)
                         const row = {driveId: id, driveName: drive.driveName, path: childPath, name: change.name, isDirectory: !change.isFile,
                             size: change.size ?? null, modified: change.date ?? null, modifiedByUserId: change.userId ?? null,
                             contentType: change.isFile ? (ec.resource.contentTypeOf(change.name) ?? null) : null,
-                            fileType: typeOf(change.name, !change.isFile)}
+                            fileType: kind.fileType, isEditableText: kind.isEditableText}
                         if (keep(row)) resultList.push(row)
                         if (!change.isFile) walk(childPath, depth + 1)
                     }
@@ -2873,7 +2849,9 @@ along with this software (see the LICENSE.md file). If not, see
             once (a new version gets a new one): an image's thumbnail (PNG, no side over size: previewLocation, width,
             height; kind none for a file that is no image, or past the image services' 64 megapixels or 183 MiB); a PDF's page 1 drawn by the PDF engine (the same, with pages, the page count; no image and no error
             when there is no engine); a spreadsheet's first 100 rows and 26 columns of sheetName, else the first sheet
-            (rows, sheetNames, sheetName, truncated); a text file its first 4000 characters (text); a video's poster frame
+            (rows, sheetNames, sheetName, truncated); a text file (one to edit as text, by its name; none when it is no
+            text after all) its first 4000 characters (text); for an older format that is not read here (doc, ppt, xls,
+            msg) kind none with advice, what to save it as; a video's poster frame
             (previewLocation, a JPEG of at least 320 px a side by MediaServices make#Thumbnail) with durationMs and its width
             and height; an audio file's durationMs and 200 waveform peaks (0 to 255, get#MediaPeaks). Video and audio need
             the media helper (plans/archive/Media.md §2.5): without one, or when its job fails, they are kind none as before, with no
@@ -2900,12 +2878,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="truncated" type="Boolean"/>
             <parameter name="durationMs" type="Long"/>
             <parameter name="peaks" type="List"/>
+            <parameter name="advice"><description>What the user can do with a file of a format that is not read here</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
             const clean = (value) => String(value == null ? '' : value).split('/').filter((part) => part && part !== '.').join('/')
             const askedSheet = sheetName == null ? '' : String(sheetName)
             kind = 'none'; previewLocation = null; contentType = null; width = null; height = null; pages = null; text = null
-            rows = null; sheetNames = null; sheetName = null; truncated = null; durationMs = null; peaks = null
+            rows = null; sheetNames = null; sheetName = null; truncated = null; durationMs = null; peaks = null; advice = null
             if (String(path).split('/').includes('..') || !clean(path)) { ec.message.addError(ec.l10n.localize('File not found')); return }
             path = clean(path)
             const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: driveId, path: path}).call()
@@ -3018,11 +2997,14 @@ along with this software (see the LICENSE.md file). If not, see
                     return
                 }
                 if (text) { kind = 'text'; contentType = 'text/plain' }
-            } else if (ec.resource.isTextFilename(name)) {
+            } else if (ec.resource.isEditableTextFilename(name)) {
+                const read = ec.resource.extractText(location, keyOf('plain-preview-4000'), 4000, false)
+                // no text whatever its name says: a .ts that is a video, a UTF-16 export
+                if (read?.includes('\0')) return
                 kind = 'text'
                 contentType = fileType || 'text/plain'
-                text = ec.resource.extractText(location, keyOf('plain-preview-4000'), 4000, false)
-            }
+                text = read
+            } else advice = ec.resource.script('component://framework/service/org/moqui/resource/FileKinds.js').adviceFor(name)
         ]]></script></actions>
     </service>
 
@@ -3173,21 +3155,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const tagsByPath = {}
                 for (const member of ec.entity.find('moqui.resource.ResourceTagMember').condition('driveId', driveId).list())
                     (tagsByPath[member.path] = tagsByPath[member.path] || []).push(member.resourceTagId)
-                const typeOf = (name, isDirectory) => {
-                    if (isDirectory) return 'folder'
-                    const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : ''
-                    const contentType = ec.resource.contentTypeOf(name) || ''
-                    if (contentType.startsWith('image/')) return 'image'
-                    if (contentType.startsWith('video/')) return 'video'
-                    if (contentType.startsWith('audio/')) return 'audio'
-                    if (ext === 'pdf') return 'pdf'
-                    if (['xls', 'xlsx', 'xlsb', 'xlsm', 'ods', 'csv'].includes(ext)) return 'spreadsheet'
-                    if (['ppt', 'pptx', 'odp'].includes(ext)) return 'presentation'
-                    if (['doc', 'docx', 'odt', 'rtf', 'epub'].includes(ext)) return 'document'
-                    if (['zip', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'tar'].includes(ext)) return 'archive'
-                    if (contentType.startsWith('text/') || ['md', 'txt', 'json', 'xml', 'yaml', 'yml'].includes(ext)) return 'text'
-                    return 'other'
-                }
+                const {kindOf} = ec.resource.script('component://framework/service/org/moqui/resource/FileKinds.js')
                 const documents = []
                 const missing = []
                 const textOf = (path, name, change, fileType) => {
@@ -3200,7 +3168,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const document = (path, change) => {
                     const name = path.slice(path.lastIndexOf('/') + 1)
                     const tagIds = tagsByPath[path] || []
-                    const fileType = typeOf(name, !change.isFile)
+                    const {fileType} = kindOf(name, !change.isFile)
                     documents.push({_type: 'MoquiDriveFile', _id: `${driveId}:${path}`, driveId: driveId, path: path, name: name,
                         folder: path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '',
                         contentType: change.isFile ? (ec.resource.contentTypeOf(name) ?? null) : null, fileType: fileType,

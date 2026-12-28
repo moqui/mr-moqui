@@ -5664,14 +5664,15 @@
     // A text area. editor-type html is the Quasar editor (QEditor); md is a text area with a preview drawn by Marked (and
     // sanitized by DOMPurify), both lazy. The html editor simplifies markup it does not understand. rich and rich-light are the
     // Tiptap editor m-rich-text (full and light), its mentions over mention-url and its record links over record-url. code is the
-    // CodeMirror editor m-code-editor of js/WebrootCode.js, loaded with it; until it loads, and when it cannot, a text area.
+    // CodeMirror editor m-code-editor of js/WebrootCode.js, loaded with it (also when a text area becomes one, as the name of a new
+    // file changes); until it loads, and when it cannot, a text area. Its language is `language`, else that of `file-name`.
     // Its default-transition's text goes in an area that is empty or still has the text it gave before, never over what was typed.
     component("m-text-area", {
         name: "mTextArea",
         mixins: [fieldMixin, localValueMixin, defaultValueMixin],
         props: { modelValue: String, name: String, id: String, label: String, editorType: String, rows: { type: String, default: "3" }, cols: String,
             readonly: Boolean, autogrow: Boolean, maxlength: String, disable: Boolean, form: String, tooltip: String, mentionUrl: String,
-            mentionParameters: Object, recordUrl: String, recordParameters: Object, language: String, required: Boolean,
+            mentionParameters: Object, recordUrl: String, recordParameters: Object, language: String, fileName: String, required: Boolean,
             requiredMessage: { type: String, default: "Required" } },
         emits: ["update:modelValue"],
         data() {
@@ -5684,7 +5685,7 @@
                 ' :rows="rows" :mention-url="mentionUrl" :mention-parameters="mentionParameters" :record-url="recordUrl" :record-parameters="recordParameters"></m-rich-text>' +
             '<div v-else-if="editorType === \'code\' && codeReady" class="m-text-area-editor">' +
                 '<div v-if="label" class="text-caption text-grey-7">{{label}}</div>' +
-                '<m-code-editor :model-value="local" @update:model-value="onInput" :language="language" :read-only="readonly || disable" :name="name"' +
+                '<m-code-editor :model-value="local" @update:model-value="onInput" :language="language" :file-name="fileName" :read-only="readonly || disable" :name="name"' +
                     ' :form="form" :aria-label="label || undefined" min-height="8rem" max-height="32rem"></m-code-editor>' +
             '</div>' +
             '<div v-else-if="editorType === \'html\'" class="m-text-area-editor">' +
@@ -5709,12 +5710,14 @@
                 return this.required ? [(val) => (val !== null && val !== undefined && String(val).length > 0) || this.requiredMessage] : [];
             }
         },
-        created() {
-            if (this.editorType !== "code" || this.codeReady) return;
-            moqui.loadScript("/js/WebrootCode.js", null, () => !!(moqui.codeEditor && moqui.codeEditor.components))
-                .then(() => { this.codeReady = true; }, (err) => console.error("The code editor could not load; editing as plain text", err));
-        },
+        watch: { editorType() { this.loadCode(); } },
+        created() { this.loadCode(); },
         methods: {
+            loadCode() {
+                if (this.editorType !== "code" || this.codeReady) return;
+                moqui.loadScript("/js/WebrootCode.js", null, () => !!(moqui.codeEditor && moqui.codeEditor.components))
+                    .then(() => { this.codeReady = true; }, (err) => console.error("The code editor could not load; editing as plain text", err));
+            },
             takeDefault(text, others) {
                 if (others) { this.givenText = text; return; }
                 if (this.local && this.local !== this.givenText) return;

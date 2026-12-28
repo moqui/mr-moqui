@@ -963,6 +963,8 @@ interface MoquiResourceFacade {
     restoreVersion(location: string, versionName: string, note?: string | null): string | null;
     getVersionBytes(location: string, versionName: string): Uint8Array | null;
     contentTypeOf(filename: string): string | null;
+    /** Whether a file of this name is one to edit as text: wider than isTextFilename (sql, py, toml, tsv, ics, ...). By the name only. */
+    isEditableTextFilename(filename: string | null): boolean;
     /** A PNG thumbnail of an image, no side over maxSize (256); null when the bytes are not an image. */
     readonly imageAvailable: boolean;
     makeThumbnail(source: string, target: string, maxSize?: number | null): { width: number; height: number; contentType: string } | null;

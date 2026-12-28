@@ -1162,7 +1162,7 @@ fn files_extract_text(call: &mut Call<'_>) -> Result<Ret, HostError> {
             }
             result => result.map_err(str::to_owned),
         }
-    } else if moqui_lib::resource::content_type_for_name(name).is_some_and(moqui_lib::resource::is_text_content_type) {
+    } else if moqui_lib::resource::is_editable_text_name(name) {
         Ok(text_prefix(&location, max_chars)?)
     } else {
         return Ok(Ret::Value(Value::string("")));
