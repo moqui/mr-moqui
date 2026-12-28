@@ -800,6 +800,9 @@ left:
   call that two tabs of a browser give each other (`tellTabs` in `WebrootCrypto.js`, and what `take` in
   `WebrootCallKeys.js` accepts of it); and whose acknowledgement of a recording or a transcript a new leg starts with (`partyAnswer` in
   `CallRecordings.js` and `CallCaptions.js`), and that a transfer closes all legs of who made it (`transferLeave`).
+- **And the tabs of one user in a meeting in 3D** (mr-three `cbc8988`, `80346c9`; mr-moqui `770ced15b`, `b0db94f5a`): what `place` of
+  `screen/venue.xml` tells a user of their own legs by the tab that asks (`ownLegs` in `script/Meetings.js`: nobody else's, and no tab's
+  id whole), and that `without` of `moqui.call.join` only hides controls: the screen's own transitions are what may be asked.
 - **And after it:** `memberIds` in the answer of a `socket-room` service (`notws/room.rs`, `notws/room/rights.rs`): that a place whose service
   does not say so tells no user id but by `userIds` and the chat's rule, and that a card is made anew when the answer changes
   ([Routes](../docs/security/Attack-Surface-Routes.md)).
