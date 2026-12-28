@@ -376,15 +376,7 @@ fn hidden_element(kind: &str, name: &str, attributes: &Attrs) -> bool {
         "epub" => {
             attributes.contains_key("hidden")
                 || value("aria-hidden") == "true"
-                || value("style")
-                    .split(';')
-                    .filter_map(|p| p.split_once(':'))
-                    .any(|(key, value)| {
-                        let key = key.trim();
-                        let value = value.split('!').next().unwrap_or_default().trim();
-                        (key.eq_ignore_ascii_case("display") && value.eq_ignore_ascii_case("none"))
-                            || (key.eq_ignore_ascii_case("visibility") && value.eq_ignore_ascii_case("hidden"))
-                    })
+                || moqui_lib::html_md::is_hidden_style(value("style"))
         }
         _ => false,
     }
