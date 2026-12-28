@@ -362,6 +362,46 @@ impl crate::screen::PdfEngine for FailingPdf {
     }
 }
 
+/// A PDF of three pages, each drawn as the header of a PNG as wide as its number.
+struct PagesPdf;
+
+impl crate::screen::PdfEngine for PagesPdf {
+    fn render(&self, _html: &str) -> Result<Vec<u8>, crate::context::Error> {
+        Err(crate::context::Error::new("no page"))
+    }
+
+    fn preview(
+        &self,
+        request: &crate::screen::PdfPreviewRequest<'_>,
+    ) -> Result<crate::screen::PdfPreview, crate::context::Error> {
+        let drawn = |number: u32| {
+            [
+                b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
+                &number.to_be_bytes()[..],
+                &9u32.to_be_bytes(),
+            ]
+            .concat()
+        };
+        let mut preview = crate::screen::PdfPreview {
+            pages: 3,
+            ..Default::default()
+        };
+        if let Some(range) = request.range {
+            assert!(range.draw_all && range.images == 1 && range.from == range.to && request.max_chars > 0);
+            preview.list = (range.from..=range.to.min(3))
+                .map(|number| crate::screen::PdfPage {
+                    number,
+                    png: drawn(number),
+                    ..Default::default()
+                })
+                .collect();
+        } else {
+            (preview.png, preview.width, preview.height) = (drawn(1), 1, 9);
+        }
+        Ok(preview)
+    }
+}
+
 /// One test owns the process-wide engine slot: none, a reason, then an engine.
 #[test]
 fn the_pdf_renderer_uses_the_installed_engine_or_reports_that_it_is_not_available() {
@@ -418,6 +458,22 @@ fn the_pdf_renderer_uses_the_installed_engine_or_reports_that_it_is_not_availabl
     )
     .unwrap();
     assert!(refused);
+    // makePdfPreview: page 1 unless another is asked for; one past the last writes nothing and says how many there are
+    crate::screen::install_pdf_engine(std::sync::Arc::new(PagesPdf));
+    let dir = std::env::temp_dir().join(format!("moqui-pdf-page-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("three.pdf"), b"%PDF-").unwrap();
+    let made = crate::script::eval_condition(&format!(
+        "(() => {{ const at = 'file:{}/'; \
+         const page = (n) => {{ const made = ec.resource.makePdfPreview(at + 'three.pdf', at + n + '.png', 100, n); \
+             return [made.width, made.height, made.pages, ec.resource.getLocationReference(at + n + '.png').exists].join() }}; \
+         return page(undefined) === '1,9,3,true' && page(3) === '3,9,3,true' && page(4) === '0,0,3,false' }})()",
+        dir.display().to_string().replace('\\', "/"),
+    ));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(made.unwrap());
+
+    crate::screen::install_pdf_engine(std::sync::Arc::new(FakePdf));
     // a guard of an engine no longer installed (a server's first boot, dropped after the second installed its own)
     // leaves the installed one, as does a guard of a reason; the installed engine's own removes it
     let stale: std::sync::Arc<dyn crate::screen::PdfEngine> = std::sync::Arc::new(FakePdf);
