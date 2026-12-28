@@ -301,8 +301,9 @@ by its owner, or with `DRIVE_OWNER_CHANGE` when the owner leaves; the new owner 
 version and note, shared, favorite, tags, content and file type; a video or audio file's duration and size once a probe
 of its version is kept, never a media job while listing), `get#ResourceInfo`, `find#Resources` (through the `MoquiDriveFile`
 search document when search is available, else a walk), `find#Recent`, `upload#Resource` (one change set, a version note,
-conflicts replace, keepBoth or skip, the quota; with `media@variants-at-upload`, its video and audio probed and given a
-web variant by `make#DriveMediaVariant`, one call a file once the upload commits), `save#Text` (the quota too; with
+conflicts replace, keepBoth or skip, the quota; with `expectedDigest`, one file only over the one it was made of, else a
+`conflict` as `save#Text` answers it; with `media@variants-at-upload`, its video and audio probed and given a
+web variant by `make#DriveMediaVariant`, one call a file once the upload commits), `convert#ImageFile` (a picture as a PNG beside it), `save#Text` (the quota too; with
 `expectedDigest`, only over the file it was made of, else a `conflict` with the file's present digest and the diff, which
 `get#TextDiff` also gives without a save; a file that has the same text already counts as saved; the
 file is not locked, so of two saves in the same instant both may pass, the first then an earlier version),

@@ -26,6 +26,11 @@ function invoke(name, parameters) {
     }
 }
 const put = (path, text) => as(OWNER, () => invoke("upload#Resource", {path: "", fileList: [text], relativePathList: [path]}))
+// a save of one file's whole content over the file as it was read
+const save = (userId, path, content, expectedDigest, more) => as(userId, () => {
+    const slash = path.lastIndexOf("/")
+    return invoke("upload#Resource", {path: path.slice(0, Math.max(slash, 0)), fileList: [content], relativePathList: [path.slice(slash + 1)], expectedDigest, ...more})
+})
 const share = (maker, path, fields) => as(maker, () => invoke("share#Resource", Object.assign({path}, fields)))
 const level = (userId, path) => as(userId, () => {
     ec.artifactExecution.enableAuthz()
@@ -171,7 +176,7 @@ feature("the shares and links of a file in the trash come back with it, and end 
     }
 })
 
-feature("a link of one who no longer manages the drive says so, a list of files asks each path, and no upload lands in the trash", {
+feature("a link of one who no longer manages the drive says so, a list of files asks each path, no upload lands in the trash, one that expects a file as it was read writes over no other, and a picture is kept as a PNG beside it", {
     when() {
         const member = () => all("moqui.resource.ResourceDriveMember", {driveId, userId: EDITOR}).one()
         const permit = permissionEnumId => {
@@ -187,14 +192,46 @@ feature("a link of one who no longer manages the drive says so, a list of files 
         const lowered = states("list")
         share(OWNER, "list/one.txt", {sharedWithUserId: READER, permissionEnumId: "RspEdit"})
         const trashList = as(READER, () => invoke("trash#Resource", {pathList: ["list/one.txt", "list/two.txt", "list/../list/three.txt"]})).trashList
+        const digest = text => ec.resource.digestText(text), bytes = text => Uint8Array.from(text, char => char.charCodeAt(0))
+        const textOf = path => ec.resource.getLocationReference("dbresource://drive/shared/" + driveId + "/" + path).getText()
+        const answer = ({uploadedList, conflict, gone, currentDigest, error}) => [(uploadedList || []).map(row => row.outcome).join(), !!conflict, !!gone, currentDigest ?? null, error]
+        const saves = {
+            stale: answer(save(OWNER, "list/two.txt", bytes("2"), digest("one"))), left: textOf("list/two.txt"),
+            // what is there already is saved, though another digest was expected
+            same: answer(save(OWNER, "list/two.txt", bytes("two"), digest("one"))),
+            matching: answer(save(OWNER, "list/two.txt", bytes("2"), digest("two"))), written: textOf("list/two.txt"),
+            gone: answer(save(OWNER, "list/none.txt", bytes("2"), digest("two"))),
+            beside: save(OWNER, "list/two.txt", "3", digest("2"), {conflictPolicy: "keepBoth"}).error,
+            reader: answer(save(OTHER, "list/two.txt", "3", digest("2")))
+        }
         const upload = names => as(OWNER, () => invoke("upload#Resource", {path: "", fileList: names.map(() => "x"), relativePathList: names})).uploadedList
-        return {managing, lowered, trashList: trashList.map(row => row.path + " " + row.outcome),
+        // two pixels of a BMP, and what is none
+        const bmp = new Uint8Array([66, 77, 62, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 24, 0, 0, 0, 0, 0, 8, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 255, 0, 0, 0])
+        as(OWNER, () => invoke("upload#Resource", {path: "list", fileList: [bmp, "no picture"], relativePathList: ["Scan 1.bmp", "broken.bmp"]}))
+        const png = (userId, path) => as(userId, () => invoke("convert#ImageFile", {path}))
+        share(OWNER, "list/Scan 1.bmp", {sharedWithUserId: OTHER})
+        const pngs = {made: png(OWNER, "list/Scan 1.bmp"), again: png(OWNER, "list/Scan 1.bmp").name,
+            refused: [png(OWNER, "list/broken.bmp"), png(OWNER, "list/two.txt"), png(OTHER, "list/Scan 1.bmp"), png(OTHER, "list/broken.bmp")].map(row => row.error)}
+        const made = ec.resource.getLocationReference("dbresource://drive/shared/" + driveId + "/list/Scan 1.png")
+        pngs.bytes = Array.from(made.openStream().read(0, 8))
+        pngs.size = Number(made.size)
+        return {managing, lowered, pngs, saves, twoDigest: digest("two"), trashList: trashList.map(row => row.path + " " + row.outcome),
             uploads: upload([".trash/a.txt", "./.TRASH/b/c.txt", "list/.trash/d.txt"]).map(row => row.outcome)}
     },
-    then({managing, lowered, trashList, uploads}) {
+    then({managing, lowered, pngs, saves, twoDigest, trashList, uploads}) {
         managing == ["works"]
         lowered == ["makerNotManager"]
         trashList == ["list/two.txt failed", "list/../list/three.txt failed", "list/one.txt trashed"]
         uploads == ["failed", "failed", "created"]
+        saves.stale == ["", true, false, twoDigest, ""] && saves.left == "two"
+        saves.same == ["replaced", false, false, null, ""]
+        saves.matching == ["replaced", false, false, null, ""] && saves.written == "2"
+        saves.gone == ["", true, true, null, ""]
+        saves.beside.includes("expectedDigest is for one file")
+        saves.reader == ["", false, false, null, "Folder not found"]
+        [pngs.made.error, pngs.made.newPath, pngs.made.name, pngs.again] == ["", "list/Scan 1.png", "Scan 1.png", "Scan 1 (2).png"]
+        pngs.bytes == [137, 80, 78, 71, 13, 10, 26, 10] && pngs.made.size == pngs.size
+        pngs.refused == ["This picture could not be read", "This file is not a picture", "You may not upload to this folder", "File not found"]
     }
 })

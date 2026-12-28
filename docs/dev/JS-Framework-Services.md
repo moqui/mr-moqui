@@ -473,7 +473,8 @@ A drive is a tree of files with members and permissions; every user has a person
 | `list#Folder` | `driveId*`, `path` → `fileList`, `folder`, `drive`, `breadcrumbList` |
 | `get#ResourceInfo` | `driveId*`, `path*`, `versionName` → `resource`, with the location to read it from |
 | `find#Resources` | `text`, `driveId`, `path`, `fileType`, `modifiedFrom`, `tagId`, `limit` → `resultList` |
-| `upload#Resource` | `driveId*`, `path`, `file` or `fileList`, `versionNote`, `conflictPolicy` → `uploadedList`, `versionName` |
+| `upload#Resource` | `driveId*`, `path`, `file` or `fileList`, `versionNote`, `conflictPolicy`, `expectedDigest` → `uploadedList`, `versionName`, `conflict`, `gone`, `currentDigest`. With `expectedDigest`, for one file with `conflictPolicy` `replace`, a file that is not as it was read is left as it is, and `conflict`, `gone` and `currentDigest` say so as `save#Text`'s do; `uploadedList` is then empty |
+| `convert#ImageFile` | `driveId*`, `path*` → `newPath`, `name`, `size`: a picture (HEIC, TIFF, BMP, ...) as a PNG beside it, under a free name |
 | `save#Text` | `driveId*`, `path*`, `text`, `versionNote`, `expectedDigest` → `versionName`, `conflict`, `gone`, `currentDigest`, `diff`; refused past the drive's quota. With `expectedDigest`, the `ec.resource.digest` of the file taken before its text was read, nothing is written when the file is not that any more: `conflict` is true (no error), and `gone`, `currentDigest` and `diff` are as `get#TextDiff` answers them. A file that has exactly `text` already is no conflict: nothing is written, and `versionName` is its present one. It has its own transaction, begun after the malware scan: call it with none in place |
 | `create#Folder` | `driveId*`, `path`, `name*` → `newPath` |
 | `rename#Resource` | `driveId*`, `path*`, `newName*` → `newPath` |

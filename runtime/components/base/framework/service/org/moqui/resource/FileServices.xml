@@ -1242,7 +1242,13 @@ along with this software (see the LICENSE.md file). If not, see
             is in a record the user may not see fails. With media@variants-at-upload, the video and audio files written are probed and
             given their web variant on a service worker once it commits (make#DriveMediaVariant, one call a file), never
             waited for. Edit
-            permission, or an upload-only share (then names never replace).</description>
+            permission, or an upload-only share (then names never replace).
+
+            With expectedDigest, for one file with conflictPolicy replace (a workbook edited here and saved back over the
+            file it came from), a file that is not as the caller read it is left as it is, and conflict (no error) says
+            so, with gone and currentDigest as save#Text answers them and nothing in uploadedList. A text or bytes that
+            are in the file already are saved, not a conflict: nothing is written. The file is not locked, as in
+            save#Text.</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="path"/>
@@ -1251,17 +1257,22 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="relativePathList" type="List"/>
             <parameter name="versionNote"/>
             <parameter name="conflictPolicy" default-value="replace"/>
+            <parameter name="expectedDigest"><description>ec.resource.digest of the file to replace as it was read, taken before
+                its content (an empty file has one too); none writes over whatever is there</description></parameter>
             <parameter name="asInternal" type="Boolean" default="false"><description>For upload#PublicShare, which checked
                 its link: the drive's access is not checked. Only with authorization disabled.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="uploadedList" type="List"/>
             <parameter name="versionName"/>
+            <parameter name="conflict" type="Boolean"><description>Nothing was written: the file is not as expected</description></parameter>
+            <parameter name="gone" type="Boolean"><description>In a conflict: no file is there any more</description></parameter>
+            <parameter name="currentDigest"><description>In a conflict: the digest of the file as it is, null when gone</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
             const clean = (text) => String(text == null ? '' : text).split('/').filter((part) => part && part !== '.').join('/')
             uploadedList = []
-            versionName = null
+            versionName = null; conflict = false; gone = false; currentDigest = null
             if (String(path || '').split('/').includes('..')) { ec.message.addError(ec.l10n.localize('Folder not found')); return }
             path = clean(path)
             if (String(path.split('/')[0]).toLowerCase() === '.trash') { ec.message.addError(ec.l10n.localize('Folder not found')); return }
@@ -1281,6 +1292,9 @@ along with this software (see the LICENSE.md file). If not, see
             const access = (asInternal === true ? lookup.disableAuthz() : lookup).call()
             if (!access.drive || (access.level < 1 && !access.canUpload)) { ec.message.addError(ec.l10n.localize('Folder not found')); return }
             if (!access.canUpload) { ec.message.addError(ec.l10n.localize('You may not upload to this folder')); return }
+            if (expectedDigest && (files.length !== 1 || conflictPolicy !== 'replace')) { ec.message.addError('expectedDigest is for one file that replaces the one there'); return }
+            // an upload-only share never replaces, so a save over a file is refused, not kept beside it
+            if (expectedDigest && !access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this file')); return }
             if (!access.canWrite) conflictPolicy = 'keepBoth'
             const drive = access.drive
             const root = drive.rootLocation.replace(/\/+$/, '')
@@ -1341,6 +1355,23 @@ along with this software (see the LICENSE.md file). If not, see
                 if (existing && !existing.isFile) {
                     uploadedList.push({name: name, path: full, outcome: 'failed', error: 'a folder has that name'})
                     return
+                }
+                if (expectedDigest) {
+                    const present = existing ? ec.resource.digest(`${root}/${full}`) : null
+                    if (present !== expectedDigest) {
+                        const own = typeof upload === 'string' ? ec.resource.digestText(upload)
+                            : upload instanceof Uint8Array ? ec.resource.digestBytes(upload) : null
+                        // the content is there already: its own save, whose answer was lost, or someone else's same edit
+                        if (present != null && present === own) {
+                            versionName = ec.resource.getLastChange(`${root}/${full}`)?.versionName ?? null
+                            uploadedList.push({name: name, path: full, outcome: 'replaced'})
+                        } else {
+                            conflict = true
+                            gone = present == null
+                            currentDigest = present
+                        }
+                        return
+                    }
                 }
                 if (existing) {
                     if (conflictPolicy === 'skip') { uploadedList.push({name: name, path: full, outcome: 'skipped'}); return }
@@ -1406,6 +1437,69 @@ along with this software (see the LICENSE.md file). If not, see
                         ec.message.popErrors()
                     }
                 }
+            }
+        ]]></script></actions>
+    </service>
+
+    <service verb="convert" noun="ImageFile" allow-remote="false" transaction="ignore">
+        <description>A picture of a drive kept as a PNG beside it, which every browser shows and every editor here takes: for
+            a HEIC of a phone, a TIFF or a BMP. The first picture of a file that has several. The name is the picture's
+            with .png, or "name (2).png" when that is there (upload#Resource, keepBoth); the picture stays as it is.
+            Within the image services' limits (64 megapixels, 183 MiB). View permission on the picture, and permission to
+            add files to its folder, asked before it is read. The picture is decoded outside a transaction: call it with
+            none in place where you can.</description>
+        <in-parameters>
+            <parameter name="driveId" required="true"/>
+            <parameter name="path" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="newPath"/>
+            <parameter name="name"/>
+            <parameter name="size" type="Long"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            newPath = null; name = null; size = null
+            const L = (text) => ec.l10n.localize(text)
+            const FILES = 'org.moqui.resource.FileServices.'
+            const info = ec.service.sync().name(FILES + 'get#ResourceInfo').parameters({driveId: driveId, path: path}).call()
+            if (ec.message.hasError()) return
+            const picture = info.resource
+            if (picture.isDirectory || !String(picture.contentType || '').startsWith('image/')) { ec.message.addError(L('This file is not a picture')); return }
+            const folder = picture.path.split('/').slice(0, -1).join('/')
+            const access = ec.service.sync().name(FILES + 'get#DriveAccess').parameters({driveId: driveId, path: folder}).call()
+            if (!access.drive || !access.canUpload) { ec.message.addError(L('You may not upload to this folder')); return }
+            // under a drive-* folder, so clean#DriveTempFiles takes what a stopped server left
+            const made = `runtime://tmp/drive-image/${ec.user.randomString(16)}.png`
+            try {
+                let failure = null
+                ec.message.pushErrors()
+                try {
+                    ec.service.sync().name('org.moqui.impl.ImageServices.convert#Image').parameters({inputLocation: picture.location,
+                        outputImageFormat: 'png', outputResourceReferenceOriginal: made}).disableAuthz().call()
+                    if (ec.message.hasError()) failure = ec.message.errorsString
+                } catch (e) {
+                    failure = String(e)
+                } finally {
+                    ec.message.clearErrors()
+                    ec.message.popErrors()
+                }
+                if (failure) {
+                    ec.logger.warn(`Drive ${driveId} picture ${picture.path} not converted: ${failure}`)
+                    ec.message.addError(L('This picture could not be read'))
+                    return
+                }
+                const png = ec.resource.getLocationReference(made)
+                const out = ec.service.sync().name(FILES + 'upload#Resource').parameters({driveId: driveId, path: folder, conflictPolicy: 'keepBoth',
+                    fileList: [png.openStream()], relativePathList: [picture.name.replace(/\.[^.]*$/, '') + '.png']}).call()
+                if (ec.message.hasError()) return
+                const row = out.uploadedList[0]
+                if (row.outcome === 'failed') { ec.message.addError(L(row.error)); return }
+                newPath = row.path
+                name = row.name
+                size = Number(png.size)
+            } finally {
+                const left = ec.resource.getLocationReference(made)
+                if (left.exists) left.delete()
             }
         ]]></script></actions>
     </service>
