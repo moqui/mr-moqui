@@ -281,6 +281,16 @@ Wave 1 (2026-12-28): steps 1, 2, 3, 4, A1 and A3, each reviewed and fixed. What 
   reader changes. In a terminal, `FilesTui` shows one file (`service/ironstone/commons/TerminalFile.js`) and edits a text of up to 64 KiB and 5,000
   lines, not one with characters a terminal drops. `agent-apps` reads there what `fileFor` allows and never edits; an Assist run is shown no
   content. The terminal's code editor keeps its cursor and undo log over a save.
+- **Page import** (C2, C3, 2026-12-28), `WikiServices.import#WikiPage` (`WikiImport.js`) and `Commons/PageImport`, with no host member. The space and the
+  parent page are asked before the file. A name that is taken gets a number. In My notes it is always one page and no parent. At most 200
+  chapters, and 64 MiB of pictures for a book; a file opened by `fileSource` is at most 16 MiB. Pictures are scanned 8 MiB at a time, as the scan
+  gives changed ones back as bytes. Markdown and plain text of up to 4 MiB take none of the document reader's places, as a script cannot wait.
+  200 chapters took 10 s in a debug build. The title field `In` became `Space`, for its translation.
+- **What a page may hold** (2026-12-28). In a space with `allowAnyHtml` nothing cleans a page when it is shown, so `clean_markdown` alone keeps the
+  viewers of imported, captured and transcribed text safe. It now also covers tags left open at the end, tags over the lines of a quote and
+  what a browser decodes; its time is about linear. Marble's wiki pages and the Gallery editor show a page by `v-html`: under `v-pre` a `</div>`
+  of the page made the rest a Vue template. A page there that a board's link would make unsafe shows its `[[...]]` as written. Left:
+  release notes to a project's docs space are kept as staff write them, and `cleanHtml` is slow on a very long text of `&` with no tag.
 - **Seen, not of this work.** Two saves of one file at the same moment take the same version number (`dbresource.rs`, `write_bytes`), and the second is
   refused by the primary key with the database's own message, not told as a conflict. No text is lost.
 - **By hand, still open:** real files of Word, PowerPoint, Google Docs, WordPad and TextEdit (none was on the machine; only LibreOffice's were
