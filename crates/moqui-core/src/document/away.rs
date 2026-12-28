@@ -18,13 +18,14 @@
 //! Chromium in its own sandbox, and a picture's pixels in a process of their own by `service::images`.
 
 use std::io;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use moqui_helper::process::apart::{Frames, Over};
 use serde_json::{json, Value as Json};
 
 use super::{readers, Document, Result};
-use crate::apart::{self, Failed};
+use crate::apart::{self, Failed, Reading};
 
 /// The work's name.
 pub(crate) const APART: &str = "document";
@@ -79,32 +80,12 @@ pub(super) fn parse(name: &str, mime: &str, bytes: &[u8], doc: &mut Document) ->
         .then(|| crate::script::host::sqlite::scratch_for_document().map_err(|_| "unavailable"))
         .transpose()?;
     let dir = scratch.as_ref().map(|scratch| scratch.path().to_path_buf());
-    let left = doc.deadline.map_or(Duration::from_secs(30), |end| {
-        end.saturating_duration_since(Instant::now())
-    });
     let args = json!({
         "name": name, "mime": mime, "info": doc.info, "range": doc.range, "view": doc.view, "query": doc.query,
         "caseSensitive": doc.case_sensitive, "vision": doc.vision, "expanded": doc.expanded,
-        "memberCount": doc.member_count, "millis": u64::try_from(left.as_millis()).unwrap_or(u64::MAX),
-        "dir": dir.as_ref().map(|dir| dir.to_string_lossy()),
+        "memberCount": doc.member_count, "dir": dir.as_ref().map(|dir| dir.to_string_lossy()),
     });
-    let stop = doc.stop.clone();
-    let deadline = doc.deadline;
-    let stopped = move || stop.as_ref().is_some_and(|stop| stop()) || deadline.is_some_and(|end| Instant::now() >= end);
-    let failed = |failed: Failed, doc: &Document| match failed {
-        Failed::NotStarted => "unavailable",
-        Failed::Over(Over::Stopped) => doc.check().err().unwrap_or("canceled"),
-        // its reader gives up at the time limit by itself: one that did not took the memory, or never looked
-        Failed::Over(Over::TooMuch) => "limit",
-        Failed::Over(Over::Ended) | Failed::Garbled => "malformed",
-    };
-    // the reader has a moment past the deadline to say so itself
-    let time = left.saturating_add(Duration::from_secs(1));
-    let mut reading = apart::read(APART, &args, bytes, time, dir).map_err(|err| failed(err, doc))?;
-    let mut answer = match reading.answer_while(&stopped).map_err(|err| failed(err, doc))? {
-        Ok(answer) => answer,
-        Err(refused) => return Err(CODES.into_iter().find(|code| *code == refused).unwrap_or("malformed")),
-    };
+    let (mut answer, mut reading) = ask(APART, args, bytes, doc, dir)?;
     let texts = |list: &Json| -> Vec<String> {
         let list = list.as_array().into_iter().flatten();
         list.filter_map(|text| text.as_str().map(str::to_string)).collect()
@@ -132,6 +113,42 @@ pub(super) fn parse(name: &str, mime: &str, bytes: &[u8], doc: &mut Document) ->
     Ok(())
 }
 
+/// Have a process of its own do `work` with `args` on a file, within what `doc` has left of its time, which it is told in
+/// `millis`: its answer, or its refusal as one of [`CODES`], and what sends the bytes that follow.
+pub(super) fn ask(
+    work: &'static str,
+    mut args: Json,
+    bytes: &[u8],
+    doc: &Document,
+    dir: Option<PathBuf>,
+) -> Result<(Json, Reading)> {
+    let left = doc.deadline.map_or(Duration::from_secs(30), |end| {
+        end.saturating_duration_since(Instant::now())
+    });
+    args["millis"] = json!(u64::try_from(left.as_millis()).unwrap_or(u64::MAX));
+    // the reader has a moment past the deadline to say so itself
+    let time = left.saturating_add(Duration::from_secs(1));
+    let mut reading = apart::read(work, &args, bytes, time, dir).map_err(|err| failed(err, doc))?;
+    match reading
+        .answer_while(&|| doc.check().is_err())
+        .map_err(|err| failed(err, doc))?
+    {
+        Ok(answer) => Ok((answer, reading)),
+        Err(refused) => Err(CODES.into_iter().find(|code| *code == refused).unwrap_or("malformed")),
+    }
+}
+
+/// The refusal of a file whose process gave no answer.
+pub(super) fn failed(failed: Failed, doc: &Document) -> &'static str {
+    match failed {
+        Failed::NotStarted => "unavailable",
+        Failed::Over(Over::Stopped) => doc.check().err().unwrap_or("canceled"),
+        // its reader gives up at the time limit by itself: one that did not took the memory, or never looked
+        Failed::Over(Over::TooMuch) => "limit",
+        Failed::Over(Over::Ended) | Failed::Garbled => "malformed",
+    }
+}
+
 /// The other side: read the document as [`parse`] asked, in this process.
 pub(crate) fn work_apart(args: &Json, file: &[u8], out: &mut Frames<'_>) -> io::Result<()> {
     let text = |name: &str| args[name].as_str().unwrap_or_default().to_string();
@@ -153,7 +170,7 @@ pub(crate) fn work_apart(args: &Json, file: &[u8], out: &mut Frames<'_>) -> io::
         expanded: count("expanded"),
         member_count: count("memberCount"),
         views: vec!["text"],
-        scratch: args["dir"].as_str().map(std::path::PathBuf::from),
+        scratch: args["dir"].as_str().map(PathBuf::from),
         ..Document::default()
     };
     if let Err(refused) = readers::parse(&text("name"), &text("mime"), file, &mut doc) {

@@ -26,14 +26,14 @@ use quick_xml::{
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-type Attrs = HashMap<String, String>;
+pub(super) type Attrs = HashMap<String, String>;
 
 /// The most spaces that one counted run of an OpenDocument text is read as.
 const MOST_SPACES: usize = 1_000;
 
 /// Whose XML a part is. A document type is only ever named: nothing is fetched for it, and none may declare anything.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Dialect {
+pub(super) enum Dialect {
     /// An Office part names no document type, and has XML's own five entities.
     Office,
     /// A part of a book may name the XHTML, OPF or NCX one before its root, and use the entities HTML names.
@@ -128,8 +128,24 @@ fn xml(bytes: &[u8]) -> Result<Reader<&[u8]>> {
     Ok(xml)
 }
 
+/// What a part has, in its order.
+pub(super) enum Item<'a> {
+    Start(&'a str, &'a Attrs),
+    /// Words, or a part of them.
+    Text(&'a str),
+    End(&'a str),
+}
+
 /// Read a manifest or a relationship file, in file order.
 fn tags(data: &[u8], dialect: Dialect, doc: &Document, mut visit: impl FnMut(&str, &Attrs) -> Result) -> Result {
+    walk(data, dialect, doc, |item| match item {
+        Item::Start(name, attributes) => visit(name, attributes),
+        _ => Ok(()),
+    })
+}
+
+/// Read a part whose tags are few, as a manifest or a book's contents.
+pub(super) fn walk(data: &[u8], dialect: Dialect, doc: &Document, mut visit: impl FnMut(Item<'_>) -> Result) -> Result {
     let mut reader = xml(data)?;
     let mut depth = 0usize;
     let mut root = false;
@@ -142,9 +158,21 @@ fn tags(data: &[u8], dialect: Dialect, doc: &Document, mut visit: impl FnMut(&st
                 if depth > 128 {
                     return Err("limit");
                 }
-                visit(tag.local_name().as_ref(), &attrs(&tag, dialect)?)?;
+                visit(Item::Start(tag.local_name().as_ref(), &attrs(&tag, dialect)?))?;
             }
-            Event::End(_) => depth = depth.checked_sub(1).ok_or("malformed")?,
+            Event::End(tag) => {
+                depth = depth.checked_sub(1).ok_or("malformed")?;
+                visit(Item::End(tag.local_name().as_ref()))?;
+            }
+            Event::Text(text) => visit(Item::Text(&text))?,
+            Event::CData(text) => visit(Item::Text(&text))?,
+            Event::GeneralRef(name) => {
+                if let Ok(Some(c)) = name.resolve_char_ref() {
+                    visit(Item::Text(c.encode_utf8(&mut [0; 4])))?;
+                } else if let Some(text) = dialect.entity(&name) {
+                    visit(Item::Text(&text))?;
+                }
+            }
             Event::DocType(named) => dialect.check_type(&named, !root)?,
             Event::Eof => return if depth == 0 { Ok(()) } else { Err("malformed") },
             _ => {}
@@ -152,7 +180,7 @@ fn tags(data: &[u8], dialect: Dialect, doc: &Document, mut visit: impl FnMut(&st
     }
 }
 
-fn resolve(base: &str, path: &str) -> Result<String> {
+pub(super) fn resolve(base: &str, path: &str) -> Result<String> {
     let mut fields: Vec<_> = base.split('/').collect();
     fields.pop();
     if path.starts_with('/') {
@@ -204,7 +232,7 @@ fn relationships(zip: &mut Package<'_>, source: &str, kind: &str, doc: &Document
 
 /// Whether a book's list of encrypted parts names more than fonts: the EPUB container format and Adobe's tools each have
 /// a way to only obscure one, which protects no text.
-fn is_protected(zip: &mut Package<'_>, doc: &Document) -> Result<bool> {
+pub(super) fn is_protected(zip: &mut Package<'_>, doc: &Document) -> Result<bool> {
     const LIST: &str = "META-INF/encryption.xml";
     const OBSCURED: [&str; 2] = ["http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"];
     if zip.index_for_name(LIST).is_none() {
@@ -227,42 +255,17 @@ fn is_protected(zip: &mut Package<'_>, doc: &Document) -> Result<bool> {
 }
 
 fn ordered(zip: &mut Package<'_>, epub: bool, doc: &mut Document) -> Result<Vec<Option<String>>> {
-    let mut paths = HashMap::new();
-    let mut refs = Vec::new();
-    let mut file = "ppt/presentation.xml".to_owned();
-    let dialect = if epub { Dialect::Book } else { Dialect::Office };
     if epub {
-        if is_protected(zip, doc)? {
-            return Err("encrypted");
-        }
-        let mut root = None;
-        tags(&part(zip, "META-INF/container.xml", doc)?, dialect, doc, |tag, a| {
-            if tag == "rootfile" && root.is_none() {
-                root = a.get("full-path").cloned()
-            }
-            Ok(())
-        })?;
-        file = root.filter(|n| safe(n)).ok_or("malformed")?;
-    } else {
-        paths = relationships(zip, &file, "slide", doc)?;
+        return Ok(super::markup::epub::Book::of(zip, doc)?.chapters);
     }
-    tags(&part(zip, &file, doc)?, dialect, doc, |tag, a| {
-        match tag {
-            "item"
-                if epub
-                    && a.get("media-type")
-                        .is_some_and(|ty| matches!(ty.as_str(), "application/xhtml+xml" | "text/html")) =>
-            {
-                let target = resolve(&file, a.get("href").ok_or("malformed")?)?;
-                if paths.insert(a.get("id").ok_or("malformed")?.clone(), target).is_some() {
-                    return Err("malformed");
-                }
-            }
-            "itemref" if epub => refs.push(a.get("idref").cloned().ok_or("malformed")?),
-            "sldId" if !epub => refs.push(a.get("r:id").cloned().ok_or("malformed")?),
-            _ => {}
+    let file = "ppt/presentation.xml";
+    let paths = relationships(zip, file, "slide", doc)?;
+    let mut refs = Vec::new();
+    tags(&part(zip, file, doc)?, Dialect::Office, doc, |tag, a| {
+        if tag == "sldId" {
+            refs.push(a.get("r:id").cloned().ok_or("malformed")?);
         }
-        if paths.len() > super::MEMBERS || refs.len() > super::MEMBERS {
+        if refs.len() > super::MEMBERS {
             return Err("limit");
         }
         Ok(())

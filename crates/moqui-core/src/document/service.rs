@@ -82,7 +82,8 @@ pub fn resolve(source: &Json) -> super::Result<Source> {
 pub(crate) fn register(map: &mut BTreeMap<&'static str, crate::extension::RustServiceFn>) -> Result<(), String> {
     crate::rust_service!(map, info)?;
     crate::rust_service!(map, read_document)?;
-    crate::rust_service!(map, search)
+    crate::rust_service!(map, search)?;
+    super::convert::register(map)
 }
 
 fn info(params: &Map, _: &EntityFacade) -> Result<Map, Error> {

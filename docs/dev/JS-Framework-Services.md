@@ -483,6 +483,40 @@ user and four per server. Results have at most 12,000 characters, 100 parts or 2
 images. The reader bounds work at two million decoded characters or 200 PDF pages, and containers at
 1,000 members and 64 MiB expanded across the parent and child. Source and model limits may be smaller.
 
+#### A file as a page
+
+`convert#Document` gives a file as Markdown and its pictures, for a page of a wiki space. It writes nothing, and the caller
+has checked that the user may have the file.
+
+```js
+const made = ec.service.sync().name("org.moqui.resource.DocumentServices.convert#Document")
+    .parameters({fileName: file.fileName, contentType: file.contentType, location: file.location}).call()
+if (made.reasonCode) { ec.message.addError(made.message); return }
+const [page] = made.sectionList // {title, markdown, filenameList}
+for (const {filename, content} of made.imageList) ec.resource.getLocationReference(folder + "/" + filename).putStream(content)
+```
+
+`content` (an uploaded file, a stream or bytes) is given in place of `location`. `sectionList` has one section, or with
+`split` one for each chapter of an EPUB, whose `filenameList` names the pictures it uses. The Markdown has them as
+`![alt](_attachments/<filename>)`. Each `content` of `imageList` is a stream, so a script holds none of the bytes.
+Call it with no transaction in place, and have `MalwareScan.js` look at the pictures before they are kept.
+
+| Input | Kept | Left out |
+| --- | --- | --- |
+| HTML | Headings, bold, italic, strike, code, links, lists, tables, quotes. The article alone when the page has exactly one, else the only `<main>`, else all of it | Navigation, forms, scripts, what the page hides |
+| MD, MARKDOWN | The text as it is, raw HTML too, so clean it (`StringUtilities.cleanMarkdown`) where its writer is not trusted. YAML front matter becomes a block of code, and its `title` the title | |
+| TXT | Paragraphs and line breaks. A sign that Markdown would read is escaped | Indents and runs of spaces |
+| EPUB | As HTML, in the order of reading. With `split`, a file that neither the contents nor a heading of its own names goes on with the chapter before it | The page of contents |
+
+PNG, JPEG, GIF and WebP pictures are kept as they came, BMP and TIFF as PNG or JPEG, and never an SVG. A picture on a website stays
+there under its address. A link is kept with `http`, `https`, `mailto` or `tel`, in a Markdown file also a relative one; of any
+other the words stay. `noteList` tells the user what was left out, as localized texts.
+
+A file past a limit is refused, never cut: `document-reader@max-bytes` of input, 64 MiB and 1,000 members expanded, 1 MiB of
+Markdown a section and 8 MiB in all. A picture past 200, 10 MiB or 32 MiB in all leaves its alternative text, and is counted
+in `noteList`. A refusal has a `reasonCode` (`busy`, `timeout`, `canceled`, `limit`, `malformed`, `encrypted`,
+`unsupportedFormat`, `featureOff`, `unavailable`) and a localized `message`.
+
 ### FileServices
 
 A drive is a tree of files with members and permissions; every user has a personal drive.

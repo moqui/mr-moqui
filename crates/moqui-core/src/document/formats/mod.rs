@@ -19,6 +19,7 @@ use super::Document;
 use serde_json::{json, Value};
 
 mod archive;
+pub(super) mod markup;
 mod office;
 mod personal;
 mod rtf;
