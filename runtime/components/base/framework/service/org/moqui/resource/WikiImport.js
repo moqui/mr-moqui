@@ -1,4 +1,4 @@
-// A document made a page of a wiki space (org.moqui.resource.WikiServices import#WikiPage, which has the contract; plans/File-Opening.md).
+// A document made a page of a wiki space (org.moqui.resource.WikiServices import#WikiPage, which has the contract; plans/archive/File-Opening.md).
 // - importPage(parameters) is the import: the right to add pages first, then the file, its text and pictures with no
 //   transaction in place, then each page with its files in a transaction of its own (keep#ImportedPage).
 // - keepPage(parameters) is that one page, for keep#ImportedPage.

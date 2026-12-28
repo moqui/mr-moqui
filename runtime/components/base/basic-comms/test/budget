@@ -7,7 +7,9 @@
 # Dec 16, 2026: server raised with the user's agreement to the final ./moq test-framework and test-apps of the data
 # model review through Step 9 (mr-moqui plans/archive/Data-Model-Review.md): 12.1 s measured, the higher of the day's two runs,
 # rounded up. A review of regression vs acceptance is due.
-server = 13
+# Dec 28, 2026: server raised with the user's agreement by the share of the File Opening build alone (plans/archive/File-Opening.md), rounded up:
+# 0.6 s of the 13.8 s measured in the full run.
+server = 14
 # Nov 5, 2026: client raised with the user's agreement to the measured 6.6 s of the UI refinement's chat checks.
 # Nov 16, 2026: client raised with the user's agreement to 9 s: 8.2 s measured with CryptoFlow's emoji verification of
 # two devices (COM-UI-012).

@@ -1,11 +1,13 @@
 # Open and import the files Assist can read
 
-**2026-12-28 · Approved, being built.** The exact interfaces and settled points are below the plan; what each lane found in
-the code, with its kept and dropped lists, is in [File-Opening-Lanes](File-Opening-Lanes.md).
+Archived 2026-12-28, built; approved the same day. What was built, and what differs from the design, is in [Built](#built); the last full
+run in [The full run](#the-full-run). What is left is in [Future-Plans](../Future-Plans.md#files-opened-and-imported), the checks nobody
+has made in [Testing-Needed](../Testing-Needed.md#files-opened-and-imported). What each lane found in the code, with its kept and dropped
+lists, is in [File-Opening-Lanes](File-Opening-Lanes.md). The table's "Today" is the state before this work.
 
 ## Context
 
-The Document Reading work ([Document-Reading](archive/Document-Reading.md), DR0–DR7) lets Assist read about 40 file types. People
+The Document Reading work ([Document-Reading](Document-Reading.md), DR0–DR7) lets Assist read about 40 file types. People
 did not get the matching ways to open them. Most editors and importers exist but take only a fresh upload. Files has one
 text dialog, and nothing turns a document into a Knowledge page. This plan covers every readable type that an existing
 editor or importer can hold, converting where needed. All findings are from reading code; nothing has been run yet.
@@ -227,7 +229,7 @@ D4 (the `files` profile and the Commons mount) is in [Steps](#steps) and [Interf
 
 Wave 1 (2026-12-28): steps 1, 2, 3, 4, A1 and A3, each reviewed and fixed. What later steps build on:
 
-- **Openers.** A target declares `<file-opener>` in its app root ([Qvt-Client, Openers of a file](../docs/ui/Qvt-Client.md)), and its
+- **Openers.** A target declares `<file-opener>` in its app root ([Qvt-Client, Openers of a file](../../docs/ui/Qvt-Client.md)), and its
   screen calls `fileFor`. In the terminal every opener is a link to its page, so a target with `dialog="true"` must work as a page too.
   The first step that declares a target adds it to a committed spec of `KnowledgeTui`, `MessageDetail` or `Mail.qvue`, which only had a
   check by hand. `openersFor` has cost 2 to 3 s in a debug build for the first terminal page with attachments (`PagesTui`): time it in the full run.
@@ -296,6 +298,23 @@ Wave 1 (2026-12-28): steps 1, 2, 3, 4, A1 and A3, each reviewed and fixed. What 
 - **By hand, still open:** real files of Word, PowerPoint, Google Docs, WordPad and TextEdit (none was on the machine; only LibreOffice's were
   read by eye), a real e-book, an EML and an MBOX of other programs, a real SQLite file.
 - **Left as is.** The Files editor closes without asking when Escape or a click beside it leaves changed text, as other dialogs do.
+
+### The full run
+
+2026-12-28, once, on mr-moqui `d7142b1c3`, mr-boss `da92fea66`, mr-mantle `e02b075c0`, mr-marble `7d1e935d`, mr-l10n `a758691` and the
+heads of the others: `cargo lint`, `cargo lint-min` and `scripts/check-packages.sh` passed. `./moq test-framework` (3 failures) and
+`./moq test-apps` (3) did not:
+
+- Two were of this work and are fixed: the crypto inventory lacked its files, and words of the es and zh catalogs had no row in the other.
+- Four passed alone, twice each. Two asked for more than their own rows and are fixed: mr-mantle `EventRegistrations` and `OrderReleasesDaily`.
+  Two are left, their cause not known: mr-three `Hud` ("a record that is shut to the person since") and `moqui-mail`
+  `an_smtp_server_that_never_ends_a_reply_is_closed_at_the_deadline_or_the_byte_limit`, which waits 5 s at most.
+
+After it only those fixes were made, `FilesLayout` was split in two (it took 12.5 s), and each was checked by its own specs.
+
+Budgets, by this work's share alone: framework server 64 to 66 (its share 1.3 s of 70.0 s measured), basic-comms server 13 to 14 (0.6 of 13.8),
+tools server 24 to 25 (0.2 of 24.9). mr-boss (3.9 s server, 5.0 s client), mr-mantle (0.4 s) and webroot (1.0 s client) had room. Over
+their budgets for other reasons, and left so: framework server (70.0 of 66), client (11.0 of 8) and proofs (16.2 of 15), dev-aide server (34.6 of 30).
 
 ### 1. One rule for file kinds (first, alone) (mr-moqui, mr-boss)
 

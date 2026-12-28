@@ -50,9 +50,10 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   [artifact authoring](ui-review-dev-aide-authoring.md), including the guided terminal editors.
 
 **Files and documents**
-- [File-Opening.md](File-Opening.md) (2026-12-28, being built): every file type Assist can read opens in an editor or importer
-  that can hold it, from Files, mail and Knowledge attachments: documents become wiki pages, workbooks and CSV open in
-  CalcGrid, and archives, messages and SQLite files get viewers. Its [lane designs](File-Opening-Lanes.md) have the detail.
+- [File-Opening](archive/File-Opening.md), built and archived 2026-12-28: every file type Assist can read opens in an editor or importer
+  that can hold it, from Files, mail and Knowledge attachments: documents become wiki pages, workbooks and CSV open in CalcGrid, and
+  archives, messages and SQLite files get viewers. Its [lane designs](archive/File-Opening-Lanes.md) have the detail. What is left is in
+  Future-Plans and Testing-Needed.
 
 **Phase 13: LLM, A2A and Assist**
 - [Document Reading](archive/Document-Reading.md) and the [legacy format review](archive/Document-Legacy-Review.md)

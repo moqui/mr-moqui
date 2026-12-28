@@ -524,7 +524,7 @@ fn a_text_with_any_marks_has_one_normal_form() {
     }
 }
 
-/// A document made a page (`moqui_lib::html_md`, plans/File-Opening.md) is read by the editor with its lists, tables, marks
+/// A document made a page (`moqui_lib::html_md`, plans/archive/File-Opening.md) is read by the editor with its lists, tables, marks
 /// and images, and what the editor writes of it is read the same again.
 #[test]
 fn the_markdown_of_a_document_keeps_its_structure() {

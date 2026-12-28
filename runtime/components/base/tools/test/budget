@@ -13,4 +13,6 @@
 # rounded up. A review of regression vs acceptance is due.
 # Dec 25, 2026: server raised with the user's agreement to the full ./moq test-all after the order, task and custom field work and the
 # second security review's fixes: 23.4 s measured, rounded up. Most of it is new specs: custom fields, snapshot jobs.
-server = 24
+# Dec 28, 2026: server raised with the user's agreement by the share of the File Opening build alone (plans/archive/File-Opening.md), rounded up:
+# 0.2 s of the 24.9 s measured in the full run.
+server = 25

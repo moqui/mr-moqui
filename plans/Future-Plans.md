@@ -680,7 +680,7 @@ The [legacy review](archive/Document-Legacy-Review.md) records the measurements 
 
 ## Files opened and imported
 
-From [File-Opening](File-Opening.md), 2026-12-28.
+From [File-Opening](archive/File-Opening.md), 2026-12-28.
 
 - **Office documents edited in place.** A document becomes a page and is not written back; WOPI with an outside editor remains the route.
 - **PDF:** notes on a page and filling a form. Today its pages can be put on a board as pictures.

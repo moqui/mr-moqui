@@ -166,11 +166,11 @@ runs under 15 s with the add-ons since 2026-11-26.
 
 ### Files opened and imported
 
-From [File-Opening](File-Opening.md). The specs use files made in code and by LibreOffice; no file of another program was at hand.
+From [File-Opening](archive/File-Opening.md). The specs use files made in code and by LibreOffice; no file of another program was at hand.
 
 | Check | How | Reference |
 | --- | --- | --- |
-| Make a page of real documents | From Files, from mail and from the user's device: a Word contract with numbered clauses, comments and tracked changes, a PowerPoint deck with notes, a Google Docs export (DOCX, ODT and Markdown), an RTF of WordPad and one of TextEdit, a saved web page. Compare the page with the document and read the notes on what was left out | [File-Opening](File-Opening.md#built) |
+| Make a page of real documents | From Files, from mail and from the user's device: a Word contract with numbered clauses, comments and tracked changes, a PowerPoint deck with notes, a Google Docs export (DOCX, ODT and Markdown), an RTF of WordPad and one of TextEdit, a saved web page. Compare the page with the document and read the notes on what was left out | [File-Opening](archive/File-Opening.md#built) |
 | A real e-book | An EPUB of a shop or of Project Gutenberg as one page and as a page for each chapter: the chapters' names and order, the pictures, the time it takes | same |
 | Spreadsheets | An `.xlsx` of Excel with a pivot table, a chart and a macro: Open in CalcGrid, change a cell, Save to Files as a copy and as a new version, then open both in Excel and compare with what the page said is lost. A CSV with leading zeros and long numbers | same |
 | Importers | An `.ics`, a `.vcf`, an `.mbox` and a `.gpx` of other programs, from Files and from a mail | same |
