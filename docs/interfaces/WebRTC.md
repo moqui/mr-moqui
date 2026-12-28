@@ -458,7 +458,9 @@ With `media-server@cascade-enabled` (off by default; set it on every node) a cal
   captions' lines go to the room's other nodes too (kind `roomFrame`); the origin passes a leg node's on to the others.
   Each node keeps which legs are connected and tells a leg that joins later of each (`participant`, `connected: true`);
   a leg node also asks the origin (`participantQuery`, answered by `participantState`), since a leg that connected
-  there before the room was linked was told only to the nodes the room had then. A node keeps with each leg the node
+  there before the room was linked was told only to the nodes the room had then. With each leg connected a later one is told
+  what that leg last said of itself, its `mute` and its raised hand, and everyone is told again of a leg that comes back;
+  what a leg said is kept until it leaves the call. A node keeps with each leg the node
   that told of it, and a leg node tells the origin of its own connected legs as their link comes up. Each node works out
   the active speaker itself, since it hears every leg.
 - **Limits.** At most 8 links a room and 64 a node (`SfuConfig`). Past them the origin refuses the link explicitly
@@ -467,6 +469,10 @@ With `media-server@cascade-enabled` (off by default; set it on every node) a cal
 - **Losses.** The origin lost ends the call ("media server lost"), as before. A leg node lost ends only its legs, with
   the same reason (`expire#Calls`). A link lost (its ICE or DTLS failed) is fenced at both ends: the leg node's legs get
   `mediaLost`, reconnect, and the leg node links again with a new link; a room with phone legs on the leg node links
+- **Raised hands.** The call's media node numbers the hands in the order they go up (`{rtc: 'hand', from, callLegId, raised,
+  handOrder}`), from 1: a hand keeps its number while it is up, one raised again is the last, and no number is given twice in
+  a call, so every page has the same order. A leg node asks it and tells its legs what it answered. The page whose hand it is
+  gets the same frame without `from`, also as it comes back with its hand up.
   again at once. Whatever ended a link, each end takes the legs it heard of over it off the connected ones and tells its
   legs and other nodes (`participant`, `connected: false`), so a leg that joins then is not told of them; each is told of
   again as its media reconnects. A link that does not connect within 10 seconds (`unreachable`: its offer or answer was lost, or the
@@ -562,9 +568,12 @@ between the edge node and a local media node is later work.
   simulcast layers following the bandwidth estimate, audio only below the floor, renegotiation both ways and glare, ICE
   restart, ICE-TCP, generations, and media taken out and put in.
 - `cargo test -p moqui-host --test it rtc::`: a direct call on a real server, with str0m peers on loopback UDP signaling
-  through `/notws`, and a guest on `/callws`: a bad credential refused, media both ways, another leg's frames refused,
-  and revoking the link ending it.
-- `./moq test framework --spec Calls`: the call state machine, and the node of a leg with cascading on: its signaling
+  through `/notws`, a later one told who is muted and whose hand is up, and the push of a room's call; and a guest on
+  `/callws`: a bad credential refused, media both ways, another leg's frames refused, and revoking the link ending it.
+- `cargo test -p moqui-host --lib rtc::driver`: the frames of a room by themselves: who is told of whom, and the order of the
+  raised hands, with a leg node too.
+- `./moq test framework --spec Calls`: the call state machine; a room's meeting, two who walk in at once, that it rings
+  nobody, and who is told of it; and the node of a leg with cascading on: its signaling
   node, the call's node when that is no media node or its relay was refused, and a leg node lost ending only its legs.
   `--spec Transfer` merges calls on two nodes, and refuses a transfer, an add and a call to a user a `call-target`
   provider keeps out (the example gallery's); `--spec SipDevice` rings a phone registered with another node.
@@ -578,7 +587,7 @@ between the edge node and a local media node is later work.
   unreachable.
 - `cargo test -p moqui-host --test it rtc::cascade`: two servers of one cluster on one test database, the second in a
   child process of the test binary (the media driver and the socket bindings are process globals, and its loss is a real
-  kill): media both ways between a leg on each, a layer change at the leg node, and the leg node lost ending only its
+  kill): media both ways between a leg on each, their hands in one order, a layer change at the leg node, and the leg node lost ending only its
   leg.
 - `cargo test -p moqui-host --lib rtc::captions`: captions with a fake transcriber on simulated time: speaker and chunk
   order with answers out of order, a timeout, backpressure with its gap, silence making nothing, and a provider that

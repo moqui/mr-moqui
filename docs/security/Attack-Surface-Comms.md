@@ -251,7 +251,9 @@ A bound leg's `mute`, `hand`, `reaction` and `unpublish` call frames are sent to
 frame of only that frame's own fields (booleans, an emoji of at most 64 bytes, a short `mid` or `source`), with `from`
 and `callLegId` the sender's, made by the media node (`crates/moqui-host/src/rtc/driver.rs` `relayed_frame`). An
 admitted guest's leg sends them too. A call frame is at most 128 KiB; a larger one is refused (`tooLarge`). A leg's
-relays of these are rate limited (`RelayBucket`); the rest are answered `rateLimited`. Any other `rtc` value is answered as an error.
+relays of these are rate limited (`RelayBucket`); the rest are answered `rateLimited`. The room's media node keeps the last
+`mute` of each leg and the raised hands with their order (a number of its own, never the page's) in memory until the leg
+leaves, and tells them to a leg that joins later: what everyone in the call was sent before. Any other `rtc` value is answered as an error.
 
 End-to-end encrypted calls (W8, [WebRTC, Encrypted calls](../interfaces/WebRTC.md#encrypted-calls)) open nothing new.
 Each browser SFrame-encrypts its frames (RFC 9605, AES-128-GCM on WebCrypto, in an `RTCRtpScriptTransform` worker) with
