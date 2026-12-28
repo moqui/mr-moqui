@@ -22,6 +22,13 @@ function system(action) {
     const off = ec.artifactExecution.disableAuthz()
     try { return action() } finally { if (!off) ec.artifactExecution.enableAuthz() }
 }
+// the same files for a screen of the user's that opens or imports them (DocumentSources.js fileFor)
+function placed(...sources) {
+    const out = ec.screen.makeTest().rootScreen("component://framework/test/screen/FileFor.xml")
+        .render("file", {asked: JSON.stringify(sources.map(source => [source]))}, "post")
+    if (out.errorMessages.length) throw new Error(out.errorMessages.join("; "))
+    return out.jsonObject.answers
+}
 let shareId
 spec({
     requires: ["git"],
@@ -61,6 +68,9 @@ spec({
 })
 feature("opens a visible revision and wiki attachment, then denies a withdrawn share and private page", {
     when() {
+        const files = [drive, wiki]
+        const missing = [{...drive, path: "none.txt"}, {...wiki, attachment: "none.txt"}, {kind: "mail", store: "email", attachmentId: P}]
+        const had = as(reader, () => placed(...files))
         const first = as(reader, () => [open(drive), open(wiki), open(git), open({...git, revision: "main"})])
         as(owner, () => system(() => {
             call(services + "FileServices.revoke#Share", {shareId})
@@ -69,9 +79,13 @@ feature("opens a visible revision and wiki attachment, then denies a withdrawn s
             row.update()
         }))
         const again = as(reader, () => [open(drive), open(wiki), open(git)])
-        return {first, again}
+        return {first, again, had, gone: as(reader, () => placed(...files, ...missing)), kept: as(owner, () => placed(drive))}
     },
-    then({first, again}) {
+    then({first, again, had, gone, kept}) {
+        had.map(file => file.size).join() == "5,4" && had.every(file => file.location.startsWith("dbresource://"))
+        // withdrawn, private and missing read the same
+        gone.every(file => JSON.stringify(file) === JSON.stringify(gone[0])) && gone[0].reasonCode == "unavailable"
+        kept[0].size == 5
         first[0].fileName == "rates.txt"
         first[1].fileName == "rates.txt"
         first[2].text == "old" && first[2].version == git.revision
