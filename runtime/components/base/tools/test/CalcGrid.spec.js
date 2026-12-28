@@ -927,7 +927,8 @@ feature("a workbook uploaded under a profile is an author's document, over an of
         alone.errors == ""
         !!alone.out.roomId
         reader.held.canAuthor === false
-        Array.from(reader.held.profiles).map(held => held.profileId + " " + held.canAuthor).join() == FILES + " true," + PROFILE + " false"
+        // the one that offers nothing is last, whatever its id: with none chosen they read under the first
+        Array.from(reader.held.profiles).map(held => held.profileId + " " + held.canAuthor).join() == PROFILE + " false," + FILES + " true"
         reader.refused.join("|") == "Not available|Not available|Not available"
         reader.kept.errors == ""
         reader.back == "EnumerationType,Summary"

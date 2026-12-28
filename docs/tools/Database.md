@@ -411,6 +411,10 @@ What a person reads there is set in the authorization data, not in a document. A
 - **An exported XLSX** holds the rows its exporter could read, and is a file from then on.
 - **A mount** names the profile with `reportPolicy.calcProfile`, or leaves the choice to the viewer among the ones
   they hold.
+- **The profile `files`** (`CALC_PROFILE_FILES`, `tools/data/MonitoringSecurityData.xml`) offers no entity and no dataset,
+  so its holders author over their own files and read no data by it. An app grants it for all actions; BOSS does to every
+  internal user. A profile that offers nothing comes last among the ones a
+  person holds (`held_ids`), so it is never what they read under when they chose none and hold another.
 - **The current access.** The profile a person chooses in CalcGrid (the Data select) is kept as theirs (the user
   preference `calc.profile`, `set#CalcProfile`; `tools` for the Tools app's own access). What an application grants a
   person is so what they see in the Dashboards app too, and they switch between the profiles they hold there.

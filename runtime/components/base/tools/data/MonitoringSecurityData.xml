@@ -29,6 +29,14 @@
         <artifacts artifactName="org.moqui.calc.document" artifactTypeEnumId="AT_SERVICE"/>
         <authz artifactAuthzId="CALC_GRID_AUTHOR_ADMIN" userGroupId="ADMIN" authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
     </artifactGroups>
+    <!-- The access profile files: people's own spreadsheets, with no data of the database. It offers no entity and no dataset, so
+        whoever reads under it reads none, and its members stay this one artifact. It ships with no grant: an app grants it for
+        all actions (view to read under it, update to author under it and under no other: moqui_calc::profile::may_author) to the
+        people whose files CalcGrid opens, and may show CalcGrid fixed to it (reportPolicy calcProfile and calcDocuments).
+        inheritAuthz N, unlike a profile that offers data: nothing below it is authorized by it. -->
+    <artifactGroups artifactGroupId="CALC_PROFILE_FILES" description="Your own spreadsheets, with no data from the database">
+        <artifacts artifactName="org.moqui.calc.profile.files" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N"/>
+    </artifactGroups>
     <artifactGroups artifactGroupId="REPORT_DATASETS_ADMIN" description="Dataset administration and unrestricted dataset access">
         <artifacts artifactName="org.moqui.report.dataset.*" artifactTypeEnumId="AT_SERVICE" nameIsPattern="Y"/>
         <authz artifactAuthzId="REPORT_DATASETS_ADMIN" userGroupId="ADMIN" authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
