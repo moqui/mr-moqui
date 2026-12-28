@@ -573,6 +573,7 @@ impl Voices {
         let Some(page) = self.pages.get_mut(&socket) else {
             return;
         };
+        // also a wish that came after its socket had closed, which nothing else would let go again
         if page.slot.tx.is_closed() {
             self.closed(socket, due);
             return;
@@ -714,10 +715,6 @@ impl Held {
     pub(super) fn take_voice(&mut self, limits: &Limits, word: Word, now: Instant, due: &mut Due) {
         match word {
             Word::Want { slot, listen, no } => {
-                // its socket closed meanwhile: nothing would let it go again
-                if slot.tx.is_closed() {
-                    return;
-                }
                 let page = self.voices.pages.entry(slot.id).or_insert_with(|| Page::new(slot));
                 (page.listen, page.no, page.is_due) = (listen, no, true);
             }
@@ -1013,16 +1010,11 @@ fn receive_wish(inbox: &Inbox, slot: &Arc<Slot>, message: &Json, what: &str, now
         }),
     };
     let Some(word) = word else { return false };
-    // what was taken past the rate is of the wish before this one: that one's microphone stays off
-    let undone = match word {
-        Word::Want { .. } => Some((Hush::All, Hush::Microphone)),
-        Word::Microphone { on: true, .. } => Some((Hush::Microphone, Hush::Nothing)),
-        _ => None,
-    };
     if Rate::take(&mut lock(&slot.voice.rates).words, now, WORDS / 60.0, WORDS) {
-        if let Some((was, is)) = undone {
-            let hush = &slot.voice.hush;
-            let _ = hush.compare_exchange(was as u8, is as u8, Ordering::AcqRel, Ordering::Acquire);
+        if matches!(word, Word::Want { .. }) {
+            // an off that was refused is of the wish before this one: of that only the microphone is off
+            let (hush, was, is) = (&slot.voice.hush, Hush::All as u8, Hush::Microphone as u8);
+            let _ = hush.compare_exchange(was, is, Ordering::AcqRel, Ordering::Acquire);
         }
         return inbox.put(super::Word::Voice(word));
     }
