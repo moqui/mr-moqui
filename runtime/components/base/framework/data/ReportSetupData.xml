@@ -12,6 +12,34 @@
     <moqui.basic.Enumeration enumId="ReportUserGroups" enumTypeId="ReportScopePolicy"
             enumCode="org.moqui.report.ReportServices.get#UserGroupRowFilter" description="the viewer's user groups"
             optionValue="groupField"/>
+    <!-- The cases business dataset (tools/report/cases.json; docs/tools/Monitoring.md, Cases): the statusId changes of the
+        case entities of telemetry/cases from the audit log. Its feed's receive service (crates/moqui-report/src/cases.rs)
+        keeps only those entities, nothing while telemetry/cases is off, and fills the fields marked (computed), which
+        the audit row does not hold: the actor's primary user group, never the user, the wait since the change before,
+        whether the flow allows the change and whether the case was in the new status before. index#BusinessDataset of
+        cases rebuilds it; it is read once admitted. -->
+    <moqui.entity.document.DataDocument dataDocumentId="MoquiCaseEvents" indexName="moqui_cases" documentName="Case events"
+            primaryEntityName="moqui.entity.EntityAuditLog">
+        <fields fieldSeqId="01" fieldPath="auditHistorySeqId"/>
+        <fields fieldSeqId="02" fieldPath="changedEntityName" fieldNameAlias="caseType" fieldType="keyword"/>
+        <fields fieldSeqId="03" fieldPath="pkPrimaryValue" fieldNameAlias="caseId" fieldType="keyword"/>
+        <fields fieldSeqId="04" fieldPath="oldValueText" fieldNameAlias="fromStatusId" fieldType="keyword"/>
+        <fields fieldSeqId="05" fieldPath="newValueText" fieldNameAlias="toStatusId" fieldType="keyword"/>
+        <fields fieldSeqId="06" fieldPath="changedDate" fieldNameAlias="endDate"/>
+        <fields fieldSeqId="07" fieldPath="changedFieldName"/>
+        <fields fieldSeqId="10" fieldPath="(null)" fieldNameAlias="activity" fieldType="keyword"/>
+        <fields fieldSeqId="11" fieldPath="(null)" fieldNameAlias="startDate" fieldType="date"/>
+        <fields fieldSeqId="12" fieldPath="(null)" fieldNameAlias="waitMs" fieldType="long"/>
+        <fields fieldSeqId="13" fieldPath="(null)" fieldNameAlias="allowed" fieldType="boolean"/>
+        <fields fieldSeqId="14" fieldPath="(null)" fieldNameAlias="loop" fieldType="boolean"/>
+        <fields fieldSeqId="15" fieldPath="(null)" fieldNameAlias="actorRole" fieldType="keyword"/>
+        <conditions conditionSeqId="01" fieldNameAlias="changedFieldName" fieldValue="statusId"/>
+    </moqui.entity.document.DataDocument>
+    <moqui.entity.document.DataDocumentUserGroup dataDocumentId="MoquiCaseEvents" userGroupId="ADMIN"/>
+    <moqui.entity.feed.DataFeed dataFeedId="MoquiCases" dataFeedTypeEnumId="DTFDTP_MAN_PULL" feedName="Cases"
+            feedReceiveServiceName="org.moqui.report.ReportServices.receive#CaseEvents">
+        <documents dataDocumentId="MoquiCaseEvents"/>
+    </moqui.entity.feed.DataFeed>
     <!-- Business annotation sources (crates/moqui-report/src/annotations.rs; BOSS impl-insights P6): each a dataset (enumCode) over
         the annotations that a domain component registers and scopes with its own row filter; a dashboard over business data
         shows the business events of each source its viewer may read -->

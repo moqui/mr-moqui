@@ -90,10 +90,23 @@ pub fn page_settings(ec: &ExecutionContext) -> Option<Json> {
     }))
 }
 
-/// [`page_settings`] as a service, for the qvt shell: `settings` is empty when the page sends nothing.
+/// The client telemetry level of this session (telemetry/client.rs): the conf's ceiling, lowered by the signed-in
+/// user's `telemetry.client.level` preference; `off` with no one signed in. Nothing a page sends raises it.
+pub fn client_level(ec: &ExecutionContext) -> &'static str {
+    if signed_in().is_err() {
+        return moqui_core::telemetry::client::Level::Off.as_str();
+    }
+    moqui_core::telemetry::client::user_level(ec.factory()).as_str()
+}
+
+/// [`page_settings`] as a service, for the qvt shell: `settings` is empty when the page sends nothing. `level` is the
+/// session's client telemetry level ([`client_level`]), which the page and the app shells collect at.
 fn browser_settings(ec: &ExecutionContext, _: &ServiceInfo<'_>, _: &Parameters) -> Result<Parameters, Error> {
     let settings = page_settings(ec).map_or(Value::Null, |json| moqui_lib::json::from_json(&json));
-    Ok(Parameters::from_iter([("settings".to_string(), settings)]))
+    Ok(Parameters::from_iter([
+        ("settings".to_string(), settings),
+        ("level".to_string(), Value::string(client_level(ec))),
+    ]))
 }
 
 fn signed_in() -> Result<String, Error> {
@@ -299,13 +312,25 @@ fn receive_browser(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
         .factory()
         .extension(|_| Decoder::default())
         .decode_value(signal, &json, "browser", "browser");
+    // client events and attempts are held to the registry and to this user's level (telemetry/client.rs)
+    let sender_key = format!("{user}/{visit}");
+    let client_refused = moqui_core::telemetry::client::admit(
+        ec.factory(),
+        decoded.index,
+        &mut decoded.documents,
+        &moqui_core::telemetry::client::Sender {
+            level: moqui_core::telemetry::client::user_level(ec.factory()),
+            strict: true,
+            key: &sender_key,
+        },
+    );
     for document in &mut decoded.documents {
         document.insert("user.id".into(), Value::string(&user));
         if !visit.is_empty() {
             document.insert("moqui.visit.id".into(), Value::string(&visit));
         }
     }
-    let rejected = decoded.rejected + refused;
+    let rejected = decoded.rejected + refused + client_refused;
     telemetry.note_dropped(rejected);
     telemetry.try_ingest(decoded.index, decoded.documents)?;
     Ok(Parameters::from_iter([(

@@ -1,0 +1,17 @@
+{
+  "id": "cases",
+  "type": "dataset",
+  "title": "Case events",
+  "body": {
+    "folder": "Monitor",
+    "description": "Each status change of a case (an order, an invoice, any entity in telemetry/cases): caseType, caseId, fromStatusId, toStatusId, activity (from→to), startDate, endDate, waitMs since the change before, allowed (the status flow has the change), loop (the case was in the new status before) and actorRole (the primary user group of who made it, never the user). Off until telemetry/cases is on, the dataset is indexed (index#BusinessDataset) and admitted. Rows are scoped to the viewer's user groups by actorRole. Groups of fewer than 5 changes are suppressed and the changes are not listed.",
+    "documentType": "MoquiCaseEvents",
+    "timeField": "endDate",
+    "signal": "business",
+    "rowFilterService": "org.moqui.report.ReportServices.get#UserGroupRowFilter",
+    "rowFilterParameters": {
+      "groupField": "actorRole"
+    },
+    "minGroupCount": 5
+  }
+}
