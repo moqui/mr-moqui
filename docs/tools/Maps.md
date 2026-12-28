@@ -642,6 +642,10 @@ resolves Mantle's keys itself under its mount (mr-boss `service/ironstone/shared
 resolves its links itself sets `routeLinks` false on its wrapper (a field before the include, or a parameter of View map),
 and LocalMap shows none of `record.resolvedLinks`; BOSS's wrapper does so, and sets `routeApp` `boss` for Browse.
 
+The same rows serve links that are on no map: a component gives keys of its own for its pages and reads them with the
+exports of `MapRoutes.js`, `rowsOf` and `firstRoute`. Mantle's `mantle.record.RecordRouteServices` does so for a record of a
+household, with keys that begin `page.`.
+
 ## Geo data
 
 No detailed geographic data ships with MR Moqui. Postal codes, counties and cities with their points are imported, when
