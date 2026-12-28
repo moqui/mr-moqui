@@ -1911,9 +1911,10 @@ pub(crate) fn only_ends(entity_name: &str, changes: &[moqui_entity::hooks::Field
 /// - who holds what: groups and their members and permissions, permissions, capability bundles, artifact groups,
 ///   grants and filters, entity filters, the terminal's OS accounts, and the sign-in providers and their role maps;
 /// - who is let in: chat invite and call links, the applications' invitations of staff and of outside contacts and the
-///   contacts' grants, a terminal session's, a calendar's and a contact book's shares, an edge node's and a managed
-///   instance's pairing, and the leave for an outside pipeline run. An update that only ends an invitation, a link, a
-///   share or a grant goes, and one that moves a share to the trash or back with its file ([`only_ends`]);
+///   contacts' grants, a household's people and what each may do there, a terminal session's, a calendar's and a contact
+///   book's shares, an edge node's and a managed instance's pairing, and the leave for an outside pipeline run. An update
+///   that only ends an invitation, a link, a share or a grant goes, and one that moves a share to the trash or back with
+///   its file ([`only_ends`]);
 /// - the keyring and sealed values, and a vault's members, machine access and keys;
 /// - work that runs later as its user: service jobs, their parameters and users, the tx rules' outbox, a scheduled chat
 ///   message (refused, so none starts a run unmarked) (the framework's own queueing writes the job rows with the mark
@@ -1981,6 +1982,10 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "UserInvitation",
     "UserInvitationGroup",
     "PublicSiteInvitation",
+    // a household's people, their apps and what each may do there (mr-mantle's)
+    "HouseholdMember",
+    "HouseholdMemberApp",
+    "OrganizationPermission",
     "ExternalAccessContact",
     // a terminal session, a calendar and a contact book shared (mr-mantle's the last two), and the pairing of an edge
     // node and of a managed instance
