@@ -61,6 +61,7 @@ pub(super) static USER: HostClass = HostClass {
         method!("ec.user", "endVisit", [Text], None, end_visit),
         method!("ec.user", "hasPermission", [Value], None, has_permission),
         method!("ec.user", "isInGroup", [Value], None, is_in_group),
+        method!("ec.user", "isOutsideAccount", [], None, is_outside_account),
         method!("ec.user", "heldBeyond", [Text], None, held_beyond),
         method!("ec.user", "operatorUid", [], None, leaf, operator_uid),
         method!("ec.user", "isPermissionWithheld", [Text], None, is_permission_withheld),
@@ -593,6 +594,11 @@ fn is_in_group(call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::user::is_in_group(&group)
         .map(Ret::from)
         .map_err(|err| user_error(&err))
+}
+
+/// [`crate::user::is_outside_account`] for the session's user. False with no user.
+fn is_outside_account(_call: &mut Call<'_>) -> Result<Ret, HostError> {
+    Ok(Ret::from(crate::user::current_user_outside()))
 }
 
 /// `user::withhold::permission_withheld` for the session's user: whether they turned the permission off for agents in
