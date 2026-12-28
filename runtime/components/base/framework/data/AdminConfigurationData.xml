@@ -750,6 +750,12 @@ along with this software (see the LICENSE.md file). If not, see
             description="Each feature bound to a model on the built-in engine has its model in a catalog and downloaded"
             healthGroupEnumId="AdmHgBusiness" scopeEnumId="AdmScInstance" serviceName="org.moqui.agent.AgentAdminServices.check#LocalModelReadiness"
             requiredPermission="ADMIN_OVERVIEW_VIEW" fixRoute="llmModels" sequenceNum="146"/>
+    <!-- Search by meaning while there is a guarded account (docs/ai/Guarded-Accounts.md): its documents go to no embedding model
+        outside this server, so with none of its own they wait -->
+    <moqui.server.ReadinessProvider providerKey="admin.guardedEmbedding" version="1" ownerApp="System" title="Search by meaning"
+            description="With semantic search on and a guarded account open, an embedding model of this server's own reads the documents"
+            healthGroupEnumId="AdmHgBusiness" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.ReadinessServices.check#InstanceSetup"
+            requiredPermission="ADMIN_OVERVIEW_VIEW" fixRoute="llmModels" sequenceNum="148"/>
     <!-- The media helper (plans/archive/Media.md §2.3), org.moqui.media.MediaServices.check#MediaReadiness
         (crates/moqui-host/src/media/services.rs), which checks ADMIN_OVERVIEW_VIEW itself: a warning when media@enabled
         is on and no media helper answers (not installed, or one without the media subcommand) -->

@@ -686,3 +686,37 @@ feature("the mails of a second factor's recovery are checked: a From address and
         }
     }
 })
+
+feature("documents that wait for an embedding model of the server's own, while there is a guarded account, are a warning", {
+    when() {
+        const check = enabled =>
+            withConf("search-facade/semantic@enabled", enabled, () =>
+                as(users.reader, () => call(CHECK, {providerKey: "admin.guardedEmbedding"}))
+            ).checks[0]
+        const account = "SPEC_RD_GUARDED"
+        const group = {userGroupId: account}
+        const before = check("true")
+        make("moqui.security.UserAccount", {userId: account, username: "spec.rd.guarded"})
+        make("moqui.security.UserGroup", {...group, description: "Spec readiness, guarded"})
+        make("moqui.security.UserGroupPermission", {...group, userGroupPermissionId: account, userPermissionId: "GUARDED_ACCOUNT", fromDate: 0})
+        make("moqui.security.UserGroupMember", {...group, userGroupMemberId: account, userId: account, fromDate: 0})
+        const open = check("true")
+        const off = check("false")
+        call("update#moqui.security.UserAccount", {userId: account, disabled: "Y"})
+        const closed = check("true")
+        call("delete#moqui.security.UserGroupMember", {userGroupMemberId: account})
+        call("delete#moqui.security.UserGroupPermission", {userGroupPermissionId: account})
+        call("delete#moqui.security.UserGroup", group)
+        call("delete#moqui.security.UserAccount", {userId: account})
+        return {before, open, off, closed, embedder: ec.search.hasEmbedder()}
+    },
+    then({before, open, off, closed, embedder}) {
+        embedder == false
+        before.state == "ready"
+        open.state == "warning"
+        open.reasonCode == "GUARDED_EMBEDDING_WAITS"
+        off.state == "ready" && off.message.startsWith("Off")
+        // closed for good, not locked for a while
+        closed.state == "ready"
+    }
+})

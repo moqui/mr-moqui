@@ -2,7 +2,7 @@
 
 An account that others look after, such as a child's, can be kept from every language, speech and image model. The framework
 permission `GUARDED_ACCOUNT` marks it. The framework grants it to no group: an application grants it to its group of such
-accounts. It restricts, so no session, key or Assist setting withholds it (`NEVER_WITHHELD` in
+accounts (IronStone HOME: `HOME_CHILDREN`). It restricts, so no session, key or Assist setting withholds it (`NEVER_WITHHELD` in
 `crates/moqui-core/src/user/withhold.rs`), and it counts from the next question after it is granted.
 
 It is not `EXTERNAL_USER`: its holder is one of the organization's own people and sees others' presence, record rooms and
@@ -50,7 +50,8 @@ a search's query, the skills, `ec.llm.embed` or the gateway. This holds for the 
 A model on the built-in engine or on an endpoint the conf marks `local` goes on. Without one, searches go by words, documents and
 rows wait to be embedded, and none of them is marked failed; once the last such account is closed the waiting ones are embedded.
 An account locked for a while after failed sign-ins is still open. A server that has guarded accounts should bind `embed` to a
-[built-in model](Built-In-Models.md).
+[built-in model](Built-In-Models.md). While semantic search is on and there is none, the System home and `get#Readiness` say so
+(the check `admin.guardedEmbedding`).
 
 ## What it does not cover
 
