@@ -22,8 +22,11 @@ else
 fi
 
 compiler=$(ls "$jars"/kotlin-compiler-embeddable-*.jar | head -n 1)
-stdlib=$(ls "$jars"/kotlin-stdlib-*.jar | head -n 1)
+stdlib=$(ls "$jars"/kotlin-stdlib-*.jar 2>/dev/null | head -n 1 || true)
 json_jar=$(ls "$jars"/json-*.jar 2>/dev/null | head -n 1 || find "${XDG_CACHE_HOME:-$HOME/.cache}" "$HOME/.gradle" -name 'json-*.jar' 2>/dev/null | head -n 1)
+for needed in "$stdlib" "$json_jar"; do
+    [ -f "$needed" ] || { echo "KOTLIN_JARS needs kotlin-stdlib-*.jar and json-*.jar (org.json:json) beside the compiler" >&2; exit 2; }
+done
 kotlin_cp="$compiler:$stdlib"
 for extra in kotlin-script-runtime kotlin-reflect kotlin-daemon-embeddable trove4j annotations kotlinx-coroutines-core-jvm; do
     match=$(ls "$jars"/${extra}-*.jar 2>/dev/null | head -n 1 || true)

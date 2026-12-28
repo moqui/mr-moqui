@@ -208,6 +208,11 @@ js_verify_js() {
         info "App gate tests" >&2
         node --test "$ROOT/scripts/gate/gate.test.mjs" || status=1
     fi
+    # what the pages and the apps' bridge measure and answer, and the model gateway's script, each on stand-ins: they need
+    # Node alone
+    info "Browser attempts, bridge sign-in and model gateway tests" >&2
+    node --test "$ROOT/scripts/tests/browser-attempts.test.cjs" "$ROOT/crates/moqui-mobile/test/bridge-signin.test.mjs" || status=1
+    node "$ROOT/runtime/components/base/framework/test/llm/model-gateway-integration.test.mjs" || status=1
     lines=$(js_selected "$@") || return 1
     while IFS= read -r line; do
         [ -n "$line" ] || continue
