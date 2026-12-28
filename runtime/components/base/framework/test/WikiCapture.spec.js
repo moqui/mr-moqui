@@ -182,7 +182,8 @@ const filesOf = wikiPageId =>
 feature("a document becomes a page with its pictures as files, cleaned, under a name of its own; who may not add it is told before it is read", {
     when() {
         const PLAN = `# The plan\n\n![a dot](data:image/png;base64,${PNG}) and <img src=x onerror=alert(1)>\n\n` +
-            "<script>alert(2)</script>[go](javascript:alert(3)) [on](https://example.com/)\n"
+            "<script>alert(2)</script>[go](javascript:alert(3)) [on](https://example.com/)\n\n" +
+            "<div>\n<mtext onclick=alert(4)>a</mtext>\n<a href=\"javascript&#58alert(5)\">b</a>\n</div>\n"
         const first = importPage("a/../Plan.md", PLAN, {parentPath: "Reading", keepOriginal: true})
         const second = importPage("Plan.md", PLAN, {parentPath: "Reading"})
         // the name of a file that means harm, and one that is the space's home page to update#WikiPage

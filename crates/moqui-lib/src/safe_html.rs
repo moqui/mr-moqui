@@ -19,7 +19,11 @@
 //! A text whose tree would take far more than its length is not parsed: it comes back as text ([`crate::html_bounds`]).
 
 use std::borrow::Cow;
+use std::cell::Cell;
+use std::collections::HashSet;
+use std::sync::OnceLock;
 
+use html5ever::tokenizer::{BufferQueue, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts};
 use pulldown_cmark::{Event, Options, Parser, Tag};
 
 /// `text` cleaned to the safe set: tags and attributes not on the list removed, script and style content gone with
@@ -70,7 +74,9 @@ pub fn clean_markdown(source: &str) -> String {
         if !holds_unsafe(&crate::markdown::to_html(&text)) {
             return text;
         }
-        match markdown_edits(&text, clean_raw_html) {
+        // a block whose last tag has no end holds nothing by itself: what the renderer writes after it ends the tag
+        let ended = |raw: &str, _| if ends(raw) { raw.to_string() } else { as_text(raw) };
+        match markdown_edits(&text, clean_raw_html).or_else(|| markdown_edits(&text, ended)) {
             Some(next) => text = next,
             // what is left is not raw HTML (a markdown image's `data:` source): the renderer's
             None => return text,
@@ -84,18 +90,74 @@ fn as_text(raw: &str) -> String {
     raw.replace('<', "&lt;")
 }
 
+/// Whether `raw` ends outside of a tag, a quoted value and a comment: a tag written after it is read as one.
+fn ends(raw: &str) -> bool {
+    struct Last(Cell<bool>);
+    impl TokenSink for Last {
+        type Handle = ();
+        fn process_token(&self, token: Token, _: u64) -> TokenSinkResult<()> {
+            match token {
+                Token::TagToken(tag) => self.0.set(&*tag.name == "hr" && tag.attrs.is_empty()),
+                Token::EOFToken | Token::ParseError(_) => {}
+                _ => self.0.set(false),
+            }
+            TokenSinkResult::Continue
+        }
+    }
+    let input = BufferQueue::default();
+    input.push_back(raw.into());
+    input.push_back("<hr>".into());
+    let tokenizer = Tokenizer::new(Last(Cell::new(false)), TokenizerOpts::default());
+    let _ = tokenizer.feed(&input);
+    tokenizer.end();
+    tokenizer.sink.0.get()
+}
+
 /// Whether `html` holds something the safe set takes out: it cleans to other HTML than a cleaner that keeps every
 /// tag, attribute and URL scheme in it, which writes the same HTML ammonia's parser and serializer make. A tag name
-/// longer than any there is counts as such a thing ([`tag_names`]), and so does a text that takes too long to write
-/// ([`writes`]).
+/// longer than any there is counts as such a thing ([`tag_names`]), and so does a tag both cleaners lose
+/// ([`has_lost_tag`]) and a text that takes too long to write ([`writes`]).
 pub fn holds_unsafe(html: &str) -> bool {
     if !writes(html) {
         return true;
     }
     match parsed_text(html) {
         Cow::Owned(_) => true,
+        Cow::Borrowed(html) if has_lost_tag(html) => true,
         Cow::Borrowed(html) => keep_all(html).is_none_or(|kept| cleaner().clean(html).to_string() != kept),
     }
+}
+
+/// Whether `html` has a tag with an event handler, or one that is not on the safe set's list. Most show in what the two
+/// cleaners of [`holds_unsafe`] write, but some are lost in both: a `<body>`, whose attributes a browser gives to the page's
+/// own, and an element such as `<mtext>` outside of its `<math>`, with all that is in it, which a browser makes an unknown
+/// element. The tags of a page around its text do nothing without attributes, and stay.
+fn has_lost_tag(html: &str) -> bool {
+    static TAGS: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    struct Lost(Cell<bool>);
+    impl TokenSink for Lost {
+        type Handle = ();
+        fn process_token(&self, token: Token, _: u64) -> TokenSinkResult<()> {
+            if let Token::TagToken(tag) = token {
+                let is_kept = if matches!(&*tag.name, "html" | "head" | "body") {
+                    tag.attrs.is_empty()
+                } else {
+                    TAGS.get_or_init(|| cleaner().clone_tags()).contains(&*tag.name)
+                        && !tag.attrs.iter().any(|attr| attr.name.local.starts_with("on"))
+                };
+                if tag.kind == TagKind::StartTag && !is_kept {
+                    self.0.set(true);
+                }
+            }
+            TokenSinkResult::Continue
+        }
+    }
+    let input = BufferQueue::default();
+    input.push_back(html.into());
+    let tokenizer = Tokenizer::new(Lost(Cell::new(false)), TokenizerOpts::default());
+    let _ = tokenizer.feed(&input);
+    tokenizer.end();
+    tokenizer.sink.0.get()
 }
 
 /// How far html5ever's serializer may search in one text, in bytes: about a third of a second.
@@ -136,14 +198,14 @@ fn keep_all(html: &str) -> Option<String> {
     tags.extend(["tbody".to_string(), "colgroup".to_string()]);
     let schemes = url_schemes(html);
     const PREFIXES: &str = "!#$%&()*+,-.0123456789:;<?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
-    let prefixes: std::collections::HashSet<&str> = PREFIXES
+    let prefixes: HashSet<&str> = PREFIXES
         .char_indices()
         .map(|(at, ch)| &PREFIXES[at..at + ch.len_utf8()])
         .collect();
     let mut builder = ammonia::Builder::empty();
     builder
         .tags(tags.iter().map(String::as_str).collect())
-        .clean_content_tags(std::collections::HashSet::new())
+        .clean_content_tags(HashSet::new())
         .generic_attribute_prefixes(prefixes)
         .url_schemes(schemes.iter().map(String::as_str).collect())
         .url_relative(ammonia::UrlRelative::PassThrough)
@@ -156,35 +218,33 @@ fn keep_all(html: &str) -> Option<String> {
 const MAX_TAG_NAME: usize = 100;
 
 /// The element names of the tags in `html`, lower case: each `<` or `</` with a letter after it, to the next
-/// space, `/` or `>`, as the HTML tokenizer reads a tag name. None when one is longer than [`MAX_TAG_NAME`]: in a text
-/// of `<a<a<a` each `<` begins a name that goes to the end.
-fn tag_names(html: &str) -> Option<std::collections::HashSet<String>> {
-    let mut names = std::collections::HashSet::new();
+/// space, `/` or `>`, as the HTML tokenizer reads a tag name: only ASCII white space ends one, and a NUL in it becomes
+/// U+FFFD. None when one is longer than [`MAX_TAG_NAME`]: in a text of `<a<a<a` each `<` begins a name that goes to the
+/// end.
+fn tag_names(html: &str) -> Option<HashSet<String>> {
+    let mut names = HashSet::new();
     for (at, _) in html.match_indices('<') {
         let rest = &html[at + 1..];
         let rest = rest.strip_prefix('/').unwrap_or(rest);
         if !rest.starts_with(|ch: char| ch.is_ascii_alphabetic()) {
             continue;
         }
-        let name: String = rest
-            .chars()
-            .take_while(|ch| !ch.is_whitespace() && *ch != '/' && *ch != '>')
-            .take(MAX_TAG_NAME + 1)
-            .collect::<String>()
-            .to_ascii_lowercase();
-        if name.chars().count() > MAX_TAG_NAME {
-            return None;
-        }
-        names.insert(name);
+        let mut chars = rest.char_indices().take(MAX_TAG_NAME + 1);
+        let end = match chars.find(|(_, ch)| matches!(ch, '\t' | '\n' | '\x0c' | '\r' | ' ' | '/' | '>')) {
+            Some((end, _)) => end,
+            None if rest.chars().nth(MAX_TAG_NAME).is_some() => return None,
+            None => rest.len(),
+        };
+        names.insert(rest[..end].to_ascii_lowercase().replace('\0', "\u{fffd}"));
     }
     Some(names)
 }
 
 /// Every word before a `:` in `html`, lower case, also with character references and the tabs and line ends a
 /// browser takes out of a URL first, so each scheme a URL of it may have is there.
-fn url_schemes(html: &str) -> std::collections::HashSet<String> {
+fn url_schemes(html: &str) -> HashSet<String> {
     let decoded = decode_references(html).replace(['\t', '\n', '\r'], "");
-    let mut schemes = std::collections::HashSet::new();
+    let mut schemes = HashSet::new();
     for text in [html, decoded.as_str()] {
         let bytes = text.as_bytes();
         for (at, _) in text.match_indices(':') {
@@ -200,42 +260,46 @@ fn url_schemes(html: &str) -> std::collections::HashSet<String> {
     schemes
 }
 
-/// `text` with numeric character references (`&#58;`, `&#x3a;`) and `&colon;`, `&Tab;` and `&NewLine;` decoded.
+/// `text` with numeric character references (`&#58;`, `&#x3a;`) and `&colon;`, `&Tab;` and `&NewLine;` decoded, as the
+/// HTML tokenizer does: a number has any count of digits, and needs no `;` after it.
 fn decode_references(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        // looked for no further than a reference that is decoded here goes: a text may have a million `&` and no `;`
-        let end = rest.bytes().take(13).position(|byte| byte == b';');
-        let decoded = end.and_then(|end| {
-            let name = &rest[1..end];
-            match name {
-                "colon" => Some(':'),
-                "Tab" => Some('\t'),
-                "NewLine" => Some('\n'),
-                _ => name
-                    .strip_prefix("#x")
-                    .or_else(|| name.strip_prefix("#X"))
-                    .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-                    .or_else(|| name.strip_prefix('#').and_then(|dec| dec.parse().ok()))
-                    .and_then(char::from_u32),
-            }
-        });
-        match (decoded, end) {
-            (Some(ch), Some(end)) => {
+        rest = &rest[at + 1..];
+        let named = [("colon;", ':'), ("Tab;", '\t'), ("NewLine;", '\n')]
+            .into_iter()
+            .find_map(|(name, ch)| Some((ch, rest.strip_prefix(name)?)));
+        match named.or_else(|| numeric_reference(rest)) {
+            Some((ch, after)) => {
                 out.push(ch);
-                rest = &rest[end + 1..];
+                rest = after;
             }
-            _ => {
-                out.push('&');
-                rest = &rest[1..];
-            }
+            None => out.push('&'),
         }
     }
     out.push_str(rest);
     out
+}
+
+/// The character of a numeric reference whose `&` is before `text`, and what follows it.
+fn numeric_reference(text: &str) -> Option<(char, &str)> {
+    let digits = text.strip_prefix('#')?;
+    let (digits, radix) = digits
+        .strip_prefix(['x', 'X'])
+        .map_or((digits, 10), |digits| (digits, 16));
+    let after = digits.trim_start_matches(|ch: char| ch.is_digit(radix));
+    let number = &digits[..digits.len() - after.len()];
+    if number.is_empty() {
+        return None;
+    }
+    // one too large for a character is one the tokenizer replaces
+    let ch = u32::from_str_radix(number, radix).ok().and_then(char::from_u32);
+    Some((
+        ch.unwrap_or(char::REPLACEMENT_CHARACTER),
+        after.strip_prefix(';').unwrap_or(after),
+    ))
 }
 
 /// `source` with each raw HTML range replaced by `edit(raw, inline)`, or None when no replacement changes anything.
@@ -351,12 +415,12 @@ fn clean_raw_html(raw: &str, inline: bool) -> String {
 /// `hljs-keyword`, [`code_class`]), what markdown writes for a fenced block, so a wiki page keeps them when it is
 /// cleaned; any other class (a layout class of the page's own CSS) is taken out, and `style` and `id` stay out.
 fn cleaner() -> &'static ammonia::Builder<'static> {
-    static CLEANER: std::sync::OnceLock<ammonia::Builder<'static>> = std::sync::OnceLock::new();
+    static CLEANER: OnceLock<ammonia::Builder<'static>> = OnceLock::new();
     CLEANER.get_or_init(|| safe_builder(false))
 }
 
 fn app_cleaner() -> &'static ammonia::Builder<'static> {
-    static CLEANER: std::sync::OnceLock<ammonia::Builder<'static>> = std::sync::OnceLock::new();
+    static CLEANER: OnceLock<ammonia::Builder<'static>> = OnceLock::new();
     CLEANER.get_or_init(|| safe_builder(true))
 }
 
@@ -430,7 +494,7 @@ pub fn chat_image_src(src: &str) -> bool {
 }
 
 fn chat_cleaner() -> &'static ammonia::Builder<'static> {
-    static CLEANER: std::sync::OnceLock<ammonia::Builder<'static>> = std::sync::OnceLock::new();
+    static CLEANER: OnceLock<ammonia::Builder<'static>> = OnceLock::new();
     CLEANER.get_or_init(|| {
         let mut builder = ammonia::Builder::default();
         builder.add_tag_attributes("span", &["data-mention-id", "data-record-entity", "data-record-id"]);
@@ -554,6 +618,51 @@ mod tests {
         assert!(!encoded.contains("href"), "{encoded}");
     }
 
+    /// What the cleaners compared do not show, and a browser runs: a name goes on over white space that is not ASCII, a
+    /// reference needs no `;`, a tag left open at the end of a block goes on in the next one, the page's own `body` takes
+    /// the attributes of one in the text, and `mtext` with no `math` around it is an element like any.
+    #[test]
+    fn what_a_browser_reads_in_markdown_is_what_is_cleaned() {
+        for (source, cleaned) in [
+            ("<div>\n<a\u{3000}b onclick=x()>a</a>\n</div>\n", "<div>\na\n</div>\n"),
+            ("<div>\n<a\u{b}b onclick=x()>a</a>\n</div>\n", "<div>\na\n</div>\n"),
+            ("<div>\n<a\0 onclick=x()>a</a>\n</div>\n", "<div>\na\n</div>\n"),
+            ("a <body onclick=x()> b\n", "a  b\n"),
+            ("<div>\n<HTML/onclick=x()>\n</div>\n", "<div>\n\n</div>\n"),
+            ("a <mtext onclick=x()>b</mtext>\n", "a b</mtext>\n"),
+            ("a <mtext><script>b</script></mtext>\n", "a b</script></mtext>\n"),
+            ("<div>\n<a onclick=x()\n\nb\n", "&lt;div>\n&lt;a onclick=x()\n\nb\n"),
+            (
+                "<div>\n<a title='\n\nb ' onclick=x()\n",
+                "&lt;div>\n&lt;a title='\n\nb ' onclick=x()\n",
+            ),
+            (
+                "a <a href=\"javascript&#58x()\">b</a>\n",
+                "a <a rel=\"noopener noreferrer\">b</a>\n",
+            ),
+            (
+                "a <a href=\"java&#115cript:x()\">b</a>\n",
+                "a <a rel=\"noopener noreferrer\">b</a>\n",
+            ),
+            (
+                "a <a href=\"javascript&#x0000000000003a;x()\">b</a>\n",
+                "a <a rel=\"noopener noreferrer\">b</a>\n",
+            ),
+        ] {
+            assert_eq!(clean_markdown(source), cleaned, "{source:?}");
+        }
+        for kept in [
+            "<html>\n<body>\n<p>x</p>\n</body>\n</html>\n",
+            "x <a href=\"/a?b=1&#38;c&copy=2\">a</a>\n",
+        ] {
+            assert_eq!(clean_markdown(kept), kept);
+        }
+        assert_eq!(
+            decode_references("a&#x3A;b&#058c&colon;&#;&#x;&amp;#58;&#99999999999;&"),
+            "a:b:c:&#;&#x;&amp;#58;\u{fffd}&"
+        );
+    }
+
     /// The HTML the safe set keeps is kept as written: a block split by markdown, a table, a link (which the cleaner
     /// would give a `rel`), table cells inline, a line break.
     #[test]
@@ -588,10 +697,7 @@ mod tests {
         let names = format!("<p>\n{}", "<a".repeat(500_000));
         assert!(!holds_unsafe(&crate::markdown::to_html(&clean_markdown(&names))));
         assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
-        // the longest reference that is decoded, and one longer
-        assert_eq!(
-            decode_references("a&#x00000003a;b&#x000000003a;&colon;&"),
-            "a:b&#x000000003a;:&"
-        );
+        let digits = "&#0".repeat(300_000);
+        assert_eq!(decode_references(&digits).chars().count(), 300_000);
     }
 }
