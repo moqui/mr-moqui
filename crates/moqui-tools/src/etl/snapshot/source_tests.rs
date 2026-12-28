@@ -25,6 +25,7 @@ use super::*;
 pub struct MemorySource {
     pub data: Vec<(Table, Vec<ValueMap>)>,
     verified: BTreeSet<Table>,
+    zones: Zones,
 }
 
 fn compare(row: &ValueMap, table: &Table, key: &[Value]) -> Result<Ordering, Error> {
@@ -46,7 +47,14 @@ impl MemorySource {
         Self {
             data,
             verified: BTreeSet::new(),
+            zones: Zones::default(),
         }
+    }
+
+    /// The same rows, read in this zone.
+    pub fn in_zone(mut self, zone: &str) -> Self {
+        self.zones.database = jiff::tz::TimeZone::get(zone).unwrap();
+        self
     }
 
     fn rows(&self, table: &Table) -> Result<&[ValueMap], Error> {
@@ -145,6 +153,9 @@ impl SnapshotSource for MemorySource {
     }
     fn count(&mut self, table: &Table) -> Result<i64, Error> {
         Ok(self.rows(table)?.len() as i64)
+    }
+    fn zones(&self) -> Zones {
+        self.zones.clone()
     }
 }
 
