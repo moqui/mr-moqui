@@ -28,7 +28,8 @@
  * The desktop client's main window (its shell, plans/archive/Mobile-Desktop.md §4) shows the comms app's Call and Dialer screens
  * with these components, precompiled (WebrootCall.render.js, loaded with this file), and owns the calls, with the crypto
  * device of the encrypted ones: an app window rings silently and opens a call it answers, joins, returns to or starts in
- * the main window (moquiDesktop.openInShell), and never ends the main window's call. While the server is out of reach
+ * the main window (moquiDesktop.openInShell), and never ends the main window's call. A call that a page takes part in
+ * through its own screen's transitions (join's through) is that page's, in an app window too. While the server is out of reach
  * (moqui.connection, never on the web) a call says it needs a connection.
  *
  * Loaded after MoquiLib.js and before WebrootVue.qvt.js (qapps.xml), with WebrootCall.render.js, the render functions of
@@ -41,6 +42,8 @@
     const reactive = (obj) => (root.Vue && root.Vue.reactive ? root.Vue.reactive(obj) : obj);
     const t = (text) => moqui.t(text);
     const SETTINGS_KEY = "moqui.call.settings";
+    // the transitions of the calls that go by a screen's own (call.paths), for this tab: a reload keeps them
+    const PATHS_KEY = "moqui.call.paths", PATHS_MOST = 20;
     // the direct path: how long two pages that know each other try to connect peer to peer before the media server
     const DIRECT_WAIT_MS = 8000;
     const LAYERS = [
@@ -48,6 +51,9 @@
         { rid: "m", scaleResolutionDownBy: 2, maxBitrate: 500000 },
         { rid: "h", maxBitrate: 1500000 }
     ];
+
+    // what is received of a person's video, from nothing up, as the media server names it
+    const LAYER_RANK = ["none", "low", "mid", "high"];
 
     function readSettings() {
         try {
@@ -77,6 +83,13 @@
         phoneLandscape: false,
         error: "",
         muted: false,
+        // joined to listen (join's listenOnly): no microphone was asked for yet (addAudio)
+        listenOnly: false,
+        // how loud each person is heard here, 0 to 1, by call and leg (setVolume), until the call ended; a leg without one is
+        // heard in full
+        volumes: {},
+        // the calls of the chat rooms this page watches (watchRooms), by chatRoomId: {callSessionId or null, inCount}
+        roomCalls: {},
         // push-to-talk (settings.pushToTalk): the talk key or button held now, and the hint that the user speaks while
         // it is not
         talking: false,
@@ -84,7 +97,7 @@
         cameraOff: false,
         audioOnly: false,
         localStream: null,
-        // the other people's media: {legId: {legId, name, stream, connected, muted, cameraOff, hand}}
+        // the other people's media: {legId: {legId, name, stream, connected, muted, cameraOff, hand, handOrder}}
         remotes: {},
         quality: null,
         startedAt: 0,
@@ -95,7 +108,10 @@
         // the mobile app's native screen share: its screen leg (shareNative), while it lasts
         screenLegId: null,
         stage: {kind:null,callLegId:null,requests:[]}, stageRevision:-1, following:false,followDenied:false, inkStrokes:[], shareMode:"CsmAnyone", picking:false, capture:null,
+        // handOrder: the raised hands' numbers in the order they went up, the lowest first, as the media server gives them
+        // (0: down, or not told yet)
         hand: false,
+        handOrder: 0,
         participantsOpen: false,
         // a guest waiting in the lobby of a call link's meeting: {callSessionId, guestName}, for the dock
         lobbyNotice: null,
@@ -178,14 +194,39 @@
         direct: null,
         directOld: null,
         relayOnly: {},
+        // the transitions a call goes through when they are not the Comms app's (join's through), by callSessionId; kept
+        // for the tab, as a call the user is still in after a reload is resumed and left by them
+        paths: {},
 
-        // ---- the Comms app's call transitions ----
+        // ---- the call transitions: the Comms app's, or for one call those of the screen it was joined through ----
         appRoot() {
             const config = moqui.config || {};
             return (config.calls && config.calls.appRoot) || "/qapps/BasicComms";
         },
-        base() {
-            return "/apps" + call.appRoot().replace(/^\/qapps/, "") + "/Calls";
+        base(callSessionId) {
+            return (callSessionId && call.paths[callSessionId]) || "/apps" + call.appRoot().replace(/^\/qapps/, "") + "/Calls";
+        },
+        // A base path of transitions as a page gives it: a path of this server, since what is sent there carries the
+        // session's token. Null for none.
+        pathOf(through) {
+            if (through == null || through === "") return null;
+            const path = String(through).replace(/\/+$/, "");
+            if (!/^\/[\w.~%-][\w.~%\/-]*$/.test(path)) throw new Error("not a path of this server: " + through);
+            return path;
+        },
+        keepPath(callSessionId, path) {
+            if ((call.paths[callSessionId] || null) === path) return;
+            delete call.paths[callSessionId];
+            if (path) call.paths[callSessionId] = path;
+            const last = Object.fromEntries(Object.entries(call.paths).slice(-PATHS_MOST));
+            try { root.sessionStorage.setItem(moqui.scopedKey(PATHS_KEY), JSON.stringify(last)); } catch (e) { /* for this page only */ }
+        },
+        keptPaths() {
+            const paths = {};
+            try {
+                for (const [id, path] of Object.entries(JSON.parse(root.sessionStorage.getItem(moqui.scopedKey(PATHS_KEY))) || {})) paths[id] = call.pathOf(path);
+            } catch (e) { /* none, or not ours */ }
+            return paths;
         },
         callUrl(callSessionId) {
             return call.appRoot() + "/Calls/Call?callSessionId=" + encodeURIComponent(callSessionId);
@@ -219,14 +260,24 @@
         inAppWindow() {
             return call.canOpenInShell();
         },
-        // the call's screen in the main window, with the camera off when audio only was asked for
-        toShell(callSessionId, video) {
-            return call.openInShell(call.callUrl(callSessionId) + (video === false ? "&video=false" : "")).then(() => ({ reasonCode: "elsewhere", callSessionId }));
+        // whether a call is taken in the main window: from an app window, but for one that its page shows itself, through its
+        // own screen's transitions (options.through), which the main window has no screen for
+        takenInShell(options) {
+            return call.inAppWindow() && !(options && options.through);
         },
-        // a call this page has a leg in (a dial, a call started): its media here, or in the main window from an app window
+        // the call's screen in the main window, with the camera off when audio only was asked for, and with no device opened
+        // for one who joins to listen; a preview's stream goes off here
+        toShell(callSessionId, options) {
+            const { video, listenOnly, stream } = options || {};
+            call.stopStream(stream);
+            return call.openInShell(call.callUrl(callSessionId) + (listenOnly ? "&listenOnly=true" : video === false ? "&video=false" : ""))
+                .then(() => ({ reasonCode: "elsewhere", callSessionId }));
+        },
+        // a call this page has a leg in (a dial, a call started or moved here): its media here, or in the main window from an
+        // app window; one with transitions of its own (options.through) opens no call page, as the page that asks shows it
         take(callSessionId, legId, options) {
-            if (call.inAppWindow()) return call.toShell(callSessionId, options && options.video);
-            call.show(callSessionId);
+            if (call.takenInShell(options)) return call.toShell(callSessionId, options);
+            if (!(options && options.through)) call.show(callSessionId);
             return call.join(callSessionId, legId, options || {});
         },
         openInShell(path) {
@@ -237,8 +288,10 @@
                 return false;
             });
         },
-        request(name, params, method, quiet) {
-            return moqui.request(call.base() + "/" + name, { method: method || "POST", params: params || {} }).then((result) => {
+        // about the call its params name, through that call's transitions; through: other ones, for a call not joined yet
+        request(name, params, method, quiet, through) {
+            const about = params ? (typeof params.get === "function" ? params.get("callSessionId") : params.callSessionId) : null;
+            return moqui.request((call.pathOf(through) || call.base(about)) + "/" + name, { method: method || "POST", params: params || {} }).then((result) => {
                 const json = result.json || {};
                 if (json.errors && !quiet) {
                     if (moqui.notifyMessages) moqui.notifyMessages([], json.errors);
@@ -308,6 +361,10 @@
             if (view.kind === "phone" && view.status !== "ended" && !(view.callSessionId in state.contextOf)) call.loadContext(view.callSessionId);
             if (!ringingForMe && at >= 0) state.ringing.splice(at, 1);
             call.ring(state.ringing.length > 0);
+            if (view.status === "ended") {
+                call.keepPath(view.callSessionId, null);
+                delete state.volumes[view.callSessionId];
+            }
             // the direct path: the other page answered (say hello), or the call is no longer one of two (to the media server)
             if (state.current === view.callSessionId) call.directViewChanged(view);
             call.heldView(view);
@@ -352,7 +409,11 @@
             const client = vm.notificationClient;
             if (client) {
                 client.registerListener("chatUser:" + call.me, call.receive);
-                if (client.onState) client.onState((open) => { if (open && state.current) call.rejoin(); });
+                if (client.onState) client.onState((open) => {
+                    if (open && state.current) call.rejoin();
+                    // what was pushed while the socket was away is asked for
+                    if (open === "open") call.askRooms(Array.from(call.roomWatches.keys()));
+                });
             }
             call.listenForNetworkChanges();
             call.loadActive();
@@ -368,6 +429,12 @@
             let data = jsonObj ? jsonObj.message : null;
             if (typeof data === "string") {
                 try { data = JSON.parse(data); } catch (err) { data = null; }
+            }
+            if (data && (data.type === "roomCall" || data.kind === "roomCall")) return call.roomCallPush(data);
+            // the user's place in a watched room is another now (joined, left, taken out): what they may see is asked again
+            if (data && data.kind === "room" && call.roomWatches.has(data.chatRoomId)) {
+                if (data.action === "left") delete state.roomCalls[data.chatRoomId];
+                call.askRooms([data.chatRoomId]);
             }
             if (!data || data.kind !== "call") return;
             if (data.call) call.remember(data.call);
@@ -444,18 +511,20 @@
         },
         // a request that an encrypted call takes only with the browser's device: with it when the call is known to be one,
         // and again with it when the server says so (a call this page did not know yet)
-        requestWithDevice(name, params, encrypted, callSessionId) {
-            const withDevice = () => moqui.callKeys ? moqui.callKeys.prepare().then((device) => call.request(name, Object.assign({}, params, device)))
+        // options: as of the join that follows (through; the rest for the main window)
+        requestWithDevice(name, params, encrypted, callSessionId, options) {
+            const through = options && options.through;
+            const withDevice = () => moqui.callKeys ? moqui.callKeys.prepare().then((device) => call.request(name, Object.assign({}, params, device), "POST", false, through))
                 : Promise.reject({ reasonCode: "unsupportedClient" });
             // refused: why; in an app window of the desktop client (elsewhere), the call's screen in its main window
             const refused = (err) => {
                 if (err && err.reasonCode === "elsewhere" && callSessionId && call.canOpenInShell()) {
-                    return call.toShell(callSessionId).then((json) => Object.assign(json, { errors: err.message || null }));
+                    return call.toShell(callSessionId, options).then((json) => Object.assign(json, { errors: err.message || null }));
                 }
                 return call.e2eeRefused(callSessionId, err);
             };
             if (encrypted) return withDevice().catch(refused);
-            return call.request(name, params, "POST", true).then((json) => {
+            return call.request(name, params, "POST", true, through).then((json) => {
                 if (json.reasonCode === "unsupportedClient" || json.reasonCode === "noCryptoDevice") {
                     return withDevice().catch(refused);
                 }
@@ -463,14 +532,18 @@
                 return json;
             });
         },
-        startCall(params) {
+        // options (through, listenOnly, stream), as join takes them
+        startCall(params, options) {
             if (call.needsConnection()) return Promise.resolve({ reasonCode: "offline" });
+            const through = options && options.through;
             const encrypted = !!(params && params.requireE2ee);
             return call.requestWithDevice("startCall", Object.assign({ idempotencyKey: "c" + Date.now() + Math.random().toString(36).slice(2) }, params,
-                encrypted ? { requireE2ee: "true" } : {}), encrypted, null).then((json) => {
+                encrypted ? { requireE2ee: "true" } : {}), encrypted, null, options).then((json) => {
                 // its media here, or from an app window of the desktop client in the main window, which joins it with this leg
-                if (json.callSessionId && json.callLegId) return call.take(json.callSessionId, json.callLegId, { video: params.video !== false }).then(() => json);
-                if (json.reasonCode === "callActive" && json.callSessionId) call.show(json.callSessionId);
+                if (json.callSessionId && json.callLegId) {
+                    return call.take(json.callSessionId, json.callLegId, Object.assign({ video: !params || params.video !== false }, options)).then(() => json);
+                }
+                if (json.reasonCode === "callActive" && json.callSessionId && !through) call.show(json.callSessionId);
                 // a room whose calls are end-to-end encrypted, from an app window of the desktop client: the room in its main
                 // window, which holds the crypto device and makes the call
                 if (json.reasonCode === "elsewhere" && params && params.chatRoomId) {
@@ -479,15 +552,16 @@
                 return json;
             });
         },
-        answer(callSessionId, video) {
+        // options: listenOnly, as join takes it
+        answer(callSessionId, video, options) {
             if (call.needsConnection()) return Promise.resolve({ reasonCode: "offline" });
             const view = state.calls[callSessionId];
             // an app window of the desktop client: the call is answered in its main window's Calls (no answer here)
-            if (call.inAppWindow()) return call.toShell(callSessionId, video);
+            if (call.inAppWindow()) return call.toShell(callSessionId, Object.assign({ video }, options));
             return call.requestWithDevice("answerCall", { callSessionId }, !!(view && view.e2ee), callSessionId).then((json) => {
                 if (!json.callLegId) return json;
                 call.show(callSessionId);
-                return call.join(callSessionId, json.callLegId, { video: video !== false }).then(() => json);
+                return call.join(callSessionId, json.callLegId, Object.assign({ video: video !== false }, options)).then(() => json);
             });
         },
         decline(callSessionId) {
@@ -496,9 +570,9 @@
         },
         joinCall(callSessionId, options) {
             if (call.needsConnection()) return Promise.resolve({ reasonCode: "offline" });
-            if (call.inAppWindow()) return call.toShell(callSessionId, options && options.video);
+            if (call.takenInShell(options)) return call.toShell(callSessionId, options);
             const view = state.calls[callSessionId];
-            return call.requestWithDevice("joinCall", { callSessionId }, !!(view && view.e2ee), callSessionId).then((json) => {
+            return call.requestWithDevice("joinCall", { callSessionId }, !!(view && view.e2ee), callSessionId, options).then((json) => {
                 if (json.callLegId) return call.join(callSessionId, json.callLegId, options || {}).then(() => json);
                 return json;
             });
@@ -523,7 +597,8 @@
                     .then(ok => { if (ok) call.open(callSessionId,true); });
                 return;
             }
-            if (call.inAppWindow()) { call.toShell(callSessionId); return; }
+            // the main window's, but for a call this page is in
+            if (call.inAppWindow() && state.current !== callSessionId) { call.toShell(callSessionId); return; }
             if (state.panel === callSessionId) state.panel = null;
             if (call.vm && call.vm.setUrl) call.vm.setUrl(call.callUrl(callSessionId));
         },
@@ -535,7 +610,8 @@
             return (root.innerWidth || 0) >= 1024;
         },
         show(callSessionId) {
-            if (call.inAppWindow()) { call.toShell(callSessionId); return; }
+            // the main window's, but for a call this page is in
+            if (call.inAppWindow() && state.current !== callSessionId) { call.toShell(callSessionId); return; }
             const vm = call.vm || {};
             const list = vm.currentPathList || [];
             const onScreen = list[list.length - 1] === "Call" && String((vm.currentParameters || {}).callSessionId || "") === callSessionId;
@@ -563,22 +639,67 @@
             const stream = state.localStream;
             return !!(stream && stream.getVideoTracks().some((track) => track.readyState !== "ended"));
         },
+        hasAudio() {
+            const stream = state.localStream;
+            return !!(stream && stream.getAudioTracks().some((track) => track.readyState !== "ended"));
+        },
+        // A microphone or camera turned on in the call: asked for, and put into the same connection once an offer that is out
+        // (the join's) is answered. A second press while the browser asks is the first one's; what comes after its call is
+        // over, or beside one that is there by then, goes off. put(track) sends it; refused: what is said without it.
+        asking: {},
+        openDevice(kind, put, refused) {
+            const media = root.navigator.mediaDevices;
+            const id = state.current;
+            if (call.asking[kind] && call.asking[kind].id === id) return call.asking[kind].promise;
+            const asking = (call.asking[kind] = { id });
+            const settled = async (left) => (left && state.current === id && (!call.pc || call.pendingOffer)
+                ? new Promise((resolve) => setTimeout(resolve, 50)).then(() => settled(left - 1)) : null);
+            asking.promise = media.getUserMedia({ [kind]: call.constraints(kind === "video")[kind] }).then((stream) => settled(200).then(() => {
+                const track = stream.getTracks()[0];
+                if (!track || !call.pc || call.asking[kind] !== asking || state.current !== id || (kind === "video" ? call.hasVideo() : call.hasAudio())) {
+                    return call.stopStream(stream);
+                }
+                return put(track, id);
+            }), () => {
+                if (state.current === id) state.error = refused;
+                return false;
+            }).finally(() => { if (call.asking[kind] === asking) delete call.asking[kind]; });
+            return asking.promise;
+        },
+        // The microphone of whoever joined to listen (join's listenOnly), asked for now and on; one there already is
+        // unmuted. False when there is none, or the user does not let the page have it.
+        addAudio() {
+            const media = root.navigator && root.navigator.mediaDevices;
+            if (!state.current || !media || !media.getUserMedia) return Promise.resolve(false);
+            if (call.hasAudio()) {
+                if (state.muted) call.toggleMute();
+                return Promise.resolve(true);
+            }
+            return call.openDevice("audio", (track, id) => {
+                call.setTracks([track].concat(state.localStream ? state.localStream.getVideoTracks() : []));
+                const tx = call.pc.addTransceiver(track, { direction: "sendonly", streams: [state.localStream] });
+                call.audioCodecs(tx, id);
+                if (call.keysOn(id)) moqui.callKeys.attachSender(tx.sender, "audio");
+                Object.assign(state, { listenOnly: false, muted: false, error: "" });
+                call.applyMic();
+                call.listDevices();
+                call.sendMute();
+                return call.renegotiate("microphone", tx);
+            }, t("The microphone could not be opened: check that this site may use it."));
+        },
         // the page's stream with its tracks now (a new object, so the self view shows the change)
         setTracks(tracks) {
             state.localStream = tracks.length && root.MediaStream ? new root.MediaStream(tracks) : null;
         },
         addVideo() {
             const media = root.navigator && root.navigator.mediaDevices;
-            const pc = call.pc;
-            if (!pc || !state.current || !media || !media.getUserMedia) return Promise.resolve(false);
+            // a join with devices of its own opens the camera itself; one to listen waits for its connection
+            if (!state.current || (!call.pc && !state.listenOnly) || !media || !media.getUserMedia) return Promise.resolve(false);
             if (call.hasVideo()) {
                 if (state.cameraOff) call.toggleCamera();
                 return Promise.resolve(true);
             }
-            const id = state.current;
-            return media.getUserMedia({ video: call.constraints(true).video }).then((stream) => {
-                const track = stream.getVideoTracks()[0];
-                if (!track || pc !== call.pc || state.current !== id) { stream.getTracks().forEach((tr) => tr.stop()); return false; }
+            return call.openDevice("video", (track, id) => {
                 const audio = state.localStream ? state.localStream.getAudioTracks() : [];
                 call.setTracks(audio.concat([track]));
                 const reuse = call.cameraTx && call.cameraTx.currentDirection !== "stopped" ? call.cameraTx : null;
@@ -586,7 +707,7 @@
                     reuse.direction = "sendonly";
                     reuse.sender.replaceTrack(track);
                 } else {
-                    call.cameraTx = pc.addTransceiver(track, call.direct ? { direction: "sendonly", streams: [state.localStream] }
+                    call.cameraTx = call.pc.addTransceiver(track, call.direct ? { direction: "sendonly", streams: [state.localStream] }
                         : { direction: "sendonly", streams: [state.localStream], sendEncodings: LAYERS });
                     if (call.keysOn(id)) moqui.callKeys.attachSender(call.cameraTx.sender, "video");
                 }
@@ -594,10 +715,7 @@
                 call.listDevices();
                 call.sendMute();
                 return call.renegotiate("camera", call.cameraTx);
-            }, () => {
-                state.error = t("The camera could not be opened: check that this site may use it.");
-                return false;
-            });
+            }, t("The camera could not be opened: check that this site may use it."));
         },
         dropVideo() {
             const stream = state.localStream;
@@ -655,9 +773,10 @@
             if (!hold && state.held && state.held.callSessionId === callSessionId) return call.resume();
             return Promise.resolve(null);
         },
-        // Telecom's mute (a car, a watch, a headset's button): the page's microphone follows
+        // Telecom's mute (a car, a watch, a headset's button): the page's microphone follows. It opens none: Telecom tells
+        // its state by itself too, and whoever joined to listen turned nothing on.
         setHostMute(muted) {
-            if (!state.current || !!state.muted === !!muted) return;
+            if (!state.current || state.listenOnly || !!state.muted === !!muted) return;
             call.toggleMute();
         },
         // The other side's video came or went: a prompt, not a new call. "on": they turned theirs on and this page sends
@@ -768,14 +887,13 @@
         // call goes to the media server (toRelay).
         moveHere(callSessionId, options) {
             if (call.needsConnection()) return Promise.resolve({ reasonCode: "offline" });
-            if (call.inAppWindow()) return call.toShell(callSessionId);
+            if (call.takenInShell(options)) return call.toShell(callSessionId, options);
             const view = state.calls[callSessionId];
             const video = options && options.video != null ? options.video : !!(view && view.video);
             state.movedAway = null;
-            return call.requestWithDevice("moveCall", { callSessionId }, !!(view && view.e2ee), callSessionId).then((json) => {
+            return call.requestWithDevice("moveCall", { callSessionId }, !!(view && view.e2ee), callSessionId, options).then((json) => {
                 if (!json.callLegId) return json;
-                call.show(callSessionId);
-                return call.join(callSessionId, json.callLegId, { video, stream: options && options.stream }).then(() => json);
+                return call.take(callSessionId, json.callLegId, Object.assign({}, options, { video })).then(() => json);
             });
         },
         // the push that this page's leg moved: its media stops (the server closed the leg; nothing to leave)
@@ -819,6 +937,7 @@
         },
         holdNow(id, legId) {
             const video = call.hasVideo() && !state.cameraOff;
+            const { listenOnly, muted } = state;
             const view = state.calls[id];
             const name = view ? (view.participants || []).filter((p) => p.userId !== call.me).map((p) => p.displayName).join(", ") : "";
             const failed = () => {
@@ -829,13 +948,13 @@
                 if (json.reasonCode || json.errors || state.current !== id) return failed();
                 call.send({ rtc: "mute", callSessionId: id, callLegId: legId, audioMuted: true, cameraOff: true });
                 call.hangUp("held");
-                state.held = { callSessionId: id, legId, video, name };
+                state.held = { callSessionId: id, legId, video, name, listenOnly, muted };
                 return state.held;
             }, failed);
         },
         // the call on hold back here; the one this page is in goes on hold in its place (a swap)
         // The held leg is checked first (it may have ended, or moved to another device); the call this page is in is
-        // held only then, and kept when that hold is refused.
+        // held only then, and kept when that hold is refused. The microphone comes back as it was, muted or on.
         resume() {
             const held = state.held;
             if (!held) return Promise.resolve(null);
@@ -851,8 +970,8 @@
                 return swap.then((ok) => {
                     if (!ok) return null;
                     if (state.held === held) state.held = null;
-                    call.show(held.callSessionId);
-                    return call.join(held.callSessionId, held.legId, { video: held.video });
+                    return call.take(held.callSessionId, held.legId, { video: held.video, listenOnly: held.listenOnly, muted: held.muted,
+                        through: call.paths[held.callSessionId] });
                 });
             }, () => null);
         },
@@ -1035,6 +1154,8 @@
             const onScreen = list[list.length - 1] === "Call" && (vm.currentParameters || {}).callSessionId === state.current;
             // W8: the keys of the old call are not the new one's (connectWith takes no media of an encrypted call without them)
             if (moqui.callKeys && moqui.callKeys.state.active && moqui.callKeys.state.callSessionId !== toCallSessionId) moqui.callKeys.end();
+            if (call.paths[state.current]) call.keepPath(toCallSessionId, call.paths[state.current]);
+            state.volumes[toCallSessionId] = Object.assign({}, state.volumes[toCallSessionId], state.volumes[state.current]);
             state.current = toCallSessionId;
             state.remotes = {};
             state.agents = {};
@@ -1046,8 +1167,9 @@
             if (onScreen) call.open(toCallSessionId);
             return call.connect(state.localStream).catch((err) => (state.error = String((err && err.message) || err)));
         },
-        callAction(name, params) {
-            return call.request(name, params).then((json) => {
+        // about: the call, where the params do not name it
+        callAction(name, params, about) {
+            return call.request(name, params, "POST", false, about ? call.base(about) : null).then((json) => {
                 if (json.call) call.remember(json.call);
                 return json;
             });
@@ -1131,8 +1253,19 @@
             );
         },
 
+        // the camera alone, for the preview of one who joins to listen; null without one, or without the permission
+        getCamera() {
+            const media = root.navigator && root.navigator.mediaDevices;
+            if (!media || !media.getUserMedia) return Promise.resolve(null);
+            return media.getUserMedia({ video: call.constraints(true).video }).catch(() => null);
+        },
+
         // Joins the media of a call with the user's leg in it: the camera and microphone, the offer, and the socket's frames.
+        // options: video (false: no camera), stream (one already open, a lobby's), muted (the microphone starts off), through
+        // (the base path of the transitions that every request about this call takes until it ends, in place of the Comms
+        // app's), and listenOnly: no device is asked for and none is missed, until the user turns one on (addAudio, addVideo).
         join(callSessionId, legId, options) {
+            const through = call.pathOf(options.through);
             // another call this page is in (not one on hold): left, so its leg does not stay in it
             if (state.current && state.current !== callSessionId) {
                 const was = { callSessionId: state.current, callLegId: state.legId };
@@ -1140,12 +1273,14 @@
                 call.hangUp("switched");
                 call.request("leaveCall", was, "POST", true).catch(() => null);
             }
+            if (through) call.keepPath(callSessionId, through);
             // the call on hold joined again (its lobby's Join): it is held no more
             if (state.held && state.held.callSessionId === callSessionId) state.held = null;
             // the presenter's call tab (plans/archive/Assist-Presenter.md §2.4): no camera or microphone, only its capture
             const publishOnly = !!options.publishOnly;
             if (publishOnly) call.presenterTab = true;
-            const video = !publishOnly && options.video !== false && !state.settings.cameraOff;
+            const listenOnly = !publishOnly && !!options.listenOnly;
+            const video = !publishOnly && !listenOnly && options.video !== false && !state.settings.cameraOff;
             state.current = callSessionId;
             state.legId = legId;
             if (state.calls[callSessionId]) call.stageFrame(state.calls[callSessionId]);
@@ -1156,22 +1291,23 @@
             }
             state.phase = "joining";
             state.error = "";
-            state.audioOnly = !video;
             state.startedAt = state.startedAt || Date.now();
             const keep = publishOnly ? null : options.stream || state.localStream;
+            state.listenOnly = listenOnly && !(keep && keep.getAudioTracks().length);
+            state.audioOnly = listenOnly ? !(keep && keep.getVideoTracks().length) : !video;
             // the call may be over, or joined again, while the keys, the person's permission or the camera are waited for
             const attempt = (call.joinAttempt = (call.joinAttempt || 0) + 1);
             const over = () => state.current !== callSessionId || attempt !== call.joinAttempt;
             return call.prepareKeys(callSessionId, legId).then(() => {
                 if (over()) return call.stopStream(keep);
-                const media = keep ? Promise.resolve(keep) : publishOnly ? Promise.resolve(null) : call.getMedia(video);
+                const media = keep ? Promise.resolve(keep) : publishOnly || listenOnly ? Promise.resolve(null) : call.getMedia(video);
                 return media.then((stream) => {
                     if (over()) return call.stopStream(stream);
-                    if (!stream && !publishOnly) state.error = t("No microphone or camera: you can hear and see the others, they cannot hear or see you.");
+                    if (!stream && !publishOnly && !listenOnly) state.error = t("No microphone or camera: you can hear and see the others, they cannot hear or see you.");
                     state.localStream = stream;
                     // with push-to-talk the microphone starts off and the call unmuted: the others hear it while it is held
-                    if (stream && (state.settings.joinMuted || state.muted || call.pushToTalk())) stream.getAudioTracks().forEach((track) => (track.enabled = false));
-                    state.muted = !!(stream && !call.pushToTalk() && stream.getAudioTracks().some((track) => !track.enabled));
+                    if (stream && ((state.settings.joinMuted && !listenOnly) || options.muted || state.muted || call.pushToTalk())) stream.getAudioTracks().forEach((track) => (track.enabled = false));
+                    state.muted = state.listenOnly || !!(stream && !call.pushToTalk() && stream.getAudioTracks().some((track) => !track.enabled));
                     call.watchSpeech();
                     return call.connect(stream).then((done) => {
                         if (state.current === callSessionId && !publishOnly) {
@@ -1240,7 +1376,9 @@
             const attempt = (call.connectAttempt = (call.connectAttempt || 0) + 1);
             return call.fetchIceServers(state.current).then((iceServers) => {
                 if (attempt !== call.connectAttempt) return null;
-                return call.useDirect(state.current) ? call.connectDirect(stream, iceServers) : call.connectWith(stream, iceServers);
+                // with what was turned on while the servers were asked for
+                const now = state.localStream || stream;
+                return call.useDirect(state.current) ? call.connectDirect(now, iceServers) : call.connectWith(now, iceServers);
             });
         },
         connectWith(stream, iceServers) {
@@ -1380,6 +1518,8 @@
                     if (frame.id != null && call.joinId != null && frame.id !== call.joinId) return null;
                     call.generation = frame.generation;
                     call.stageFrame(frame);
+                    // one who joined with the microphone off says so: nobody is told otherwise
+                    if (state.muted) call.sendMute();
                     if (frame.direct) return call.onDirectJoined(frame);
                     return pc.setRemoteDescription({ type: "answer", sdp: call.withDtx(frame.sdp) }).then(() => {
                         call.pendingOffer = false;
@@ -1437,13 +1577,17 @@
                     if (!frame.connected) delete state.remotes[frame.callLegId];
                     break;
                 case "mute":
-                    if (frame.from) {
+                    if (frame.from && frame.from !== state.legId) {
                         Object.assign(call.remote(frame.from), { muted: !!frame.audioMuted, cameraOff: !!frame.cameraOff });
                         call.noteVideo(frame.from);
                     }
                     break;
                 case "hand":
-                    if (frame.from) call.remote(frame.from).hand = !!frame.raised;
+                    // the media server numbers the hands as they go up (handOrder), this page's own too, whose frame names
+                    // nobody; an answer to a press before the last one says nothing of the hand as it is now
+                    const order = (frame.raised && Number(frame.handOrder)) || 0;
+                    if (frame.from && frame.from !== state.legId) Object.assign(call.remote(frame.from), { hand: !!frame.raised, handOrder: order });
+                    else if (!!frame.raised === state.hand) state.handOrder = order;
                     break;
                 case "quality":
                     state.quality = frame.kbps;
@@ -1487,7 +1631,7 @@
         remote(legId) {
             if (!state.remotes[legId]) {
                 state.remotes[legId] = { legId, name: call.nameOf(legId), stream: null, screen: null, connected: true, muted: false,
-                    cameraOff: false, hand: false, reaction: null, audioOnly: false, videoShown: null, firstSeen: 0 };
+                    cameraOff: false, hand: false, handOrder: 0, reaction: null, audioOnly: false, videoShown: null, firstSeen: 0 };
                 call.tracks[legId] = [];
             }
             return state.remotes[legId];
@@ -1545,24 +1689,238 @@
         // ---- what to receive: each publisher's layer by how big it is shown ----
         // In the speaker view the speaker (or a screen share) is large and the rest small; in the grid the tiles shrink with
         // their number; off the call's screen (the LiveCall window) only the speaker is shown.
+        // A page that shows people in its own way says what it shows by a wish (below); without one this is all there is.
         chooseLayers() {
             const legs = Object.keys(state.remotes);
             // the direct path has no layers to choose: the other page sends one
             if (!state.current || !legs.length || call.direct) return;
             const sharing = (call.shareKind(state.stage.kind) || (state.stage.kind==="follow" && call.guest)) && state.stage.callLegId;
             const main = sharing || state.speaker || legs[0];
+            const wishes = Array.from(call.wishes).filter((wish) => wish.legs);
             const layers = {};
             for (const leg of legs) {
                 if (sharing && state.network?.level === "poor") layers[leg] = leg === sharing ? "high" : "none";
                 else if (state.layout === "speaker" || call.offScreen) layers[leg] = leg === main ? (call.offScreen ? "mid" : "high") : call.offScreen ? "none" : "low";
                 else layers[leg] = legs.length <= 2 ? "high" : legs.length <= 4 ? "mid" : "low";
+                if (!wishes.length) continue;
+                // the call's own window put away shows nobody
+                if (call.windowAway) layers[leg] = "none";
+                for (const wish of wishes) {
+                    const wanted = call.wishedLayer(wish.legs[leg]);
+                    if (LAYER_RANK.indexOf(wanted) > LAYER_RANK.indexOf(layers[leg])) layers[leg] = wanted;
+                }
             }
+            // on a poor network a share that is shown has it all: no camera is received beside it, whoever wishes for one
+            const shareShown = sharing && (!call.windowAway || wishes.some((wish) => wish.legs[sharing] && wish.legs[sharing].screen));
+            if (wishes.length && shareShown && state.network?.level === "poor") legs.forEach((leg) => { if (leg !== sharing) layers[leg] = "none"; });
             call.sentLayers = call.sentLayers || {};
+            const now = Date.now();
+            let later = 0;
             for (const leg of legs) {
-                if (call.sentLayers[leg] === layers[leg]) continue;
+                if (call.sentLayers[leg] === layers[leg]) { delete call.lowerAt[leg]; continue; }
+                // with a wish, less is asked for only when it stays less: a glance away and back costs no keyframe
+                if (wishes.length && LAYER_RANK.indexOf(layers[leg]) < LAYER_RANK.indexOf(call.sentLayers[leg])) {
+                    const at = call.lowerAt[leg] || (call.lowerAt[leg] = now + call.LOWER_WAIT_MS);
+                    if (at > now) { later = later ? Math.min(later, at - now) : at - now; continue; }
+                }
+                delete call.lowerAt[leg];
                 call.sentLayers[leg] = layers[leg];
                 call.send({ rtc: "subscribe", callSessionId: state.current, callLegId: state.legId, publisher: leg, layer: layers[leg] });
             }
+            clearTimeout(call.lowerTimer);
+            if (later) call.lowerTimer = setTimeout(() => call.chooseLayers(), later + 5);
+        },
+        // What a part of the page shows of the people in the call: call.wish(name), then set({[legId]: {camera: "none",
+        // "low", "medium" or "high", screen: true or false}}) as that changes (all it shows, each time), and end(). What is
+        // received of each person is the greatest that any part wishes for, the call's own window among them while it is
+        // open; but while a share is shown on a poor network, that share alone. The media server takes one layer a person: a
+        // camera and a screen of one leg come together.
+        wishes: new Set(),
+        lowerAt: {},
+        lowerTimer: null,
+        LOWER_WAIT_MS: 1500,
+        wish(name) {
+            const wish = { name: name || "", legs: null };
+            call.wishes.add(wish);
+            return {
+                set(legs) {
+                    if (!call.wishes.has(wish)) return;
+                    wish.legs = Object.assign({}, legs);
+                    call.chooseLayers();
+                },
+                end() {
+                    if (call.wishes.delete(wish)) call.chooseLayers();
+                }
+            };
+        },
+        wishedLayer(wished) {
+            if (!wished) return "none";
+            if (wished.screen) return "high";
+            return { low: "low", medium: "mid", high: "high" }[wished.camera] || "none";
+        },
+        // the call's own window minimized or put away (m-call-dock): it shows nobody
+        setWindowAway(away) {
+            if (call.windowAway === away) return;
+            call.windowAway = away;
+            call.chooseLayers();
+        },
+
+        // ---- how loud each person is heard ----
+        // setVolume(legId, 0 to 1): of all audio of that person, for the call's length, on another device of theirs too. It is
+        // the audio element's volume, or, where a page cannot set that (an iPhone), a gain between the stream and the speakers.
+        legsWith(legId) {
+            const view = state.calls[state.current];
+            const person = view && (view.participants || []).find((p) => (p.legs || []).some((leg) => leg.callLegId === legId));
+            return person ? person.legs.map((leg) => leg.callLegId) : [legId];
+        },
+        setVolume(legId, volume) {
+            const wanted = Number(volume);
+            if (!legId || !state.current || !Number.isFinite(wanted)) return;
+            const value = Math.round(Math.max(0, Math.min(1, wanted)) * 100) / 100;
+            if (call.volumeOf(legId) === value) return;
+            if (!state.volumes[state.current]) state.volumes[state.current] = {};
+            const volumes = state.volumes[state.current];
+            call.legsWith(legId).forEach((id) => { if (id !== legId) delete volumes[id]; });
+            volumes[legId] = value;
+        },
+        volumeOf(legId) {
+            const volumes = state.volumes[state.current] || {};
+            const set = [legId].concat(call.legsWith(legId)).find((id) => id in volumes);
+            return set ? volumes[set] : 1;
+        },
+        legOfStream(stream) {
+            const remote = stream && Object.values(state.remotes).find((r) => r.stream === stream || r.screen === stream);
+            return remote ? remote.legId : null;
+        },
+        // whether this browser takes the volume of a media element from the page: an iPhone keeps it at 1
+        setsVolume() {
+            if (call.volumeTaken == null) {
+                const el = root.document.createElement("audio");
+                el.volume = 0.5;
+                call.volumeTaken = el.volume === 0.5;
+            }
+            return call.volumeTaken;
+        },
+        volumeTaken: null,
+        mixer: null,
+        gains: new WeakMap(),
+        dropGain(el) {
+            const had = call.gains.get(el);
+            if (!had) return;
+            had.source.disconnect();
+            had.gain.disconnect();
+            call.gains.delete(el);
+        },
+        hear(el, stream, volume) {
+            if (call.setsVolume()) { el.volume = volume; return; }
+            const had = call.gains.get(el);
+            // in full or not at all needs no gain, and the browser's echo canceller knows what an element plays
+            const between = !!stream && volume > 0 && volume < 1 && stream.getAudioTracks().length > 0;
+            if (had && (!between || had.stream !== stream || had.ctx !== call.mixer)) call.dropGain(el);
+            const ctx = between ? call.mix() : null;
+            if (!ctx) { el.muted = volume === 0; return; }
+            let node = call.gains.get(el);
+            if (!node) {
+                node = { stream, ctx, source: ctx.createMediaStreamSource(stream), gain: ctx.createGain() };
+                node.gain.gain.value = volume;
+                node.source.connect(node.gain).connect(ctx.destination);
+                call.gains.set(el, node);
+            } else node.gain.gain.setTargetAtTime(volume, ctx.currentTime, 0.05);
+            // the element goes on playing, unheard; until the page may sound by itself (a first click) it is heard as it is
+            el.muted = ctx.state === "running";
+            if (!el.muted) ctx.addEventListener("statechange", () => { if (call.gains.get(el) === node) el.muted = ctx.state === "running"; }, { once: true });
+        },
+        mix() {
+            const Ctx = root.AudioContext || root.webkitAudioContext;
+            if (call.mixer || !Ctx) return call.mixer;
+            const ctx = (call.mixer = new Ctx());
+            const wake = () => { if (ctx.state === "suspended") Promise.resolve(ctx.resume()).catch(() => null); };
+            wake();
+            ["pointerdown", "keydown"].forEach((type) => root.addEventListener(type, wake, { capture: true, once: true }));
+            return ctx;
+        },
+
+        // ---- the calls of chat rooms: whether one is going on, and how many are in it ----
+        // watchRooms(ids, {through}): state.roomCalls has the rooms whose call the user may join, asked for now and kept by the
+        // pushes, until the function it answers is called; a room that is not there is one they may not join, or none.
+        // by room: {paths: the transitions it is watched through, each {count, found: whether its last answer had it}, pushed}
+        roomWatches: new Map(),
+        roomAsks: new Map(),
+        roomPushes: 0,
+        watchRooms(ids, options) {
+            const path = call.pathOf(options && options.through);
+            const rooms = Array.from(new Set((ids || []).map((id) => String(id || "")).filter((id) => id)));
+            const fresh = [];
+            for (const id of rooms) {
+                if (!call.roomWatches.has(id)) call.roomWatches.set(id, { paths: new Map(), pushed: 0 });
+                const paths = call.roomWatches.get(id).paths;
+                // the first through these transitions: they may tell of a room that others do not
+                if (!paths.has(path)) {
+                    paths.set(path, { count: 0, found: false });
+                    fresh.push(id);
+                }
+                paths.get(path).count += 1;
+            }
+            call.askRooms(fresh, path);
+            let ended = false;
+            return () => {
+                if (ended) return;
+                ended = true;
+                for (const id of rooms) {
+                    const watch = call.roomWatches.get(id), by = watch && watch.paths.get(path);
+                    if (!by || --by.count > 0) continue;
+                    watch.paths.delete(path);
+                    if (watch.paths.size) continue;
+                    call.roomWatches.delete(id);
+                    delete state.roomCalls[id];
+                }
+            };
+        },
+        // the rooms asked for in one moment go in one request for each path (only: that one; else each a room is watched
+        // through), at most 100 in each
+        askRooms(ids, only) {
+            for (const id of ids) {
+                const watch = call.roomWatches.get(id);
+                for (const path of only !== undefined ? [only] : watch ? watch.paths.keys() : []) {
+                    if (!call.roomAsks.has(path)) call.roomAsks.set(path, new Set());
+                    call.roomAsks.get(path).add(id);
+                }
+            }
+            if (call.roomTimer || !call.roomAsks.size) return;
+            call.roomTimer = setTimeout(() => {
+                call.roomTimer = null;
+                const asks = Array.from(call.roomAsks);
+                call.roomAsks.clear();
+                for (const [path, asked] of asks) {
+                    const list = Array.from(asked).filter((id) => call.roomWatches.has(id) && call.roomWatches.get(id).paths.has(path));
+                    for (let at = 0; at < list.length; at += 100) call.askRoomsNow(list.slice(at, at + 100), path);
+                }
+            }, 0);
+        },
+        askRoomsNow(ids, path) {
+            const asked = call.roomPushes;
+            return call.request("roomCalls", { chatRoomIdList: ids.join(",") }, "GET", true, path).then((json) => {
+                if (json.errors) return;
+                const found = new Map((json.roomCallList || []).map((room) => [room.chatRoomId, room]));
+                for (const id of ids) {
+                    const watch = call.roomWatches.get(id), by = watch && watch.paths.get(path);
+                    if (!by) continue;
+                    by.found = found.has(id);
+                    // what was pushed after this was asked is newer
+                    if (watch.pushed > asked) continue;
+                    if (by.found) call.noteRoomCall(found.get(id));
+                    else if (!Array.from(watch.paths.values()).some((other) => other.found)) delete state.roomCalls[id];
+                }
+            }, () => null);
+        },
+        roomCallPush(room) {
+            const watch = call.roomWatches.get(room.chatRoomId);
+            if (!watch) return;
+            watch.pushed = call.roomPushes += 1;
+            call.noteRoomCall(room);
+        },
+        noteRoomCall(room) {
+            state.roomCalls[room.chatRoomId] = { callSessionId: room.callSessionId || null, inCount: (room.callSessionId && Number(room.inCount)) || 0 };
         },
         setOffScreen(off) {
             if (call.offScreen === off) return;
@@ -2289,6 +2647,7 @@
 
         toggleHand() {
             state.hand = !state.hand;
+            state.handOrder = 0;
             call.send({ rtc: "hand", callSessionId: state.current, callLegId: state.legId, raised: state.hand });
         },
         sendReaction(emoji) {
@@ -2299,6 +2658,8 @@
 
         toggleMute() {
             const stream = state.localStream;
+            // joined to listen: the microphone is asked for now
+            if (state.listenOnly) { call.addAudio(); return; }
             if (!stream) return;
             state.muted = !state.muted;
             call.applyMic();
@@ -2323,6 +2684,7 @@
         // the talk key or button down: the microphone on at once (a release's tail still running goes on)
         talkDown() {
             if (!call.pushToTalk() || !state.current) return;
+            if (state.listenOnly) { call.addAudio(); return; }
             if (call.talkTail) {
                 clearTimeout(call.talkTail);
                 call.talkTail = null;
@@ -2353,6 +2715,7 @@
             call.talkTail = null;
             state.talking = false;
             state.talkHint = false;
+            if (state.listenOnly) return;
             state.muted = !call.pushToTalk();
             call.applyMic();
             call.sendMute();
@@ -2360,7 +2723,7 @@
         // Space talks while held, with push-to-talk, while the call's UI has the keys: the focus on the page itself or in
         // a call's view (under [data-call-keys]), never in a field. Other keys and Space with a modifier are the page's.
         talkKey(event) {
-            if (event.key !== " " || event.ctrlKey || event.metaKey || event.altKey || !call.pushToTalk() || !state.current) return;
+            if (event.key !== " " || event.ctrlKey || event.metaKey || event.altKey || !call.pushToTalk() || !state.current || state.listenOnly) return;
             const doc = root.document;
             const target = event.target;
             const owned = target === doc.body || target === doc.documentElement || !!(target && target.closest && target.closest("[data-call-keys]"));
@@ -2442,7 +2805,9 @@
                 if (state.muted !== (action === "mute")) call.toggleMute();
             } else if (action === "toggle") call.toggleMute();
             else if (action === "leave") call.leave();
-            else if (action === "talk-down") call.talkDown();
+            // the app's and a headset's talk key are pressed with any program in front: they open no microphone (the page's own
+            // talk button does, for one who joined to listen)
+            else if (action === "talk-down") { if (!state.listenOnly) call.talkDown(); }
             else if (action === "talk-up") call.talkUp();
         },
         toggleCamera() {
@@ -2457,6 +2822,7 @@
         },
 
         // Leaves the media (the services hear of it from leave#Call or the socket); the call's state stays in the store.
+        // How loud each one is heard stays with the call until it ended (on hold, left and joined again).
         // reason: held (call waiting) and switched keep the side panel for what comes next.
         hangUp(reason) {
             if (state.current) call.lastLeg = { callSessionId: state.current, legId: state.legId };
@@ -2465,9 +2831,11 @@
             call.afterRelayNative = null;
             if (reason !== "held" && reason !== "switched") state.panel = null;
             call.closePip();
+            call.asking = {};
             call.cameraTx = null;
             state.videoPrompt = null;
             if (state.current) delete state.recordingOf[state.current];
+            if (state.current && reason === "ended") delete state.volumes[state.current];
             if (state.current) call.hostCallState(state.current, reason === "held" ? "held" : "left");
             // the socket's binding of a call this page is done with goes (a held call's stays; a guest's socket is its own)
             if (state.current && state.legId && reason !== "held" && !call.guest) {
@@ -2501,12 +2869,18 @@
             if (call.talkTail) clearTimeout(call.talkTail);
             call.talkTail = null;
             call.toldStatus = null;
-            Object.assign(state, { current: null, legId: null, phase: "idle", localStream: null, remotes: {}, agents: {}, muted: false, talking: false, talkHint: false, cameraOff: false,
-                quality: null, startedAt: 0, speaker: null, sharing: false, hand: false, myReaction: null, path: null, network: null });
+            Object.assign(state, { current: null, legId: null, phase: "idle", localStream: null, remotes: {}, agents: {}, muted: false, listenOnly: false, talking: false, talkHint: false, cameraOff: false,
+                quality: null, startedAt: 0, speaker: null, sharing: false, hand: false, handOrder: 0, myReaction: null, path: null, network: null });
             state.captions = { allowed: false, on: false, provider: "", local: false, unavailable: null, lines: [], assist: false, assistAllowed: false,
                 transcript: null, transcriptAllowed: false, myTranscript: null, assistLook: false };
             state.looks = [];
             state.lookOff = false;
+            clearTimeout(call.lowerTimer);
+            call.lowerAt = {};
+            if (call.mixer) {
+                try { call.mixer.close(); } catch (e) { /* closed */ }
+                call.mixer = null;
+            }
             call.trackSources = {};
             call.tracks = {};
             call.sentLayers = {};
@@ -3238,6 +3612,7 @@
         }
     };
     moqui.call = call;
+    call.paths = call.keptPaths();
     // push-to-talk's Space, before the page's own keys see it; a window left with the key down lets it go
     if (root.addEventListener) {
         root.addEventListener("keydown", (event) => call.talkKey(event), true);
@@ -3748,13 +4123,22 @@
     components["m-call-audio"] = {
         name: "mCallAudio",
         props: { stream: Object, sinkId: String },
-        watch: { stream() { this.bind(); }, sinkId() { this.bind(); } },
+        computed: {
+            // the volume of whose stream it is (setVolume)
+            volume() {
+                const legId = call.legOfStream(this.stream);
+                return legId ? call.volumeOf(legId) : 1;
+            }
+        },
+        watch: { stream() { this.bind(); }, sinkId() { this.bind(); }, volume() { this.bind(); } },
         mounted() { this.bind(); },
+        beforeUnmount() { if (this.$refs.audio) call.dropGain(this.$refs.audio); },
         methods: {
             bind() {
                 const el = this.$refs.audio;
                 if (!el) return;
                 if (el.srcObject !== this.stream) el.srcObject = this.stream || null;
+                call.hear(el, this.stream || null, this.volume);
                 if (this.sinkId && el.setSinkId) el.setSinkId(this.sinkId).catch(() => null);
             }
         },
@@ -3879,6 +4263,8 @@
                 const f = this.floating && moqui.floats ? moqui.floats.find("call", this.call.current) : null;
                 return !!(f && !f.minimized && !f.hidden);
             },
+            // the call's window minimized or hidden: it shows nobody, which a wish (moqui.call.wish) goes by
+            windowAway() { return this.floating && !this.floatShown; },
             current() {
                 return this.call.current ? this.call.calls[this.call.current] : null;
             },
@@ -3899,6 +4285,7 @@
         watch: {
             // off the call's screen and its panel only the LiveCall window's speaker is shown: the others' video is not received
             onScreen: { immediate: true, handler(on) { moqui.call.setOffScreen(!on); } },
+            windowAway: { immediate: true, handler(away) { moqui.call.setWindowAway(away); } },
             // the call's window opens off its screen and its panel, and goes when the call does or is shown elsewhere
             floating: { immediate: true, handler(on) { this.syncFloat(on); } },
             // a video moved into the window plays on (a move of a media element pauses it)
@@ -4065,6 +4452,8 @@
     };
     components["m-call-dock"].methods.moquiCall = () => moqui.call;
 
+    // Whether a Call screen's address asks to join its call to listen (listenOnly=true: moqui.call.toShell)
+    const listensTo = (query, callSessionId) => String(query.listenOnly) === "true" && String(query.callSessionId) === String(callSessionId);
     // The lobby and the call view of one call: what a Call screen shows.
     components["m-call"] = {
         name: "mCall",
@@ -4073,11 +4462,14 @@
         data() {
             // video off when the screen's query asks (video=false: an app window's Answer with audio only, moqui.call.toShell)
             const query = (this.$root && this.$root.currentParameters) || {};
-            return { call: state, view: null, loading: false, preview: null, devices: [], level: 0, meter: null, video: String(query.video) !== "false",
+            return { call: state, view: null, loading: false, preview: null, devices: [], level: 0, meter: null,
+                video: String(query.video) !== "false" && !listensTo(query, this.callSessionId),
                 now: Date.now(), timer: null, answered: false, transcriptSave: false };
         },
         computed: {
             inThis() { return this.call.current === this.callSessionId; },
+            // joined from here to listen: the lobby opens no device but a camera the user turns on, and Join asks for none
+            listenOnly() { return listensTo((this.$root && this.$root.currentParameters) || {}, this.callSessionId); },
             remotes() { return Object.values(this.call.remotes).filter((r) => !call.isScreenLeg(r.legId) && !call.isBrowserLeg(r.legId)); },
             known() { return this.call.calls[this.callSessionId] || this.view; },
             // a phone's width: the call in the compact layout, full screen; the side panel has the same layout
@@ -4186,7 +4578,11 @@
         watch: {
             // another call on the same screen (the phone's Answer of the next call while this one shows): its own answer,
             // once; answered stayed true from the call before, and the phone's next Answer joined nothing
-            callSessionId() { this.answered = false; this.load(); },
+            callSessionId() {
+                this.answered = false;
+                if (this.listenOnly) { this.video = false; this.stopPreview(); }
+                this.load();
+            },
             // the call over while its lobby shows: the preview's camera and microphone go off with it
             "known.status"(status) { if (status === "ended") this.stopPreview(); },
             // the desktop client's connection back: the call as it is now
@@ -4255,8 +4651,10 @@
             },
             startPreview() {
                 if (this.preview || this.previewAsking || this.inThis) return;
+                // a preview of nothing, until the user turns the camera on
+                if (this.listenOnly && !this.video) { this.preview = new root.MediaStream(); return; }
                 const asking = (this.previewAsking = {});
-                moqui.call.getMedia(this.video && !this.call.settings.cameraOff).then((stream) => {
+                (this.listenOnly ? moqui.call.getCamera() : moqui.call.getMedia(this.video && !this.call.settings.cameraOff)).then((stream) => {
                     // the screen left, another device picked or the call over while the browser asked: not this preview's any more
                     const late = this.previewAsking !== asking;
                     if (!late) this.previewAsking = null;
@@ -4293,21 +4691,21 @@
                 this.stopPreview();
                 this.startPreview();
             },
-            join() {
+            // how the lobby's choices join, with the stream of its preview
+            joinOptions() {
                 const stream = this.preview;
                 this.stopPreview(true);
-                const v = this.known;
-                const start = v && v.myLegStatus === "offered" ? moqui.call.answer(this.callSessionId, this.video)
-                    : v && v.myLegStatus === "answered" && v.myLegId ? moqui.call.join(this.callSessionId, v.myLegId, { video: this.video, stream })
-                    : moqui.call.joinCall(this.callSessionId, { video: this.video, stream });
+                return { video: this.video, listenOnly: this.listenOnly, stream: stream && stream.getTracks().length ? stream : null };
+            },
+            join() {
+                const v = this.known, options = this.joinOptions();
+                const start = v && v.myLegStatus === "offered" ? moqui.call.answer(this.callSessionId, this.video, options)
+                    : v && v.myLegStatus === "answered" && v.myLegId ? moqui.call.join(this.callSessionId, v.myLegId, options)
+                    : moqui.call.joinCall(this.callSessionId, options);
                 start.then(() => this.load());
             },
             leave() { moqui.call.leave().then(() => this.load()); },
-            moveHere() {
-                const stream = this.preview;
-                this.stopPreview(true);
-                moqui.call.moveHere(this.callSessionId, { video: this.video, stream }).then(() => this.load());
-            },
+            moveHere() { moqui.call.moveHere(this.callSessionId, this.joinOptions()).then(() => this.load()); },
             openInShell() { moqui.call.openInShell(moqui.call.callUrl(this.callSessionId)); },
             recAction(name) { moqui.call.recordingAction(this.callSessionId, name); },
             // the save dialog's requests go to the call screen's transitions (transcriptOptions, saveTranscript)
@@ -4666,11 +5064,11 @@
                 this.queueId = null;
                 this.otherId = null;
                 this.mode = "blind";
-                if (kind === "transfer") moqui.call.request("transferTargets", {}, "GET").then((json) => (this.queueOptions = (json.queueList || [])
+                if (kind === "transfer") moqui.call.request("transferTargets", {}, "GET", false, moqui.call.base(this.view.callSessionId)).then((json) => (this.queueOptions = (json.queueList || [])
                     .map((q) => ({ value: q.callQueueId, label: q.name + " (" + q.waitingCount + " " + t("waiting") + ", " + q.agentsAvailable + " " + t("free") + ")" }))));
             },
             searchUsers(term, update) {
-                moqui.request(moqui.call.base() + "/searchUsers", { method: "GET", params: { term: term || "" } })
+                moqui.request(moqui.call.base(this.view.callSessionId) + "/searchUsers", { method: "GET", params: { term: term || "" } })
                     .then((result) => update(() => (this.userOptions = Array.isArray(result.json) ? result.json : [])), () => update(() => null));
             },
             send() {
@@ -4683,7 +5081,7 @@
             },
             hold() { this.act(this.held ? "resumeCall" : "holdCall"); },
             meeting() { this.act("toMeeting"); },
-            finish(complete) { moqui.call.callAction(complete ? "completeTransfer" : "cancelTransfer", { callTransferId: this.myConsult.callTransferId }); }
+            finish(complete) { moqui.call.callAction(complete ? "completeTransfer" : "cancelTransfer", { callTransferId: this.myConsult.callTransferId }, this.view.callSessionId); }
         },
         template:
             '<span class="m-call-actions">' +

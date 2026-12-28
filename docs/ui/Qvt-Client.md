@@ -2200,11 +2200,50 @@ Inbox (Mail), Compose, Calls/Call and Calls/Dialer are bundled, from their own `
 (`window.__moquiCryptoInShell`) `moqui.crypto.elsewhere()` is true: `ensureDevice` and each call that needs the device
 refuse with `reasonCode` `elsewhere`, and an encrypted room offers Open in Chat. `moqui.callKeys.elsewhere()` follows it
 and `prepare` refuses with `elsewhere`. `moqui.call` there rings silently, and its Answer, Join and Return open the call
-in the shell (`openInShell`).
+in the shell (`openInShell`), but for a call through a screen's own transitions, which its page keeps
+([Calls on a page of your own](#calls-on-a-page-of-your-own)).
 
 **`WebrootCall.render.js`** is the render functions of `WebrootCall.js`'s components, precompiled so the shell's CSP needs
 no `unsafe-eval`. It loads after `WebrootCall.js` on `/qapps`, the guest page (`PublicShell.xml`) and the shell, and a
 golden test keeps it current (`UPDATE_GOLDEN=1 cargo test -p moqui-core --lib call_components_are_precompiled`).
+
+## Calls on a page of your own
+
+`moqui.call` (`WebrootCall.js`) is the page's one call: its `state` (Vue reactive) and the functions the Comms app's call
+page, the side panel, the ring bar and the call's window are drawn from. The shell's `m-call-dock` plays everyone's
+audio on every `/qapps` screen. A screen that shows a call in its own way, or lets people into one without the Comms
+app, uses these:
+
+| Member | What it does |
+|---|---|
+| `join(callSessionId, callLegId, {through, listenOnly, video, stream})` | Connects this page. `through` is the base path of the transitions that every request about this call takes until it ends (`"/apps/<app>/<screen>"`; the default is the Comms app's `Calls`), so that the screen's own access applies; a path of this server only, anything else throws. The tab keeps it, so a call the user is still in after a reload is resumed and left by it. `listenOnly` asks for no device and shows no error for having none. `stream` is one already open (a preview's), and is the call's from then on |
+| `startCall(params, options)`, `joinCall(id, options)`, `moveHere(id, options)` | Ask the server for the leg, then `join` with the same options. With `through` they open no call page, as the page that asks shows the call; nor does Resume |
+| `addAudio()` | The microphone of one who joined to listen: the browser asks now, and the track goes into the same connection. Answers false when it was refused. The call's own microphone button does the same (`toggleMute`); `addVideo()` and `toggleVideo()` do it for the camera. Pressed again while the browser asks, it asks once |
+| `setVolume(legId, 0..1)`, `volumeOf(legId)` | How loud this page hears a person, until the call ended, also after a hold or a leave: their voice and what they share, on another device of theirs too. An iPhone keeps an element's volume at 1, so there it is a WebAudio gain |
+| `wish(name)` | What a part of the page shows of the people: `set({[legId]: {camera: "none", "low", "medium" or "high", screen: true or false}})` with all it shows, each time that changes, and `end()` |
+| `watchRooms(chatRoomIds, {through})` | Keeps `state.roomCalls[chatRoomId]`, `{callSessionId or null, inCount}`, for the rooms whose call the user may join; a room that is missing is one they may not. A room watched through several screens is asked for through each. Answers the function that ends it |
+
+`state.listenOnly` is true until the microphone is on, and `state.muted` with it, which the others are told. While it is,
+only a press of Unmute or the talk button opens the microphone: not a talk key (Space, the desktop app's, a headset's),
+Telecom's own mute state, nor Resume. Resume brings back a microphone that was on as it was, muted or not.
+`state.hand` and `state.remotes[legId].hand` are the raised hands, and the `handOrder` beside each its number in the order
+they went up, the lowest first and the same on every page (0 when it is down or not numbered yet).
+
+What is received of each person is the greatest that any wish asks for, the call's own window among them while it is
+open; with no wish, it is what that window shows. While a share is shown (by that window, or by a wish with `screen` for
+its leg) on a poor network, it is received alone, whatever is wished for. Less is asked for once it has stayed less for
+a second and a half. The media server takes one layer a person, so a camera and a screen of one leg come together:
+`screen: true` is `high` for both.
+
+In an app window of the desktop client, and a server page in the mobile app, a call with `through` is that page's own.
+Without it `startCall`, `joinCall` and `moveHere` open the call's screen in the main window (`reasonCode` `elsewhere`; a
+`stream` given goes off), as they do for an encrypted call, whose keys are there: that needs the Comms app. With
+`listenOnly` the address has `listenOnly=true`, and its lobby opens no device: Join joins to listen, and Join with video
+turned on opens the camera alone.
+
+The rooms are asked for with GET `<through>/roomCalls?chatRoomIdList=a,b` (at most 100 in one, answered with
+`roomCallList` of `{chatRoomId, callSessionId, inCount}`), again when the socket opens or the user's place in a room
+changes, and kept by the push `{type: "roomCall", chatRoomId, callSessionId, inCount}` on the user's own topic.
 
 ## Collaborative editing
 
@@ -2215,7 +2254,9 @@ selections are `Tiptap.CollaborationCaret`'s (`.collaboration-carets__caret`, `_
 seeds the document (a wiki page's markdown) and renders it back, so the editor never sets content. Above the editor a presence line
 shows the others' avatars (once per user, not the user here) and the sync state. The editor is disabled until the first join is
 answered, and read-only when `canEdit` is false or after a 403; it stays editable offline. With `follows` its user looks on until
-their first change, which `wrote` tells of: a room with only such users has its version saved and stays open.
+their first change, which `wrote` tells of: a room with only such users has its version saved and stays open. With `readOnly`
+the provider writes nothing and tells no caret, whatever the user may do, and a 403 at any time is a fallback: a picture
+of the document, not an editor of it.
 
 `moqui.coedit.Provider` speaks the protocol on the shell's notification socket, `{client, docKey, doc, awareness, lib}` (`lib` is
 the `Yjs` global of `libs/yjs`, or `Tiptap`, which re-exports it; the others' awareness states are cleaned as they arrive,
@@ -2258,6 +2299,18 @@ and the Y doc.
 `m-whiteboard` mounts Excalidraw. A `wiki-page-id` joins that wiki page’s collaborative room. For a meeting, supply `meeting-id`, `leg-id`, `socket-client` and `user-name`; `guest-files` supplies the guest image read and upload callbacks. `stage` selects the stage layout, and `follow` identifies the presenter leg whose viewport to follow. The component emits `unfollow` when the viewer pans away.
 
 In file mode supply `scene` (an object or JSON text) and a `save-url` that accepts a POST with the scene, note and SVG preview. `files-url` and `upload-url` locate image attachments. `preview-url` supplies the fallback image. `read-only` disables editing. `skeleton` supplies initial shapes, `libraries` supplies shape library URLs, and `link-schemes` declares application links returned to the host via `open-link`. Other events include `editors`, `saved` and `error`.
+
+**A board's picture on another page.** `moqui.board.paint(address, canvas, {width})` draws a board once onto a canvas, as
+wide as `width` and as high as the drawing needs (4,096 pixels at most), and answers `{width, height, isEmpty, title}`
+(`title` is `""` for a board read by its call: the call's `meetingBoards` transition lists it in `shown`).
+`address` is the board's screen, `/qapps/<comms>/Boards/Board?wikiPageId=...`; for one that a call shows, with
+`&callSessionId=...&callLegId=...`, which reads it by the call. The board is drawn as it was saved, or, while the page
+watches it, as it is now. `moqui.board.watch(address, listener)` follows it and answers the function that ends it:
+`listener({live: true})` comes once it is there and as it changes, at most four times a second, for the page to `paint`
+again; `{live: false, error}` when it cannot be read, or no longer may be, which ends the watch, and the page takes its
+picture down. A watch writes nothing and shows nobody's pointer, its own user's included; those who have the board open
+see who looks on. The drawing bundle (`libs/excalidraw/editor.js`, 4.9 MB, 1.6 MB compressed) is loaded for the first
+of these calls and not before.
 
 `m-ink-layer` displays normalized strokes over the shared image and captures strokes while active. `m-image-markup` takes `src`, `name` and `busy`, and emits `save` with a flattened PNG or `close`. Chat sends the PNG as a separate attachment.
 
