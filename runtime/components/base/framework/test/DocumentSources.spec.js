@@ -111,6 +111,7 @@ feature("fileFor places a file for the person who may download it, with no Assis
                 ec.entity.find("moqui.resource.ResourceShare").condition("driveId", DRIVE).deleteAll()
                 ec.resource.getLocationReference(deed).delete()
                 ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", RECORDS).deleteAll()
+                ec.entity.find("moqui.security.UserAccount").condition("userId", PLAIN).deleteAll()
             })
         }
     },
