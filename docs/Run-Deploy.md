@@ -2008,7 +2008,9 @@ Work on the files opens that runtime: the seal's method, and the command or the 
 of stopping: `moqui load` and the other commands that boot a runtime ask for the passphrase or the recovery shares,
 offer to make the production seal of a runtime with the `dev` seal (or, for a server, with none) and show its recovery
 shares once; a server waiting sealed asks on its terminal while its socket still takes an operator's `unseal`. A
-service, a detached `moqui serve` and a run with no terminal ask nothing.
+passphrase seal that its recovery shares opened gets a new passphrase from the server only, which offers it there: a
+command opens the seal for itself, perhaps beside the server that holds it, and leaves its file as it is (`moqui operator
+rekey --method passphrase --recovery` sets one). A service, a detached `moqui serve` and a run with no terminal ask nothing.
 
 **Why it stopped.** A boot that stops at the seal, or a server that waits there, logs the reason with every file it
 read by its full path (`seal.json` and what it holds, never a key; the operator's seal marker; the lock; each conf file
