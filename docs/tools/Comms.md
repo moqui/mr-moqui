@@ -980,6 +980,7 @@ The service's answer:
 | `bounds`, `zones` | in metres: where a position may be, and the zones in it, `{id, boxes: [[x0, z0, x1, z1]], sees, enters}`. The first zone that has a position counts. `enters` is whether this user may be in it, and `sees` how they see those who are: `full`, `veiled` or `none` |
 | `says` | by word `{crosses, text, seconds}`: whether those who see the zone veiled are told that it was said, whether it may carry a text (80 characters), and the least time between two of one user, over all their tabs. `wave`, `nod`, `shrug`, `point`, `follow`, `unfollow`, `knock` and `bell` need no entry |
 | `userIds` | whether the page gets the user id of those this user may start a chat with |
+| `memberIds` | false unless it is true: whether the page is told the user id of everybody it is told of there, as `memberId`. For a place whose people all have each other in a list already, as those in one call do, so that the page finds somebody in that list. It is no leave to start a chat: that is `userId`, which goes by its own rule |
 
 **Nobody watches unseen.** Besides `shown`, a user is told of another, and hears them, only if the other's answer has the zone the
 user is in as `full` or `veiled`: one who stands in a zone that the other's answer has as `none`, or not at all, sees nobody who is not to know
@@ -988,7 +989,7 @@ that somebody can be there. `sees` `all` is without this rule too.
 **Each tab of a user is a person** in a place: it stands where that tab has it, and the user's other tabs are told of it as others are (`own`, with
 no name). A page says in its join which tab it is: 8 to 32 small hexadecimal digits, random, which it keeps for a reload. Pages of a user that say
 none, or the same, are one person, at the page used last. Whoever is told of more than one tab of a user is told the first four digits of each (`tab`),
-to tell them apart, and nobody is told more of it. They are given none for a user they may not know the name of, nor for one behind the glass, nor
+to tell them apart, and nobody is told more of it. They are given none for a user they may not know the name of, unless the answer has `memberIds`, nor for one behind the glass, nor
 before both have been told; but a `figure` that is the user's own is the same in every tab, and so shows that two are of one. The id a tab has in the place is random and says nothing of the user; it stays through a renewal, a reload and a connection
 that was lost, and is another when it comes back after more than ten seconds or at another server of a cluster. A user has at most four
 pages in a place on each server; with one more, a lost connection or else the oldest goes (`elsewhere`). They have at most eight ids there
@@ -1024,7 +1025,7 @@ as she leaves there is hers. Where that is too much, give the zone as `none`.
 | To the page | |
 |---|---|
 | `joined` `{place, no, me, tab, full, veiled, shown, people}` | `me` is the page's own id there, `tab` what others may be told of its tab, `full` and `veiled` the zones they see so. It comes again when those change |
-| `people` `{place, in, out}` | who came, or is told otherwise (`{id, name, figure, status, userId, username, tab, own}`; `name` null for one who is not named to this user; `tab` where the page is told of more than one tab of that user, `own` true for the user's own other tabs; `username` with a `userId`, where it is not the name), and the ids of who went |
+| `people` `{place, in, out}` | who came, or is told otherwise (`{id, name, figure, status, userId, username, memberId, tab, own}`; `name` null for one who is not named to this user; `tab` where the page is told of more than one tab of that user, `own` true for the user's own other tabs; `username` with a `userId`, where it is not the name; `memberId` where the service's answer has `memberIds`), and the ids of who went |
 | `snap` `{place, at: [[id,x,z,turn,gait]], veiled: [[id,x,z,moving]], more}` | up to five times a second, as somebody moves: all whom the page sees, in whole centimetres and degrees. The nearest 50 are told and the others counted in `more` |
 | `say` `{place, from, what, to, at, text}` | as positions are told; `from` and `to` null where the zone is seen veiled, and not told at all there within a second of the sender's crossing. What is said to one person is told to those who are told of that person too, its `text` to that person alone |
 | `left` `{place, why}` | of the page's place, or of one it asked to join and is not in: then it is still where it was. `refused`; `gone`: nothing was heard of the page; `full`: the place, or the server, is, or the page joins too often; `elsewhere`: the page joined another place, or the person has more than four pages in this one; `off` |

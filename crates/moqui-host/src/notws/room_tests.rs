@@ -656,6 +656,54 @@ fn a_user_id_is_only_given_where_the_service_and_the_chat_allow_it() {
     assert_eq!(len(&snap(&told)["at"]), 1);
 }
 
+/// Where the service says that they know each other, as those in one call do, each is told who everybody is, also one they
+/// may not start a chat with or be told the name of, and which of two tabs; what lets a page offer a chat is as elsewhere,
+/// and it ends with the answer.
+#[test]
+fn who_everybody_is_is_told_where_the_service_says_so_and_offers_no_chat() {
+    let mut world = World::new();
+    names::put_person_for_test("member-ada", "member-bob", "Bob", true);
+    names::put_person_for_test("member-ada", "member-eve", "", false);
+    let known = with(guest(), "memberIds", json!(true));
+    let ada = world.join("member-ada", [1.0, 2.0], &known);
+    let _bob = world.join("member-bob", [3.0, 4.0], &guest());
+    let _eve = world.join_tab("member-eve", "a3f20b11c9d8", [4.0, 4.0], &guest());
+    let _eve_too = world.join_tab("member-eve", "9b7e0b11c9d8", [5.0, 4.0], &guest());
+    let told = |world: &World| {
+        let mut all: Vec<String> = Vec::new();
+        for frame in world.told(&ada) {
+            for person in frame["people"]
+                .as_array()
+                .or(frame["in"].as_array())
+                .into_iter()
+                .flatten()
+            {
+                all.push(format!(
+                    "{} {} {} {}",
+                    person["name"], person["memberId"], person["userId"], person["tab"]
+                ));
+            }
+        }
+        all.sort();
+        all
+    };
+    assert_eq!(
+        told(&world),
+        [
+            r#""Bob" "member-bob" "member-bob" null"#,
+            r#"null "member-eve" null "9b7e""#,
+            r#"null "member-eve" null "a3f2""#,
+        ]
+    );
+    // the answer says so no more: nobody is told by the card that is there still
+    world.pass(35_000);
+    world.answer_all(&guest());
+    world.pass(400);
+    let after = told(&world);
+    assert_eq!(after.len(), 3, "{after:?}");
+    assert!(!after.concat().contains("member-eve"), "{after:?}");
+}
+
 /// One who is not shown is sent to nobody and is sent nobody, nor hears what is said; an answer may let somebody see without
 /// being shown, and still they are not shown.
 #[test]
@@ -1629,7 +1677,7 @@ fn an_answer_in_a_wrong_form_is_no_answer() {
     }
     let least = json!({ "admitted": true, "bounds": [0, 0, 9, 9], "zones": [{ "id": "a", "boxes": [[0, 0, 9, 9]] }] });
     let least = rights(&least).unwrap().unwrap();
-    assert!(!least.shown && !least.user_ids && !least.sees_unshown);
+    assert!(!least.shown && !least.user_ids && !least.member_ids && !least.sees_unshown);
     assert_eq!(
         (least.sees("a"), least.zone_at(1.0, 1.0).unwrap().enters),
         (Sees::Nothing, false)

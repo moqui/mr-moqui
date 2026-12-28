@@ -800,6 +800,9 @@ left:
   call that two tabs of a browser give each other (`tellTabs` in `WebrootCrypto.js`, and what `take` in
   `WebrootCallKeys.js` accepts of it); and whose acknowledgement of a recording or a transcript a new leg starts with (`partyAnswer` in
   `CallRecordings.js` and `CallCaptions.js`), and that a transfer closes all legs of who made it (`transferLeave`).
+- **And after it:** `memberIds` in the answer of a `socket-room` service (`notws/room.rs`, `notws/room/rights.rs`): that a place whose service
+  does not say so tells no user id but by `userIds` and the chat's rule, and that a card is made anew when the answer changes
+  ([Routes](../docs/security/Attack-Surface-Routes.md)).
 - **The final pin**, and the check of every entry here at those commits, just before the release.
 - **Of the units, still to read:** the MySQL driver's `transmute` of a lifetime (E5), and the four untriaged shapes of
   P5 (unbounded work, git, sign-in entry points, global flags).

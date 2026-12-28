@@ -248,6 +248,9 @@ along with this software (see the LICENSE.md file). If not, see
                 of one person. The words wave, nod, shrug, point, follow, unfollow, knock and bell need no entry.</description></parameter>
             <parameter name="userIds" type="Boolean"><description>Whether the page is given the user id of those this user may start a
                 chat with</description></parameter>
+            <parameter name="memberIds" type="Boolean"><description>Whether the page is told of everybody it is told of there who they
+                are (memberId, a user id), to find them in a list this user has already: only for a place where all know each
+                other so, as those in one call do. It is no leave to start a chat, which userId alone is.</description></parameter>
         </out-parameters>
     </service>
     <service verb="call" noun="Target" type="interface">
