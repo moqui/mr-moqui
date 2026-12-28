@@ -24,8 +24,9 @@ use super::super::archive::{self, part, Package};
 use super::super::office::{main_part, walk, Attrs, Dialect, Item};
 use super::super::Result;
 use super::blocks::{Block, Html, Kind, Look, Mark, Marks, Words};
-use super::docx_styles::{outline_level, read_look, ListOf, Lists, Styles, LEVELS};
+use super::docx_styles::{outline_level, read_look, ListOf, Lists, Styles};
 use super::ooxml::{equation_sign, is_on, title, Alternates, Named};
+use super::word::{joined, shown_sign, Fields};
 use super::{address, leading_heading, page, whole, without, words_of, Converted, Kept, PartPictures, Pick};
 use super::{COMMENTS, DELETED, EQUATIONS, HEADERS, HEADING_NUMBERS, HIDDEN, NUMBERING, OBJECTS};
 use super::{PARTS_UNREAD, PICTURES_MISSING, SYMBOLS};
@@ -145,17 +146,6 @@ const ENDNOTE: &str = "endnote";
 /// A note, by what it is and its id.
 type Note = (&'static str, String);
 
-/// A field: what it is told to show, and what it shows.
-#[derive(Default)]
-struct Field {
-    instruction: String,
-    /// Whether what follows is what it shows.
-    shows: bool,
-    /// Whether the text at this place is not one of the page: a field's instruction, or a table of contents.
-    hides: bool,
-    link: Option<Rc<str>>,
-}
-
 #[derive(Default)]
 struct Paragraph {
     words: Words,
@@ -193,7 +183,7 @@ struct Story {
     paragraph: Option<Paragraph>,
     run: Option<Run>,
     link: Option<Rc<str>>,
-    fields: Vec<Field>,
+    fields: Fields,
     tables: Vec<Table>,
     /// The alternative text of the picture that comes next.
     alternative: String,
@@ -208,13 +198,11 @@ struct Story {
 
 impl Story {
     fn hides(&self) -> bool {
-        self.fields.last().is_some_and(|field| field.hides)
+        self.fields.hide()
     }
 
     fn link(&self) -> Option<Rc<str>> {
-        self.link
-            .clone()
-            .or_else(|| self.fields.last().and_then(|field| field.link.clone()))
+        self.link.clone().or_else(|| self.fields.link())
     }
 
     /// The text ends. One that ends in a field that hides it may have lost words of the page.
@@ -357,15 +345,13 @@ impl Reader<'_> {
             }
             "fldSimple" => {
                 let instruction = a.get("w:instr").cloned().unwrap_or_default();
-                self.begin_field(instruction);
-                self.show_field();
+                story.fields.begin(instruction);
+                story.fields.show();
             }
             "fldChar" => match a.get("w:fldCharType").map(String::as_str) {
-                Some("begin") => self.begin_field(String::new()),
-                Some("separate") => self.show_field(),
-                Some("end") => {
-                    story.fields.pop();
-                }
+                Some("begin") => story.fields.begin(String::new()),
+                Some("separate") => story.fields.show(),
+                Some("end") => story.fields.end(),
                 _ => {}
             },
             "footnoteReference" => self.note_sign(FOOTNOTE, a)?,
@@ -538,9 +524,7 @@ impl Reader<'_> {
             "t" => story.in_text = false,
             "instrText" => story.in_instruction = false,
             "hyperlink" => story.link = None,
-            "fldSimple" => {
-                story.fields.pop();
-            }
+            "fldSimple" => story.fields.end(),
             "d" => self.words(")")?,
             "txbxContent" if is_within => {
                 self.end_paragraph()?;
@@ -594,9 +578,7 @@ impl Reader<'_> {
     fn text(&mut self, text: &str) -> Result {
         let story = self.story();
         if story.in_instruction {
-            if let Some(field) = story.fields.last_mut().filter(|field| !field.shows) {
-                field.instruction.push_str(text);
-            }
+            story.fields.write(text);
             return Ok(());
         }
         if story.in_text {
@@ -687,29 +669,6 @@ impl Reader<'_> {
         Ok(())
     }
 
-    // ---------- fields ----------
-
-    fn begin_field(&mut self, instruction: String) {
-        self.story().fields.push(Field {
-            instruction,
-            hides: true,
-            ..Field::default()
-        });
-    }
-
-    fn show_field(&mut self) {
-        let fields = &mut self.story().fields;
-        let Some(mut field) = fields.pop() else { return };
-        let around = fields.last();
-        field.shows = true;
-        field.hides = around.is_some_and(|field| field.hides) || field.is("TOC");
-        field.link = match field.address() {
-            Some(to) => Some(address(&to)),
-            None => around.and_then(|field| field.link.clone()),
-        };
-        fields.push(field);
-    }
-
     // ---------- paragraphs ----------
 
     fn end_paragraph(&mut self) -> Result {
@@ -728,26 +687,10 @@ impl Reader<'_> {
             self.lists
                 .next(&list, paragraph.style.as_ref(), heading.is_some(), styles)
         };
-        let block = match (heading, kind, mark) {
-            (Some(level), _, (_, mark)) => {
-                if matches!(mark, Mark::Number(_)) && !words.is_empty() {
-                    self.note(HEADING_NUMBERS);
-                }
-                Block::Heading(level)
-            }
-            (None, Kind::Title, _) => Block::Heading(1),
-            (None, _, (level, Mark::Point)) => Block::Item { level, number: None },
-            (None, _, (level, Mark::Number(number))) => Block::Item {
-                level,
-                number: Some(number),
-            },
-            (None, Kind::Quote, _) => Block::Quote,
-            (None, Kind::Code, _) => Block::Code,
-            // in the item before it, whatever its level is
-            (None, Kind::More, _) => Block::More { level: LEVELS },
-            (None, Kind::Plain, _) if paragraph.has_no_number() => Block::More { level: LEVELS },
-            (None, Kind::Plain, _) => Block::Plain,
-        };
+        if heading.is_some() && matches!(mark.1, Mark::Number(_)) && !words.is_empty() {
+            self.note(HEADING_NUMBERS);
+        }
+        let block = Block::of(heading, kind, mark, paragraph.has_no_number());
         if kind == Kind::Title && self.title.is_empty() {
             self.title = words_of(words.html());
         }
@@ -818,138 +761,4 @@ fn marks(run: &Run, paragraph: &Paragraph, styles: &Styles) -> (Marks, bool) {
     };
     let is_hidden = run.look.hidden.or(own.hidden).or(around.hidden).unwrap_or_default();
     (marks, is_hidden)
-}
-
-impl Field {
-    fn is(&self, name: &str) -> bool {
-        let first = self.instruction.split_whitespace().next();
-        first.is_some_and(|first| first.eq_ignore_ascii_case(name))
-    }
-
-    /// Where it links to, when it is a link: `HYPERLINK "address" \l "place"`.
-    fn address(&self) -> Option<String> {
-        if !self.is("HYPERLINK") {
-            return None;
-        }
-        let mut rest = self.instruction.trim_start().get("HYPERLINK".len()..)?;
-        let (mut to, mut near) = (String::new(), String::new());
-        let mut before = None;
-        while let Some((word, after)) = word_of(rest) {
-            rest = after;
-            if word.starts_with('\\') && word.len() == 2 {
-                before = word.chars().nth(1);
-                continue;
-            }
-            match before.take() {
-                Some('l') => near = word,
-                // the text that is shown over it, and the window
-                Some('o' | 't') => {}
-                _ if to.is_empty() => to = word,
-                _ => {}
-            }
-        }
-        Some(joined(&to, &near))
-    }
-}
-
-fn joined(to: &str, near: &str) -> String {
-    if near.is_empty() || to.contains('#') {
-        return to.to_string();
-    }
-    format!("{to}#{near}")
-}
-
-/// The first word of a field's instruction, one in quotes whole, and what follows it.
-fn word_of(text: &str) -> Option<(String, &str)> {
-    let text = text.trim_start();
-    let first = text.chars().next()?;
-    if !matches!(first, '"' | '\u{201c}' | '\u{201d}') {
-        let end = text.find(char::is_whitespace).unwrap_or(text.len());
-        return Some((text[..end].to_string(), &text[end..]));
-    }
-    let mut word = String::new();
-    let mut escaped = false;
-    for (at, c) in text.char_indices().skip(1) {
-        match c {
-            _ if escaped => {
-                word.push(c);
-                escaped = false;
-            }
-            '\\' => escaped = true,
-            '"' | '\u{201c}' | '\u{201d}' => return Some((word, &text[at + c.len_utf8()..])),
-            c => word.push(c),
-        }
-    }
-    Some((word, ""))
-}
-
-/// A sign of a font as a sign that any font has. The fonts of signs alone are placed from U+F000 on.
-fn shown_sign(font: &str, sign: char) -> Option<char> {
-    let place = match u32::from(sign) {
-        code @ 0xf000..=0xf0ff => code - 0xf000,
-        code @ 0x20..=0xff => code,
-        0xe000..=0xefff | 0xf100..=0xf8ff | 0..=0x1f => return None,
-        _ => return Some(sign),
-    };
-    let known: &[(u32, char)] = match font.to_ascii_lowercase().as_str() {
-        "wingdings" => &[
-            (0x6c, '●'),
-            (0x6e, '■'),
-            (0x6f, '☐'),
-            (0x71, '☐'),
-            (0x76, '❖'),
-            (0x9f, '•'),
-            (0xa7, '▪'),
-            (0xa8, '☐'),
-            (0xd8, '➢'),
-            (0xdf, '←'),
-            (0xe0, '→'),
-            (0xe1, '↑'),
-            (0xe2, '↓'),
-            (0xe8, '➔'),
-            (0xf0, '⇨'),
-            (0xfb, '✗'),
-            (0xfc, '✓'),
-            (0xfd, '☒'),
-            (0xfe, '☑'),
-        ],
-        "wingdings 2" => &[
-            (0x4f, '✗'),
-            (0x50, '✓'),
-            (0x51, '☒'),
-            (0x52, '☑'),
-            (0x53, '☒'),
-            (0x54, '☒'),
-            (0xa3, '☐'),
-        ],
-        "symbol" => &[
-            (0x61, 'α'),
-            (0x62, 'β'),
-            (0x64, 'δ'),
-            (0x6c, 'λ'),
-            (0x6d, 'μ'),
-            (0x70, 'π'),
-            (0x73, 'σ'),
-            (0x44, 'Δ'),
-            (0x53, 'Σ'),
-            (0x57, 'Ω'),
-            (0xa3, '≤'),
-            (0xae, '→'),
-            (0xb0, '°'),
-            (0xb1, '±'),
-            (0xb3, '≥'),
-            (0xb4, '×'),
-            (0xb7, '•'),
-            (0xb9, '≠'),
-            (0xbb, '≈'),
-            (0xd2, '®'),
-            (0xd3, '©'),
-            (0xd4, '™'),
-        ],
-        "webdings" | "wingdings 3" => &[],
-        // a font of letters
-        _ if u32::from(sign) < 0xf000 => return Some(sign),
-        _ => &[],
-    };
-    known.iter().find(|(at, _)| *at == place).map(|(_, sign)| *sign)
 }

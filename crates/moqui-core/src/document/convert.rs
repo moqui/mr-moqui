@@ -41,7 +41,7 @@ type Map = BTreeMap<String, Value>;
 pub(crate) const APART: &str = "document-markdown";
 
 /// What is told of each note, with `${count}`.
-const NOTES: [(&str, &str); 19] = [
+const NOTES: [(&str, &str); 20] = [
     (
         markup::PICTURES_MISSING,
         "Pictures left out, as they are not in the file: ${count}",
@@ -69,6 +69,10 @@ const NOTES: [(&str, &str); 19] = [
     (
         markup::CHARACTERS,
         "Some characters may be wrong, as the file does not say how it is written",
+    ),
+    (
+        markup::CODE_PAGE,
+        "Some characters may be wrong, as the file uses an old encoding that is not known here",
     ),
     (markup::ARTICLE, "Only the main article of the web page is kept"),
     (
@@ -280,6 +284,7 @@ fn kind_of(name: &str, mime: &str, bytes: &[u8]) -> Result<&'static str> {
         "odt" => "odt",
         "odp" => "odp",
         "pptx" => "pptx",
+        "rtf" => "rtf",
         _ => return Err("unsupportedFormat"),
     })
 }
@@ -317,6 +322,7 @@ fn convert_here(
         "odt" => markup::odf::read(bytes, None, doc),
         "odp" => markup::odf::read(bytes, Some(slide), doc),
         "pptx" => markup::pptx::read(bytes, slide, doc),
+        "rtf" => markup::rtf::read(bytes, doc),
         _ => Err("unsupportedFormat"),
     }
 }

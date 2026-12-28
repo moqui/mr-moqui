@@ -24,6 +24,8 @@ use super::*;
 
 #[path = "office_convert_tests.rs"]
 mod office;
+#[path = "rtf_convert_tests.rs"]
+mod rtf;
 
 const TIME: Duration = Duration::from_secs(60);
 

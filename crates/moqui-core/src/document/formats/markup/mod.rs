@@ -40,6 +40,9 @@ pub(in crate::document) mod odf;
 mod odf_styles;
 mod ooxml;
 pub(in crate::document) mod pptx;
+pub(in crate::document) mod rtf;
+mod rtf_tables;
+pub(in crate::document::formats) mod word;
 
 /// The most bytes of Markdown of one page.
 pub(in crate::document) const PAGE: usize = 1024 * 1024;
@@ -67,6 +70,7 @@ pub(in crate::document) const PICTURES_ELSEWHERE: &str = "picturesElsewhere";
 pub(in crate::document) const LINKS_AS_WORDS: &str = "linksAsWords";
 pub(in crate::document) const PARTS_UNREAD: &str = "partsUnread";
 pub(in crate::document) const CHARACTERS: &str = "characters";
+pub(in crate::document) const CODE_PAGE: &str = "codePage";
 pub(in crate::document) const ARTICLE: &str = "article";
 pub(in crate::document) const HEADERS: &str = "headers";
 pub(in crate::document) const COMMENTS: &str = "comments";
@@ -102,7 +106,7 @@ pub(in crate::document) struct Picture {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::document) struct Converted {
-    /// `html`, `md`, `txt`, `epub`, `docx`, `odt`, `pptx`, `odp`.
+    /// `html`, `md`, `txt`, `epub`, `docx`, `odt`, `pptx`, `odp`, `rtf`.
     pub format: String,
     /// Empty when the file gives it none.
     pub title: String,

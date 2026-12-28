@@ -18,12 +18,9 @@ use std::collections::{HashMap, HashSet};
 
 use super::super::office::{walk, Attrs, Dialect, Item};
 use super::super::Result;
-use super::blocks::{Kind, Look, Mark, MOST_BASES};
+use super::blocks::{Kind, Look, Mark, LEVELS, MOST_BASES};
 use super::ooxml::is_on;
 use crate::document::Document;
-
-/// The levels a list has.
-pub(super) const LEVELS: usize = 9;
 
 /// Read one of the properties of a run.
 pub(super) fn read_look(look: &mut Look, name: &str, a: &Attrs) {
@@ -75,7 +72,7 @@ pub(super) struct Style {
     pub look: Look,
     pub list: ListOf,
     /// The level of a heading, or none where the style says that it is none.
-    outline: Option<Option<u8>>,
+    pub outline: Option<Option<u8>>,
     kind: Option<Kind>,
     /// Whether it is for code within a line.
     pub is_code: bool,
@@ -83,7 +80,7 @@ pub(super) struct Style {
 
 impl Style {
     /// What it says by its name, which Word keeps in English.
-    fn named(&mut self, name: &str) {
+    pub fn named(&mut self, name: &str) {
         let name = name.to_ascii_lowercase();
         let heading = name
             .strip_prefix("heading ")
@@ -101,6 +98,16 @@ impl Style {
             name.as_str(),
             "html code" | "source text" | "verbatim char" | "code char"
         );
+    }
+
+    /// Take from the style this is based on what this does not say.
+    pub fn based_on(&mut self, base: &Self) {
+        self.look = self.look.or(base.look);
+        self.outline = self.outline.or(base.outline);
+        // what is based on the title is a line under it
+        self.kind = self.kind.or(base.kind.filter(|kind| *kind != Kind::Title));
+        self.list.number = self.list.number.take().or_else(|| base.list.number.clone());
+        self.list.level = self.list.level.or(base.list.level);
     }
 
     /// The level of the heading its paragraphs are.
@@ -185,12 +192,7 @@ impl Styles {
             let Some((id, base)) = self.bases.get(at).and_then(|id| self.by_id.get_key_value(id)) else {
                 break;
             };
-            whole.look = whole.look.or(base.look);
-            whole.outline = whole.outline.or(base.outline);
-            // what is based on the title is a line under it
-            whole.kind = whole.kind.or(base.kind.filter(|kind| *kind != Kind::Title));
-            whole.list.number = whole.list.number.or_else(|| base.list.number.clone());
-            whole.list.level = whole.list.level.or(base.list.level);
+            whole.based_on(base);
             at = id;
         }
         whole
@@ -207,25 +209,26 @@ impl Styles {
 
 /// How the items of one level of a list are numbered.
 #[derive(Clone, Debug)]
-struct Level {
-    format: String,
-    text: String,
-    start: u32,
+pub(super) struct Level {
+    pub format: String,
+    pub text: String,
+    pub start: u32,
     /// The paragraph style whose paragraphs are items of this level.
     style: Option<String>,
 }
 
-impl Level {
-    fn begin(a: &Attrs) -> (usize, Self) {
-        let level = Self {
+impl Default for Level {
+    fn default() -> Self {
+        Self {
             format: "decimal".to_string(),
             text: String::new(),
             start: 1,
             style: None,
-        };
-        (level_of(a), level)
+        }
     }
+}
 
+impl Level {
     fn read(&mut self, name: &str, a: &Attrs) {
         let Some(value) = a.get("w:val") else { return };
         match name {
@@ -253,25 +256,25 @@ fn level_of(a: &Attrs) -> usize {
 
 /// The numbers that lists share (`abstractNum`).
 #[derive(Default)]
-struct Shared {
-    levels: HashMap<usize, Level>,
+pub(super) struct Shared {
+    pub levels: HashMap<usize, Level>,
     /// The numbering style whose list this is.
     style: Option<String>,
 }
 
 /// A list (`num`): those it shares its numbers with, and what is its own.
 #[derive(Default)]
-struct Own {
-    shared: String,
-    levels: HashMap<usize, Level>,
-    starts: HashMap<usize, u32>,
+pub(super) struct Own {
+    pub shared: String,
+    pub levels: HashMap<usize, Level>,
+    pub starts: HashMap<usize, u32>,
 }
 
 /// The lists of a document, and how far their numbers are.
 #[derive(Default)]
 pub(super) struct Lists {
-    shared: HashMap<String, Shared>,
-    own: HashMap<String, Own>,
+    pub shared: HashMap<String, Shared>,
+    pub own: HashMap<String, Own>,
     counts: HashMap<String, [Option<u32>; LEVELS]>,
     /// The lists that begin at a number of their own, once they have begun.
     begun: HashSet<(String, usize)>,
@@ -292,7 +295,7 @@ impl Lists {
                 Item::End("abstractNum") => lists.shared.extend(shared.take()),
                 Item::Start("num", a) => own = Some((id(a, "w:numId"), Own::default())),
                 Item::End("num") => lists.own.extend(own.take()),
-                Item::Start("lvl", a) => open = Some(Level::begin(a)),
+                Item::Start("lvl", a) => open = Some((level_of(a), Level::default())),
                 Item::End("lvl") => {
                     let levels = match (own.as_mut(), shared.as_mut()) {
                         (Some((_, own)), _) => &mut own.levels,
@@ -328,6 +331,15 @@ impl Lists {
             Ok(())
         })?;
         Ok(lists)
+    }
+
+    /// Whether there is such a list, with this level.
+    pub fn know(&self, list: &ListOf) -> bool {
+        let own = list.number.as_ref().and_then(|number| self.own.get(number));
+        own.zip(list.level).is_some_and(|(own, at)| {
+            let shared = self.shared.get(&own.shared);
+            own.levels.contains_key(&at) || shared.is_some_and(|shared| shared.levels.contains_key(&at))
+        })
     }
 
     /// The next number of the list, for a paragraph of the style `style` and one that `is_heading` or not.
