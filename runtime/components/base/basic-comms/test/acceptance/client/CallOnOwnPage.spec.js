@@ -2,6 +2,9 @@
 // between two browsers and Chromium's fake devices: a member of a room joins its meeting to listen, with no device asked
 // for, while the host on the call page hears and sees them come; turns the microphone on, then the camera; hears the host
 // more quietly; asks for the host's picture only while a wish wants it; and follows the board on the stage as a picture.
+// Then the desktop client's app window (a stand-in host): a call through a screen's transitions is that window's, one
+// without them opens in the main window, whose lobby opens no device for one who joins to listen; a muted one on hold comes
+// back muted; and after a reload the call is left by the transitions it was joined through.
 // Run: ./moq accept basic-comms --spec CallOnOwnPage
 const MEMBER = "calls.client.b", PASSWORD = "Meadow-quartz-43!"
 let host = null, member = null
@@ -38,26 +41,38 @@ spec({
     }
 })
 
+// a meeting of a new room of the two, the host in it; its callSessionId
+const openMeeting = memberId => {
+    const id = host.evaluate(async (memberId) => {
+        const chat = await moqui.request("/apps/BasicComms/Chat/createRoom", {method: "POST",
+            params: {roomTypeEnumId: "private", encrypted: false, roomName: "Own page " + Date.now(), memberUserIds: memberId}})
+        const link = await moqui.call.request("createCallLink", {name: "Own page", chatRoomId: chat.json.chatRoomId, policy: "link"})
+        const opened = await moqui.call.request("openCallLink", {callLinkId: link.callLinkId})
+        moqui.call.open(opened.callSessionId)
+        await moqui.call.join(opened.callSessionId, opened.callLegId, {video: true})
+        return opened.callSessionId
+    }, memberId)
+    host.waitFor(() => moqui.call.state.phase === "connected", {timeout: 25})
+    return id
+}
+// what the page asks the browser for, from here on
+const countAsks = page => page.evaluate(() => {
+    const media = navigator.mediaDevices, ask = media.getUserMedia.bind(media)
+    window.asked = []
+    media.getUserMedia = wanted => { asked.push(Object.keys(wanted).filter(kind => wanted[kind]).join("+")); return ask(wanted) }
+    return true
+})
+const HEARS = () => moqui.call.state.phase === "connected" && Object.values(moqui.call.state.remotes).some(r => r.stream && r.stream.getAudioTracks().length)
+
 feature("a member of a room's meeting listens first, speaks and shows themself later, and takes only what the page shows", {
     when() {
         host.goto("/qapps/BasicComms/Calls")
         member.goto("/qapps/BasicComms/Home")
         const memberId = member.evaluate(() => moqui.call.me)
-        const meeting = host.evaluate(async (memberId) => {
-            const chat = await moqui.request("/apps/BasicComms/Chat/createRoom", {method: "POST",
-                params: {roomTypeEnumId: "private", encrypted: false, roomName: "Own page " + Date.now(), memberUserIds: memberId}})
-            const link = await moqui.call.request("createCallLink", {name: "Own page", chatRoomId: chat.json.chatRoomId, policy: "link"})
-            const opened = await moqui.call.request("openCallLink", {callLinkId: link.callLinkId})
-            moqui.call.open(opened.callSessionId)
-            await moqui.call.join(opened.callSessionId, opened.callLegId, {video: true})
-            return opened.callSessionId
-        }, memberId)
-        host.waitFor(() => moqui.call.state.phase === "connected", {timeout: 25})
+        const meeting = openMeeting(memberId)
 
+        countAsks(member)
         const joined = member.evaluate(async (id) => {
-            const media = navigator.mediaDevices, ask = media.getUserMedia.bind(media)
-            window.asked = []
-            media.getUserMedia = wanted => { asked.push(Object.keys(wanted).filter(kind => wanted[kind]).join("+")); return ask(wanted) }
             const json = await moqui.call.joinCall(id, {through: "/apps/BasicComms/Calls", listenOnly: true})
             return {leg: !!json.callLegId, error: moqui.call.state.error}
         }, meeting)
@@ -149,5 +164,57 @@ feature("a member of a room's meeting listens first, speaks and shows themself l
         askedLater.join() === "audio,video"
         before.loaded === false && before.isEmpty === true && before.width === 640
         drawn.isEmpty === false && drawn.blue === true && drawn.errors === 0
+    }
+})
+
+feature("in an app window a call through a screen's own transitions is that window's; the main window's lobby opens no device to listen; a hold keeps the microphone off, and a reload the way to leave", {
+    when() {
+        host.goto("/qapps/BasicComms/Calls")
+        member.goto("/qapps/BasicComms/Home")
+        const meeting = openMeeting(member.evaluate(() => moqui.call.me))
+        countAsks(member)
+        const started = member.evaluate(async (id) => {
+            window.shell = []
+            const host = window.moquiDesktop
+            window.moquiDesktop = {openInShell: path => { shell.push(path); return Promise.resolve() }}
+            const away = await moqui.call.joinCall(id, {listenOnly: true})
+            const here = await moqui.call.joinCall(id, {through: "/apps/BasicComms/Calls", listenOnly: true})
+            window.moquiDesktop = host
+            return {away: away.reasonCode, here: !!here.callLegId, path: shell[0], opened: shell.length}
+        }, meeting)
+        member.waitFor(HEARS, {timeout: 25})
+        const askedInWindow = member.evaluate(() => asked.slice())
+
+        // the microphone on and muted, the call on hold and back
+        member.evaluate(async () => { await moqui.call.addAudio(); moqui.call.toggleMute(); await moqui.call.hold(); await moqui.call.resume(); return true })
+        member.waitFor(HEARS, {timeout: 25})
+        const back = member.evaluate(() => ({muted: moqui.call.state.muted, on: moqui.call.state.localStream.getAudioTracks()[0].enabled, asked: asked.slice(), panel: moqui.call.state.panel}))
+
+        // the page loaded again: the call is left by what the tab kept
+        member.goto("/qapps/BasicComms/Home")
+        const left = member.evaluate(async (id) => {
+            const base = moqui.call.paths[id], json = await moqui.call.request("leaveCall", {callSessionId: id})
+            return {base, refused: json.reasonCode || json.errors || null}
+        }, meeting)
+
+        // the address the main window was given
+        member.goto("/qapps/BasicComms/Home")
+        countAsks(member)
+        member.evaluate((path) => { moqui.webrootVue.setUrl(path); return true }, started.path)
+        member.waitFor(() => !!document.querySelector(".m-call .q-toggle"), {timeout: 15})
+        member.getByRole("button", {name: "Join", exact: true}).click()
+        member.waitFor(HEARS, {timeout: 25})
+        const listening = member.evaluate(() => ({asked, listenOnly: moqui.call.state.listenOnly, error: moqui.call.state.error}))
+        member.evaluate(async () => { await moqui.call.leave(); return true })
+        host.evaluate(() => moqui.call.endForAll())
+        return {started, askedInWindow, back, left, listening}
+    },
+    then({started, askedInWindow, back, left, listening}) {
+        started.away === "elsewhere" && started.here === true && started.opened === 1
+        started.path.endsWith("&listenOnly=true")
+        askedInWindow.length === 0
+        back.muted === true && back.on === false && back.asked.join() === "audio,audio" && back.panel === null
+        left.base === "/apps/BasicComms/Calls" && left.refused === null
+        listening.asked.length === 0 && listening.listenOnly === true && listening.error === ""
     }
 })

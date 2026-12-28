@@ -2186,7 +2186,8 @@ Inbox (Mail), Compose, Calls/Call and Calls/Dialer are bundled, from their own `
 (`window.__moquiCryptoInShell`) `moqui.crypto.elsewhere()` is true: `ensureDevice` and each call that needs the device
 refuse with `reasonCode` `elsewhere`, and an encrypted room offers Open in Chat. `moqui.callKeys.elsewhere()` follows it
 and `prepare` refuses with `elsewhere`. `moqui.call` there rings silently, and its Answer, Join and Return open the call
-in the shell (`openInShell`).
+in the shell (`openInShell`), but for a call through a screen's own transitions, which its page keeps
+([Calls on a page of your own](#calls-on-a-page-of-your-own)).
 
 **`WebrootCall.render.js`** is the render functions of `WebrootCall.js`'s components, precompiled so the shell's CSP needs
 no `unsafe-eval`. It loads after `WebrootCall.js` on `/qapps`, the guest page (`PublicShell.xml`) and the shell, and a
@@ -2201,22 +2202,30 @@ app, uses these:
 
 | Member | What it does |
 |---|---|
-| `join(callSessionId, callLegId, {through, listenOnly, video, stream})` | Connects this page. `through` is the base path of the transitions that every request about this call takes until it ends (`"/apps/<app>/<screen>"`; the default is the Comms app's `Calls`), so that the screen's own access applies; a path of this server only, anything else throws. `listenOnly` asks for no device and shows no error for having none. `stream` is one already open (a preview's) |
-| `startCall(params, options)`, `joinCall(id, options)`, `moveHere(id, options)` | Ask the server for the leg, then `join` with the same options. With `through`, `startCall` and `moveHere` open no call page |
-| `addAudio()` | The microphone of one who joined to listen: the browser asks now, and the track goes into the same connection. Answers false when it was refused. The call's own microphone button does the same (`toggleMute`); `addVideo()` and `toggleVideo()` do it for the camera |
-| `setVolume(legId, 0..1)`, `volumeOf(legId)` | How loud this page hears a person, for the call's length: their voice and what they share, on another device of theirs too. An iPhone keeps an element's volume at 1, so there it is a WebAudio gain |
+| `join(callSessionId, callLegId, {through, listenOnly, video, stream})` | Connects this page. `through` is the base path of the transitions that every request about this call takes until it ends (`"/apps/<app>/<screen>"`; the default is the Comms app's `Calls`), so that the screen's own access applies; a path of this server only, anything else throws. The tab keeps it, so a call the user is still in after a reload is resumed and left by it. `listenOnly` asks for no device and shows no error for having none. `stream` is one already open (a preview's), and is the call's from then on |
+| `startCall(params, options)`, `joinCall(id, options)`, `moveHere(id, options)` | Ask the server for the leg, then `join` with the same options. With `through` they open no call page, as the page that asks shows the call; nor does Resume |
+| `addAudio()` | The microphone of one who joined to listen: the browser asks now, and the track goes into the same connection. Answers false when it was refused. The call's own microphone button does the same (`toggleMute`); `addVideo()` and `toggleVideo()` do it for the camera. Pressed again while the browser asks, it asks once |
+| `setVolume(legId, 0..1)`, `volumeOf(legId)` | How loud this page hears a person, until the call ended, also after a hold or a leave: their voice and what they share, on another device of theirs too. An iPhone keeps an element's volume at 1, so there it is a WebAudio gain |
 | `wish(name)` | What a part of the page shows of the people: `set({[legId]: {camera: "none", "low", "medium" or "high", screen: true or false}})` with all it shows, each time that changes, and `end()` |
-| `watchRooms(chatRoomIds, {through})` | Keeps `state.roomCalls[chatRoomId]`, `{callSessionId or null, inCount}`, for the rooms whose call the user may join; a room that is missing is one they may not. Answers the function that ends it |
+| `watchRooms(chatRoomIds, {through})` | Keeps `state.roomCalls[chatRoomId]`, `{callSessionId or null, inCount}`, for the rooms whose call the user may join; a room that is missing is one they may not. A room watched through several screens is asked for through each. Answers the function that ends it |
 
-`state.listenOnly` is true until the microphone is on, and `state.muted` with it, which the others are told. Nothing but
-the user's own press opens a device: not the talk key, a headset's or Telecom's mute, nor Resume after a hold.
+`state.listenOnly` is true until the microphone is on, and `state.muted` with it, which the others are told. While it is,
+only a press of Unmute or the talk button opens the microphone: not a talk key (Space, the desktop app's, a headset's),
+Telecom's own mute state, nor Resume. Resume brings back a microphone that was on as it was, muted or not.
 `state.hand` and `state.remotes[legId].hand` are the raised hands, and the `handOrder` beside each its number in the order
 they went up, the lowest first and the same on every page (0 when it is down or not numbered yet).
 
 What is received of each person is the greatest that any wish asks for, the call's own window among them while it is
-open; with no wish, it is what that window shows. Less is asked for once it has stayed less for a second and a half. The
-media server takes one layer a person, so a camera and a screen of one leg come together: `screen: true` is `high` for
-both.
+open; with no wish, it is what that window shows. While a share is shown (by that window, or by a wish with `screen` for
+its leg) on a poor network, it is received alone, whatever is wished for. Less is asked for once it has stayed less for
+a second and a half. The media server takes one layer a person, so a camera and a screen of one leg come together:
+`screen: true` is `high` for both.
+
+In an app window of the desktop client, and a server page in the mobile app, a call with `through` is that page's own.
+Without it `startCall`, `joinCall` and `moveHere` open the call's screen in the main window (`reasonCode` `elsewhere`; a
+`stream` given goes off), as they do for an encrypted call, whose keys are there: that needs the Comms app. With
+`listenOnly` the address has `listenOnly=true`, and its lobby opens no device: Join joins to listen, and Join with video
+turned on opens the camera alone.
 
 The rooms are asked for with GET `<through>/roomCalls?chatRoomIdList=a,b` (at most 100 in one, answered with
 `roomCallList` of `{chatRoomId, callSessionId, inCount}`), again when the socket opens or the user's place in a room

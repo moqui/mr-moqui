@@ -719,7 +719,9 @@ and port, pages that start with it, or never.
 
 ## Calls
 
-The shell owns the account's calls, so each call has one owner of its media.
+The shell owns the account's calls, so each call has one owner of its media. The exception is a call that a server page
+shows itself through its own transitions, which is its app window's
+([Qvt-Client](Qvt-Client.md#calls-on-a-page-of-your-own)).
 
 - It rings: a native notification whenever the main window is not focused or is hidden (the host tells the page,
   `bridge::tell_focus`), with sound and no gesture first (CEF's `--autoplay-policy=no-user-gesture-required`).
