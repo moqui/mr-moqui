@@ -1001,13 +1001,18 @@ see who opened the socket. So the framework refuses first, at the join and each 
 session of somebody who signed in as them (Login as), and a presenter's. An agent has no socket, and no access token, app
 password or key made for one use opens one.
 
+**Who may be there is the service's to decide.** The rooms and the voices ask for no mark of an account: whom the service admits
+is told of the others, and hears and is heard by everybody in a space with a `sound`. So the service itself decides about people from outside
+(`EXTERNAL_USER`), about [guarded accounts](../ai/Guarded-Accounts.md) (`GUARDED_ACCOUNT`, such as a child's) and about who is on the server only
+for a household. One thing holds by itself: a user from outside is told the status of nobody, as in the chat.
+
 The service's answer:
 
 | Out | |
 |---|---|
 | `admitted` | anything but true refuses them |
 | `shown` | whether the others see them. **One who is not shown is told of nobody**, unless `sees` is `all` |
-| `figure`, `status` | how they look to the others: a map passed on as it is (1,024 bytes at most), and `available`, `away`, `busy` or `call` |
+| `figure`, `status` | how they look to the others: a map passed on as it is (1,024 bytes at most), and `available`, `away`, `busy` or `call`, which a user from outside is not told |
 | `bounds`, `zones` | in metres: where a position may be, and the zones in it, `{id, boxes: [[x0, z0, x1, z1]], sees, enters, sound}`. The first zone that has a position counts. `enters` is whether this user may be in it, and `sees` how they see those who are: `full`, `veiled` or `none`. `sound`, a text of 1 to 100 characters, lets the people in it [talk to each other](#voices-in-a-place); it counts where the user `enters` the zone and `sees` it `full` |
 | `says` | by word `{crosses, text, seconds}`: whether those who see the zone veiled are told that it was said, whether it may carry a text (80 characters), and the least time between two of one user, over all their tabs. `wave`, `nod`, `shrug`, `point`, `follow`, `unfollow`, `knock` and `bell` need no entry |
 | `userIds` | whether the page gets the user id of those this user may start a chat with |
@@ -1058,7 +1063,7 @@ as she leaves there is hers. Where that is too much, give the zone as `none`.
 | To the page | |
 |---|---|
 | `joined` `{place, no, me, tab, full, veiled, shown, voice, people}` | `voice` is whether this page can have a voice on this server. `me` is the page's own id there, `tab` what others may be told of its tab, `full` and `veiled` the zones they see so. It comes again when those or `voice` change |
-| `people` `{place, in, out}` | who came, or is told otherwise (`{id, name, figure, status, userId, username, memberId, tab, own, hears, speaks}`; `name` null for one who is not named to this user; `tab` where the page is told of more than one tab of that user, `own` true for the user's own other tabs; `username` with a `userId`, where it is not the name; `memberId` where the service's answer has `memberIds`; `hears` and `speaks` true for one in the same space who listens, and whose microphone is on), and the ids of who went |
+| `people` `{place, in, out}` | who came, or is told otherwise (`{id, name, figure, status, userId, username, memberId, tab, own, hears, speaks}`; `name` null for one who is not named to this user, `status` null for a user from outside, but on their own other tabs; `tab` where the page is told of more than one tab of that user, `own` true for the user's own other tabs; `username` with a `userId`, where it is not the name; `memberId` where the service's answer has `memberIds`; `hears` and `speaks` true for one in the same space who listens, and whose microphone is on), and the ids of who went |
 | `snap` `{place, at: [[id,x,z,turn,gait]], veiled: [[id,x,z,moving]], more}` | up to five times a second, as somebody moves: all whom the page sees, in whole centimetres and degrees. The nearest 50 are told and the others counted in `more` |
 | `say` `{place, from, what, to, at, text}` | as positions are told; `from` and `to` null where the zone is seen veiled, and not told at all there within a second of the sender's crossing. What is said to one person is told to those who are told of that person too, its `text` to that person alone |
 | `left` `{place, why}` | of the page's place, or of one it asked to join and is not in: then it is still where it was. `refused`; `gone`: nothing was heard of the page; `full`: the place, or the server, is, or the page joins too often; `elsewhere`: the page joined another place, or the person has more than four pages in this one; `off` |

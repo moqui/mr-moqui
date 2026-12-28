@@ -79,6 +79,8 @@ pub(super) struct Rights {
     pub(super) user_ids: bool,
     /// They know everybody in this place already, as those in one call do: they are told who each is (`memberIds`).
     pub(super) member_ids: bool,
+    /// They are told whether the others are away, busy or in a call: not one from outside, whom the chat tells of nobody.
+    pub(super) statuses: bool,
 }
 
 fn is_true(value: Option<&Value>) -> bool {
@@ -131,12 +133,12 @@ impl Zone {
 }
 
 impl Rights {
-    /// The answer, none when it refuses.
+    /// The answer, none when it refuses. `is_outside`: its user is an external one.
     ///
     /// # Errors
     ///
     /// What is wrong with an answer that says neither yes nor no in the form it is to have.
-    pub(super) fn of(answer: &BTreeMap<String, Value>) -> Result<Option<Self>, String> {
+    pub(super) fn of(answer: &BTreeMap<String, Value>, is_outside: bool) -> Result<Option<Self>, String> {
         if !is_true(answer.get("admitted")) {
             return Ok(None);
         }
@@ -178,6 +180,7 @@ impl Rights {
             says,
             user_ids: is_true(answer.get("userIds")),
             member_ids: is_true(answer.get("memberIds")),
+            statuses: !is_outside,
         }))
     }
 

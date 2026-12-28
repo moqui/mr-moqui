@@ -947,7 +947,8 @@ impl Member {
             json!([full, veiled, rights.shown, rights.sees_unshown])
         };
         let sees = seen(&self.rights) != seen(&rights);
-        if (self.rights.user_ids, self.rights.member_ids) != (rights.user_ids, rights.member_ids) {
+        let told = |rights: &Rights| (rights.user_ids, rights.member_ids, rights.statuses);
+        if told(&self.rights) != told(&rights) {
             self.cards.clear();
         }
         self.person.look = Arc::clone(&rights.look);
@@ -1209,11 +1210,12 @@ impl Member {
     /// A person as this viewer is told of them.
     fn card(&self, person: &Person) -> Arc<str> {
         let known = self.names.get(&person.user).cloned().unwrap_or_default();
+        let is_own = person.user == self.person.user;
         let mut card = json!({
             "id": person.id, "name": Some(plain(&known.name)).filter(|name| !name.is_empty()),
-            "figure": person.look.figure, "status": person.look.status,
+            "figure": person.look.figure, "status": (is_own || self.rights.statuses).then_some(&person.look.status),
         });
-        if person.user == self.person.user {
+        if is_own {
             card["own"] = json!(true);
         }
         let (hears, speaks) = self.hears_of(person);

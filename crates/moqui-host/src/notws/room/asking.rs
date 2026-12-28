@@ -172,7 +172,7 @@ fn right_of(factory: &ExecutionContextFactory, rooms: &Rooms, ask: &Ask) -> Righ
     ]);
     let answer = moqui_core::screen::shell::ask_room(provider, &ask.user, &parameters);
     let right = match answer {
-        Ok(Some(answer)) => Rights::of(&answer)?,
+        Ok(Some(answer)) => Rights::of(&answer, user::is_external_user(&ask.user))?,
         Ok(None) => None,
         Err(err) => return Err(err.message().to_string()),
     };

@@ -67,6 +67,8 @@ const SERVICES: &str = r#"<services>
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.UserGroup userGroupId="ROOM_IN" description="May be in the hall"/>
+    <moqui.security.UserGroup userGroupId="ROOM_OUTSIDE" description="From outside"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="ROOM_OUTSIDE" userGroupId="ROOM_OUTSIDE" userPermissionId="EXTERNAL_USER" fromDate="0"/>
     <moqui.security.ArtifactGroup artifactGroupId="ROOM_GATE" description="The hall"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="ROOM_GATE" artifactName="gate.Room.admit#Person"
         artifactTypeEnumId="AT_SERVICE" nameIsPattern="N" inheritAuthz="Y"/>
@@ -381,12 +383,17 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
         let _entered = context.enter();
         let _authz = context.disable_authz();
         let facade = factory.entity().unwrap();
-        for name in ["ada", "bob", "cy"] {
+        for name in ["ada", "bob", "cy", "dee"] {
             let id = format!("ROOM_{}", name.to_uppercase());
             crate::common::add_user_like_john(&facade, &id, &format!("room.{name}"));
-            if name != "cy" {
+            let groups: &[&str] = match name {
+                "cy" => &[],
+                "dee" => &["ROOM_IN", "ROOM_OUTSIDE"],
+                _ => &["ROOM_IN"],
+            };
+            for group in groups {
                 let mut member = facade.make_value("moqui.security.UserGroupMember").unwrap();
-                member.set("userGroupId", Value::string("ROOM_IN"));
+                member.set("userGroupId", Value::string(*group));
                 member.set("userId", Value::string(&*id));
                 member.set("fromDate", Value::Timestamp(jiff::Timestamp::UNIX_EPOCH));
                 member.create(&facade).unwrap();
@@ -429,6 +436,33 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
         });
         assert_eq!(left["why"], "refused", "{who}: {left}");
     }
+
+    // one from outside whom the service lets in is told of her, and not whether she is busy
+    let (mut dee, _) = socket_of(address, "room.dee");
+    send(&mut dee, &join(2.0));
+    let hers = joined["me"].clone();
+    let there = |people: &Json| {
+        people
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|one| one["id"] == hers)
+            .cloned()
+    };
+    let told = next(&mut dee, "her", |frame| {
+        there(&frame["people"]).or_else(|| there(&frame["in"])).is_some()
+    });
+    let card = there(&told["people"]).or_else(|| there(&told["in"])).unwrap();
+    assert_eq!(
+        (&card["figure"], &card["status"]),
+        (&json!({ "body": "round" }), &Json::Null)
+    );
+    let come = next(&mut ada, "people", is("people"));
+    assert_eq!(come["in"][0]["status"], "available");
+    drop(dee);
+    next(&mut ada, "that they went", |frame| {
+        is("people")(frame) && frame["out"] == json!([come["in"][0]["id"]])
+    });
 
     send(&mut bob, &join(3.0));
     let his = next(&mut bob, "joined", is("joined"))["me"].clone();

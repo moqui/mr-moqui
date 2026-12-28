@@ -58,7 +58,7 @@ fn rights(answer: &Json) -> Result<Option<Rights>, String> {
     let moqui_lib::object::Value::Map(map) = moqui_lib::json::from_json(answer) else {
         panic!("{answer}")
     };
-    Rights::of(&map.into_iter().collect())
+    Rights::of(&map.into_iter().collect(), answer["outside"] == true)
 }
 
 struct World {
@@ -726,6 +726,36 @@ fn a_user_id_is_only_given_where_the_service_and_the_chat_allow_it() {
     let text = json!(told).to_string();
     assert!(text.contains("\"Bob\"") && !text.contains("ids-bob"), "{text}");
     assert_eq!(len(&snap(&told)["at"]), 1);
+}
+
+/// One from outside is told of nobody whether they are away, busy or in a call, as the chat tells them of nobody; and whoever is made one is
+/// told so no more by the card that is there.
+#[test]
+fn one_from_outside_is_told_the_status_of_nobody() {
+    let mut world = World::new();
+    let ada = world.join("out-ada", [1.0, 2.0], &guest());
+    let _bob = world.join("out-bob", [3.0, 4.0], &with(guest(), "status", json!("call")));
+    let statuses = |world: &World| {
+        let mut all: Vec<Json> = Vec::new();
+        for frame in world.told(&ada) {
+            let people = frame["people"].as_array().or(frame["in"].as_array());
+            all.extend(people.into_iter().flatten().map(|one| one["status"].clone()));
+        }
+        all
+    };
+    assert_eq!(statuses(&world), [json!("call")]);
+    let _own = world.join_tab("out-ada", "a3f20b11c9d8", [5.0, 4.0], &guest());
+    world.told(&ada);
+    world.pass(35_000);
+    while !world.asks.is_empty() {
+        let is_ada = &*world.asks[0].user == "out-ada";
+        let answer = with(guest(), "status", json!(if is_ada { "busy" } else { "call" }));
+        world.answer(Ok(&with(answer, "outside", json!(is_ada))));
+    }
+    world.pass(400);
+    let mut after = statuses(&world);
+    after.sort_by_key(Json::to_string);
+    assert_eq!(after, [json!("busy"), Json::Null], "her own other tab's alone");
 }
 
 /// Where the service says that they know each other, as those in one call do, each is told who everybody is, also one they
