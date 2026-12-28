@@ -212,6 +212,40 @@ items 4's picture-in-picture, 5 and the native call screen, are later). The user
 - **Terminal.** `CallTui` shows a person on hold; the rest needs the call's media or (a message to an encrypted room)
   its encryption, so it is the browser's.
 
+## Voices in a place
+
+People in a [place](../tools/Comms.md#voices-in-a-place) of a component hear each other without a call. Their sound goes over the same
+UDP and ICE-TCP ports as the calls', and nothing else is shared: it has an engine of its own (`crates/moqui-rtc/src/voices.rs`) on a thread of its own
+(`crates/moqui-host/src/rtc/place_voices.rs`), so **nothing of a call reaches it**. The engine has no way to take a voice out or to
+put one in: no recording, captions, agent or phone leg, no video, no data channel, no relay to another node, and no row or event of it is
+written.
+
+- **One connection a page**, its line, which the page offers: one `m=audio` that is `sendonly`, for the microphone, and eight that are
+  `recvonly`. Any other offer is refused before it is parsed. Opus alone, without RED; another voice on a line, or the microphone going on or off, changes no SDP.
+- **Eight slots.** Of those a page may hear, the nearest who talk have one; who falls silent keeps it until another needs it. The page is told whose voice is on
+  each before the first packet of it, and a slot that somebody else had within the last second is quiet for 200 ms between the two. The time stamps run on over the change.
+- **It fails closed.** The rooms of the notification socket tell the engine all of who hears whom at each change and once a second. A frame goes on only when its
+  speaker speaks, the listener hears the speaker, and the speaker lets the listener hear. A line that is not told of is closed; without word for three seconds nobody
+  hears anybody, and after ten all lines are closed.
+- **The driver of the calls** hands on what comes from a line's address, and what no leg takes. STUN is asked of the calls first from any address, so
+  that nobody takes a leg's address by a check sent from it. What waits for the thread is bounded; a voice that waited 60 ms is dropped, a datagram of a call never for one.
+  A failure of the thread closes the lines, which come back, and leaves the calls.
+- **Limits:** 150 packets a second of a line, 400 bytes a frame, SDP of 64 KiB, and the settings `room-voice-people` and `room-voice-lines`.
+- **ICE:** each line has a TURN credential of its own, as a leg has, revoked at this server's TURN when the line ends.
+- **Kept:** nothing. The log has at most "the voices of a place failed" with a code, and the one number, `moqui.rtc.voices.dropped`, counts datagrams.
+
+What it takes, the engine on a thread of its own in a release build on an Apple M1 Pro that had other work, every line talking and sent eight voices, beside a call
+of four that lost no frame in any of these:
+
+| Lines | Of a core | Datagrams sent | |
+| --- | --- | --- | --- |
+| 50 | 36% | 21,000/s, 21 Mbit/s | |
+| 100 | 59% | 42,000/s, 42 Mbit/s | |
+| 150 | 82% | 63,000/s, 63 Mbit/s | |
+| 200 | 97% | 80,000/s, 80 Mbit/s | as much as one core does: words come late, and are dropped |
+
+It is a server where all talk at once: a line that is silent, or hears nobody, costs next to nothing. Linux was not measured.
+
 ## On a bad network
 
 What keeps a call going on a mobile network (plans/archive/Comms-Messaging.md §8.3 items 8 to 14). The in-memory tests that
@@ -637,6 +671,8 @@ between the edge node and a local media node is later work.
 - `cargo test -p moqui-rtc`: the media gate on an in-memory network with simulated time. It covers two and five parties,
   simulcast layers following the bandwidth estimate, audio only below the floor, renegotiation both ways and glare, ICE
   restart, ICE-TCP, generations, and media taken out and put in.
+- `cargo test -p moqui-rtc --lib voices`, `cargo test -p moqui-host --lib -- room:: place_voices` and `cargo test -p moqui-host --test it notws_room`: the voices of a
+  place: who is sent whose on the in-memory network, who may sound where, and two pages that talk over a real server until one blocks the other.
 - `cargo test -p moqui-host --test it rtc::`: a direct call on a real server, with str0m peers on loopback UDP signaling
   through `/notws`, a later one told who is muted and whose hand is up, and the push of a room's call; and a guest on
   `/callws`: a bad credential refused, media both ways, another leg's frames refused, and revoking the link ending it.

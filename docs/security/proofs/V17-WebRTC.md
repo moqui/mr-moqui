@@ -24,6 +24,11 @@ table, and what a status claims, is in the [index](README.md).
 | v5.0.0-17.2.7 | 3 | Recording goes on while a participant floods | Framework | the queue of a recording, a mixer or captions takes at most 1,000 frames a second of one leg (`crates/moqui-rtc/src/tap.rs` `LEG_FRAMES_PER_SECOND`), and those left out do not count as frames the recorder lost, which end a recording past 100 (`recorder.rs` `MAX_DROPPED`: the recorder itself is behind); a recording's failure never ends the call, and the segments so far are kept | `moqui-rtc` `audio/tests.rs` `a_leg_that_floods_leaves_the_queue_to_the_others` |
 | v5.0.0-17.2.8 | 3 | The DTLS certificate must match the signaled fingerprint | Framework | str0m compares the peer's certificate with the SDP's fingerprint and disconnects the leg on a mismatch; an offer without one is refused, and nothing turns the check off (`crates/moqui-rtc/src/sfu/peer.rs` `handle_input`) | to write: in-process |
 
+The voices of people in a place ([WebRTC](../../interfaces/WebRTC.md#voices-in-a-place)) are connections of the same library with the same DTLS and SRTP, in an engine of
+their own. For them 17.2.5 is a line's 150 packets a second and queues apart from the calls' (`what_is_no_voice_is_not_passed_on` in `crates/moqui-rtc/src/voices_tests.rs`,
+`a_flood_of_voices_leaves_a_calls_datagrams_alone` in `crates/moqui-host/src/rtc/driver_tests.rs`), and 17.3.1 and 17.3.2 are the rates and the refusals of their frames
+(`a_socket_has_a_word_only_on_its_own_line` in `crates/moqui-host/src/notws/room/voice_tests.rs`, `an_offer_of_anything_but_voices_is_refused` in `voices_tests.rs`).
+
 ## V17.3 Signaling
 
 | Requirement | L | Topic | Status | Evidence | Proof |

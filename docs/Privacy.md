@@ -77,6 +77,10 @@ nothing of you.
   you are shown there, your browser or app sends where in it you stand, while that page is open, and the others there see it with
   your name and what the app shows of you. It is a spot in the app's place, not where you are in the world. While you are not shown
   you see nobody else there either, unless the app says otherwise. Your server passes it on and keeps none of it.
+  Where such a place lets people talk, your voice goes to your server and from there to the others in the same part of it, only while
+  you have the microphone on. **Anybody there can hear you, however far away they stand**: distance only turns a voice down
+  on the listener's side. Your server records nothing and keeps nothing of who talked or when, but it cannot keep a listener from
+  recording. A relay (TURN) server elsewhere, where your server's operator chose one, may note your network address and the times.
 - **Photos and videos.** Only those you take or pick to send, sent to your server; a photo or video taken in the app
   is kept in the app's cache, not in your gallery, and cleared at its next start.
 - **The release check.** Once a day while the app runs, and at a start after a day away, the app asks the project's
