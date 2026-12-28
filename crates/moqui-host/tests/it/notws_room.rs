@@ -498,8 +498,8 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
 
     // what the server still writes of the requests is written
     drop((ada, cy));
-    std::thread::sleep(Duration::from_secs(2));
-    let lines: Vec<String> = lines.try_iter().collect();
+    let quiet = Duration::from_millis(500);
+    let lines: Vec<String> = std::iter::from_fn(|| lines.recv_timeout(quiet).ok()).collect();
     let kept: Vec<&String> = lines
         .iter()
         .filter(|line| line.contains("q7x9") || lines_of_voices.iter().any(|voice| line.contains(voice)))
