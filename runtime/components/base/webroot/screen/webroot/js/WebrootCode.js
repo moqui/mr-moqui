@@ -781,9 +781,12 @@
                 }, this.accessibilityAttributes));
             }
             return h("div", { class: "m-code-editor", "data-state": this.ready ? "ready" : "loading" }, [
+                // an Escape the editor used (it closed the search panel or the completion list) stays in it: a dialog around the
+                // editor would close too, with the text in it
                 h("div", { ref: "host", class: "m-code-editor-host", style: {
                     minHeight: this.height ? undefined : this.minHeight, maxHeight: this.maxHeight, height: this.height,
-                    overflow: "auto" } }),
+                    overflow: "auto" },
+                    onKeydown: (event) => { if (event.key === "Escape" && event.defaultPrevented) event.stopPropagation(); } }),
                 this.name ? h("input", { type: "hidden", name: this.name, form: this.form, value: this.text }) : null
             ]);
         }
