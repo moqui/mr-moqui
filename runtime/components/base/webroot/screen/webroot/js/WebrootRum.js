@@ -140,7 +140,8 @@
     // ---- client events (telemetry/client) ----
     const LEVELS = { off: 0, crash: 1, error: 2, interaction: 3 };
     const levelOf = (text) => LEVELS[String(text || "off")] || 0;
-    // A control's id: its form's name and its field's name, else a link's last path step; never a label or a text.
+    // A control's id: its form's name and its field's name, else the last path step of a link to a screen of the apps (any
+    // other link's path may be all it takes to open what it names); never a label or a text.
     const clip = (text) => String(text || "").slice(0, 64);
     const nameOf = (element) => (element && element.getAttribute ? element.getAttribute("name") || element.getAttribute("id") || "" : "");
     const controlOf = (element) => {
@@ -152,7 +153,10 @@
             const fieldName = field && field !== form ? field.getAttribute("name") || "" : "";
             if (formName) return clip(fieldName ? formName + "." + fieldName : formName);
             const link = element.closest("a[href]");
-            if (link) return clip(pathOf(link.getAttribute("href")).split("/").filter(Boolean).pop());
+            if (link) {
+                const path = pathOf(link.getAttribute("href"));
+                return /^\/[a-z]?apps\//.test(path) ? clip(path.split("/").filter(Boolean).pop()) : "";
+            }
             return clip(fieldName);
         } catch (_) { return ""; }
     };

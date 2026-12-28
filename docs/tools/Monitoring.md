@@ -174,7 +174,9 @@ field names, or by a link's last path step.
 | | `interaction` | Attempts, `moqui.undo`, and rage taps (4 in 1 s within 50 dp) and dead taps (no draw past the press, window change or request in 3 s) on native views. Text fields, sliders, lists, the WebView (its page measures itself) and `FLAG_SECURE` windows are not measured |
 
 A page's level is `clientTelemetry.level` of its config. With the level below `error` and RUM off, `qapps.xml` does
-not load `WebrootRum.js`, so the page creates nothing and sends nothing. The server writes its events only for a
+not load `WebrootRum.js`, so the page creates nothing and sends nothing. With RUM off and the level `error` or above
+the server takes the page's errors, events and attempts, within the body and rate limits of `<telemetry><browser>`, and
+no other span and no replay. The server writes its events only for a
 signed-in user, at that user's level.
 
 **Errors.** A client's errors are grouped into `otel_errors` as the server's are, by type, message and stack, with the
