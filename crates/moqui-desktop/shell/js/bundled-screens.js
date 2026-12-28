@@ -9898,15 +9898,11 @@ const chatRoom = {
         typingText() {
             void this.tick;
             if (!moqui.chat || this.prefs.typing === false) return '';
-            const ids = moqui.chat.typingIn(this.roomId).filter((id) => id !== this.me.userId);
-            if (!ids.length) return '';
-            const names = ids.map((id) => this.nameOf(id).split(' ')[0]);
-            // what the member says it does (signal#Typing statusText, e.g. "Looking up open orders…") instead of "is typing"
-            const said = ids.length === 1 && moqui.chat.typingText ? moqui.chat.typingText(this.roomId, ids[0]) : '';
-            if (said) return fill(t('{name}: {text}'), { name: names[0], text: said });
-            if (names.length === 1) return fill(t('{name} is typing…'), { name: names[0] });
-            if (names.length === 2) return fill(t('{a} and {b} are typing…'), { a: names[0], b: names[1] });
-            return t('Several people are typing…');
+            // the user's own other tabs after the others
+            const own = moqui.chat.typingOwnTabs(moqui.chat.state, this.roomId, Date.now());
+            const mine = !own.length ? '' : own.length === 1 ? fill(t('You are typing in another tab ({tab})…'), { tab: own[0] })
+                : fill(t('You are typing in other tabs ({tabs})…'), { tabs: own.join(', ') });
+            return [this.othersTyping(), mine].filter((text) => text).join(' ');
         }
     },
     watch: {
@@ -10713,6 +10709,20 @@ const chatRoom = {
             this.reloadMeta();
         },
         onVisible() { if (document.visibilityState === 'visible') this.maybeMarkRead(); },
+        // what the others in the room type, as one line
+        othersTyping() {
+            const ids = moqui.chat.typingIn(this.roomId).filter((id) => id !== this.me.userId);
+            if (!ids.length) return '';
+            // a name each, or one for each tab of who types in two
+            const names = moqui.chat.typingNames(moqui.chat.state, this.roomId, ids, (id) => this.nameOf(id).split(' ')[0]);
+            // what the member says it does (signal#Typing statusText, e.g. "Looking up open orders…") instead of "is typing"
+            const said = ids.length === 1 && moqui.chat.typingText ? moqui.chat.typingText(this.roomId, ids[0]) : '';
+            if (said) return fill(t('{name}: {text}'), { name: this.nameOf(ids[0]).split(' ')[0], text: said });
+            if (names.length === 1) return fill(t('{name} is typing…'), { name: names[0] });
+            if (names.length === 2) return fill(t('{a} and {b} are typing…'), { a: names[0], b: names[1] });
+            if (ids.length === 1) return fill(t('{a} and {b} are typing…'), { a: names.slice(0, -1).join(', '), b: names[names.length - 1] });
+            return t('Several people are typing…');
+        },
         typingNow() { if (this.prefs.typing !== false && this.canPost && moqui.chat) moqui.chat.typing(this.roomId); },
         typingStop() { if (moqui.chat) moqui.chat.typing(this.roomId, false); },
 

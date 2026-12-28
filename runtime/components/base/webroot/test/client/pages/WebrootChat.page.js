@@ -22,6 +22,32 @@ test("presence and status from the userStatus topic, the user's own with the sta
     assert.equal(chat.reduce(state, null, "ann", 7), null);
 });
 
+test("who types in two tabs is said with both, and the user's own typing in another tab only there", () => {
+    const state = freshState(), was = moqui.tab;
+    moqui.tab = { id: "0f1e2d3c4b5a", label: "0f1e" };
+    const types = (more, now) => chat.reduce(state, push("chatRoom:R1", Object.assign({ kind: "typing", chatRoomId: "R1", userId: "bob", typing: true }, more)), "ann", now || 1000);
+    const said = (ids) => chat.typingNames(state, "R1", ids || chat.typingUsers(state, "R1", 2000), (id) => ({ bob: "Bob", cat: "Cat" })[id]);
+    try {
+        types({ tabs: ["9b7e", "a3f2"] });
+        assert.deepEqual(chat.typingUsers(state, "R1", 2000), ["bob"], "one person");
+        assert.deepEqual(said(), ["Bob · 9b7e", "Bob · a3f2"]);
+        types({ userId: "cat" });
+        assert.deepEqual(said(), ["Bob", "Cat"], "with somebody else, people");
+        types({});
+        assert.deepEqual(said(["bob"]), ["Bob"], "one tab again");
+        types({ userId: "ann", own: true, tab: "0f1e" });
+        assert.deepEqual(chat.typingOwnTabs(state, "R1", 2000), [], "this tab's own");
+        types({ userId: "ann", own: true, tab: "a3f2" });
+        assert.deepEqual(chat.typingOwnTabs(state, "R1", 2000), ["a3f2"]);
+        assert.ok(!chat.typingUsers(state, "R1", 2000).includes("ann"));
+        assert.deepEqual(chat.typingOwnTabs(state, "R1", 8000), []);
+        types({ userId: "ann", own: true, tab: "a3f2", typing: false });
+        assert.deepEqual(chat.typingOwnTabs(state, "R1", 2000), []);
+    } finally {
+        moqui.tab = was;
+    }
+});
+
 test("typing comes and goes, a message ends it; read markers are kept by room and user", () => {
     const state = freshState();
     chat.reduce(state, push("chatRoom:R1", { kind: "typing", chatRoomId: "R1", userId: "bob", typing: true }), "ann", 1000);
@@ -294,6 +320,7 @@ test("the store starts once: its topics, the user's status, the counts and a hea
     chat.typing("R1", false);
     const typed = requests.filter((request) => request.url.endsWith("/chatTyping"));
     assert.deepEqual(typed.map((request) => request.params.typing), [true, false]);
+    assert.ok(typed.every((request) => request.method === "POST" && request.params.tab === moqui.tab.id && !request.url.includes(moqui.tab.id)), "the tab in the body");
     // the status of the account menu, with a clear-at time
     await chat.setStatus({ status: "dnd", statusText: "Focus", clearAt: 30 });
     const set = requests.filter((request) => request.url.endsWith("/setUserStatus"))[0];

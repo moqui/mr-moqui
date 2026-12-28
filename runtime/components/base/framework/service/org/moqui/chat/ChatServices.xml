@@ -38,7 +38,9 @@ along with this software (see the LICENSE.md file). If not, see
       {kind: 'event', chatRoomId, eventSeq, event, roomChangeSeq}   a new event, as get#Timeline lists one (without
                                                          aggregates); on a reply event.replyForViewer says whether it is to the
                                                          recipient or in a thread they started or wrote in; roomChangeSeq when a message changed
-      {kind: 'typing', chatRoomId, userId, typing}       signal#Typing, nothing stored
+      {kind: 'typing', chatRoomId, userId, typing}       signal#Typing, nothing stored; tabs with it (four digits each) where
+                                                         the user types in more than one browser tab, and {own: true, tab} to
+                                                         the user's own other tabs
       {kind: 'read', chatRoomId, userId, lastReadEventSeq}   a member's read marker moved (read receipts; none for a
                                                          member whose preference CHAT_READ_RECEIPTS is N)
       {kind: 'update', chatRoomId, eventSeq, threadRootEventSeq, fields, roomChangeSeq}   a message changed with no event of its own:
@@ -4051,13 +4053,18 @@ along with this software (see the LICENSE.md file). If not, see
             agent member's "Looking up open orders…"; userId types as another member (an agent), only with authorization
             disabled. forSeconds (1 to 180) is how long a client shows it when the sender cannot send it again soon, as an
             agent member that waits on one long call; the sender sends typing false when done, and its message ends it
-            too.</description>
+            too. tab is the browser tab the user types in, by the random digits its page says (moqui.tab, 8 to 32 small
+            hexadecimal ones; anything else is none). The other members are told of tabs only while the user types in two or
+            more: tabs, the first four digits of each. The user's own other tabs hear {kind: 'typing', chatRoomId, userId,
+            own: true, tab, typing}. Which tabs type is kept for a few seconds in the cache moqui.chat.typing.tabs, by those
+            four digits, and nowhere else.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="typing" type="Boolean" default="true"/>
             <parameter name="statusText"/>
             <parameter name="userId"/>
             <parameter name="forSeconds" type="Integer"/>
+            <parameter name="tab"/>
         </in-parameters>
         <actions><script><![CDATA[
             let me = ec.user.userId
@@ -4074,11 +4081,27 @@ along with this software (see the LICENSE.md file). If not, see
             const others = Array.from(ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('userId', 'not-equals', me)
                     .selectField('userId').selectField('leftDate').list()).filter((member) => member.userId && (isDirect || !member.leftDate))
                     .map((member) => member.userId)
+            // the user's tabs that type now: {the first digits of each: until when}, as long as a client shows one
+            const label = !userId && /^[0-9a-f]{8,32}$/.test(String(tab ?? '')) ? String(tab).slice(0, 4) : null
+            const now = Date.now()
+            let tabs = {}
+            if (label) {
+                const cache = ec.cache.getCache('moqui.chat.typing.tabs')
+                tabs = Object.fromEntries(Object.entries(JSON.parse(cache.get(chatRoomId + ':' + me) || '{}')).filter(([one, until]) => one !== label && until > now))
+                if (typing) tabs[label] = now + 6000
+                cache.put(chatRoomId + ':' + me, JSON.stringify(tabs))
+            }
+            const typingTabs = Object.keys(tabs)
+            // stopped in one tab while another types: they still type, for as long as that one said
+            const goesOn = !typing && typingTabs.length > 0
             const hush = new Set(ec.resource.script('component://framework/service/org/moqui/chat/ChatBlocks.js').execute('blockersOf', {senderUserId: me, userIdList: others}).userIdList || [])
             if (others.some((id) => !hush.has(id))) ec.service.sync().name('org.moqui.chat.ChatServices.push#Signal').parameters({topic: 'chatRoom:' + chatRoomId,
-                userIdList: others.filter((id) => !hush.has(id)), message: {kind: 'typing', chatRoomId: chatRoomId, userId: me, typing: !!typing,
+                userIdList: others.filter((id) => !hush.has(id)), message: Object.assign({kind: 'typing', chatRoomId: chatRoomId, userId: me, typing: !!typing || goesOn,
                     statusText: typing && statusText ? String(statusText).replace(/\s+/g, ' ').trim().slice(0, 80) : null,
-                    forSeconds: typing && forSeconds > 0 ? Math.min(Number(forSeconds), 180) : null}}).call()
+                    forSeconds: goesOn ? Math.ceil((Math.max(...Object.values(tabs)) - now) / 1000) : typing && forSeconds > 0 ? Math.min(Number(forSeconds), 180) : null},
+                    typingTabs.length > 1 ? {tabs: typingTabs.sort()} : {})}).call()
+            if (label) ec.service.sync().name('org.moqui.chat.ChatServices.push#Signal').parameters({topic: 'chatRoom:' + chatRoomId, userIdList: [me],
+                message: {kind: 'typing', chatRoomId: chatRoomId, userId: me, own: true, tab: label, typing: !!typing}}).call()
             // a network with a typing indicator (business RCS) shows the other side too, never holding this signal up
             if (typing && !userId) {
                 const bridgeIds = Array.from(ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomId', chatRoomId).condition('thruDate', null)
