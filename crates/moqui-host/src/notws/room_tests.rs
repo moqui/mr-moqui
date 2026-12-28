@@ -17,6 +17,10 @@
 
 use super::*;
 
+#[cfg(feature = "rtc")]
+#[path = "room/voice_tests.rs"]
+mod voices;
+
 thread_local! {
     /// The system has no random number to give.
     pub(super) static NO_RANDOM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -65,6 +69,8 @@ struct World {
     now: Instant,
     asks: Vec<Ask>,
     posts: Vec<cluster::Post>,
+    #[cfg(feature = "rtc")]
+    voices: voices::Kept,
 }
 
 struct Page {
@@ -76,7 +82,10 @@ impl World {
     fn new() -> Self {
         let context = ExecutionContextFactory::test_context();
         let factory = Arc::clone(context.factory());
-        let limits = Limits::of(&factory);
+        let limits = Limits {
+            voices: false,
+            ..Limits::of(&factory)
+        };
         Self {
             factory,
             rooms: Rooms::default(),
@@ -85,6 +94,8 @@ impl World {
             now: Instant::now(),
             asks: Vec::new(),
             posts: Vec::new(),
+            #[cfg(feature = "rtc")]
+            voices: voices::Kept::default(),
         }
     }
 
@@ -98,6 +109,7 @@ impl World {
             tx,
             overflow: tokio::sync::Notify::new(),
             latest: Latest::default(),
+            voice: super::OfSlot::default(),
         });
         Page { slot, rx }
     }
@@ -128,6 +140,8 @@ impl World {
             place.at(one.visit).unwrap().name(one.others);
             place.changed = true;
         }
+        #[cfg(feature = "rtc")]
+        self.keep_voices(todo.voices);
     }
 
     /// The service answers the oldest ask.
@@ -248,7 +262,7 @@ fn two_who_are_shown_see_each_other() {
     assert_eq!(
         told[0],
         json!({ "room": "joined", "place": "test/hall", "no": 7, "me": me, "full": ["front"], "veiled": ["back"],
-            "shown": true, "people": [] })
+            "shown": true, "voice": false, "people": [] })
     );
     let bob = world.join("two-bob", [3.004, 4.0], &with(guest(), "status", json!("busy")));
     let told = world.told(&bob);

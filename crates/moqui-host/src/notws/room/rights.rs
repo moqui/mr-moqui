@@ -27,6 +27,8 @@ use super::FAR;
 pub(super) const ZONES: usize = 100;
 const BOXES: usize = 100;
 const RULES: usize = 50;
+/// The letters of a zone's sound.
+const SOUND: usize = 100;
 /// The bytes of how somebody looks.
 const FIGURE: usize = 1024;
 
@@ -51,6 +53,8 @@ pub(super) struct Zone {
     boxes: Vec<[f64; 4]>,
     sees: Sees,
     pub(super) enters: bool,
+    /// The zones with the same one are one space, whose people may hear each other.
+    sound: Option<Arc<str>>,
 }
 
 /// What a word may do.
@@ -118,6 +122,10 @@ impl Zone {
                 _ => Sees::Nothing,
             },
             enters: is_true(map.get("enters")),
+            sound: match map.get("sound") {
+                Some(Value::String(sound)) if (1..=SOUND).contains(&sound.chars().count()) => Some(Arc::from(&**sound)),
+                _ => None,
+            },
         })
     }
 }
@@ -188,6 +196,12 @@ impl Rights {
     pub(super) fn sees(&self, zone: &str) -> Sees {
         let zone = self.zones.iter().find(|one| *one.id == *zone);
         zone.map_or(Sees::Nothing, |zone| zone.sees)
+    }
+
+    /// The sound of a zone, where it counts for them: one they may enter and see in full.
+    pub(super) fn sound(&self, zone: &str) -> Option<Arc<str>> {
+        let zone = self.zones.iter().find(|one| *one.id == *zone)?;
+        zone.sound.clone().filter(|_| zone.enters && zone.sees == Sees::Full)
     }
 
     /// The zones they see in full or veiled.

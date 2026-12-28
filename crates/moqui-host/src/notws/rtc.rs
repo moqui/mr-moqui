@@ -110,6 +110,23 @@ pub(super) fn in_call(slot_id: u64) -> bool {
     lock(bindings()).get(&slot_id).is_some_and(|list| !list.is_empty())
 }
 
+/// Let the socket be in a call.
+#[cfg(test)]
+pub(super) fn put_in_call_for_test(slot_id: u64) {
+    let binding = Binding {
+        call: "call".into(),
+        leg: "leg".into(),
+        generation: 1,
+        media_node: "node".into(),
+        origin_node: "node".into(),
+        direct: false,
+        member_screen: false,
+        follow_presenter: false,
+        stage_revision: 0,
+    };
+    lock(bindings()).insert(slot_id, vec![binding]);
+}
+
 /// A frame that has the media node negotiate or choose again for its leg.
 fn is_media_frame(op: &str) -> bool {
     matches!(op, "offer" | "answer" | "candidate" | "publish" | "subscribe")
@@ -1275,6 +1292,7 @@ async fn run_guest(
         tx,
         overflow: tokio::sync::Notify::new(),
         latest: super::room::Latest::default(),
+        voice: super::room::OfSlot::default(),
     });
     super::register(&slot);
     for old in past_guest_sockets(&slot.user_id) {
@@ -1467,6 +1485,7 @@ mod tests {
                     tx: tx.clone(),
                     overflow: tokio::sync::Notify::new(),
                     latest: crate::notws::room::Latest::default(),
+                    voice: crate::notws::room::OfSlot::default(),
                 }));
                 id
             })

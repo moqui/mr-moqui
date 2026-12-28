@@ -240,9 +240,11 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="status"><description>available (the default), away, busy or call</description></parameter>
             <parameter name="bounds" type="List"><description>[x0, z0, x1, z1] in metres; a position outside is not
                 taken</description></parameter>
-            <parameter name="zones" type="List"><description>Each {id, boxes: [[x0, z0, x1, z1]], sees, enters}: sees is how this user
+            <parameter name="zones" type="List"><description>Each {id, boxes: [[x0, z0, x1, z1]], sees, enters, sound}: sees is how this user
                 sees those in it (full, veiled: that somebody is there and nothing else, or none), enters whether they may
-                be in it. The first zone with a position in it counts; one in no zone is not taken.</description></parameter>
+                be in it. The first zone with a position in it counts; one in no zone is not taken. sound, 1 to 100 characters, lets those in it talk to each
+                other, as one space with every zone of the place that has the same: anybody who may enter it, sees it full and is
+                shown may hear all who speak there, however far away. Without it nobody is heard in the zone.</description></parameter>
             <parameter name="says" type="Map"><description>By word, {crosses, text, seconds}: crosses tells those who see the zone
                 veiled that it was said, by nobody; text lets it carry up to 80 characters; seconds is the least time between two
                 of one person. The words wave, nod, shrug, point, follow, unfollow, knock and bell need no entry.</description></parameter>

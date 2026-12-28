@@ -31,13 +31,13 @@ use super::{centimetres, valid_place, Limits, Slot, Spot, FAR};
 const SAYS_AT_ONCE: f64 = 5.0;
 
 /// Tokens given back by the second.
-struct Rate {
+pub(super) struct Rate {
     tokens: f64,
     at: Instant,
 }
 
 impl Rate {
-    fn take(rate: &mut Option<Self>, now: Instant, per_second: f64, at_once: f64) -> bool {
+    pub(super) fn take(rate: &mut Option<Self>, now: Instant, per_second: f64, at_once: f64) -> bool {
         let rate = rate.get_or_insert(Self {
             tokens: at_once,
             at: now,
@@ -50,6 +50,12 @@ impl Rate {
         }
         rate.tokens -= 1.0;
         true
+    }
+
+    /// Whether all are back, so that it is as one that was never used.
+    #[cfg(feature = "rtc")]
+    pub(super) fn is_full(&self, now: Instant, per_second: f64, at_once: f64) -> bool {
+        self.tokens + now.saturating_duration_since(self.at).as_secs_f64() * per_second >= at_once
     }
 }
 
@@ -90,10 +96,14 @@ pub(super) enum Word {
         socket: u64,
         message: Json,
     },
-    /// The page left, or its socket closed.
+    /// The page left.
     Leave {
         socket: u64,
     },
+    Closed {
+        socket: u64,
+    },
+    Voice(super::voice::Word),
     /// The service answered `ask`, asked at `asked`.
     Answer {
         ask: Ask,
@@ -114,6 +124,12 @@ impl Inbox {
     pub(super) fn put(&self, word: Word) -> bool {
         lock(&self.words).push(word);
         !self.coming.swap(true, Ordering::AcqRel)
+    }
+
+    /// Leave a word for the next turn, which nobody comes for.
+    #[cfg(feature = "rtc")]
+    pub(super) fn leave(&self, word: Word) {
+        lock(&self.words).push(word);
     }
 
     /// The words, for who has the lock of the places, so that they are taken in their order.

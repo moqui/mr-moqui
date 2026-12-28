@@ -122,6 +122,9 @@ struct Out {
     marks: HashSet<u32>,
     gone: HashMap<u32, Instant>,
     unmarked: HashMap<u32, Instant>,
+    /// What holds of the page's voice, and the number of the newest: it is of the page and not of its place.
+    voice: Option<String>,
+    voice_no: u64,
     /// Something was held back that is to be sent with no other change.
     held_back: bool,
     sent: u64,
@@ -177,6 +180,16 @@ impl Latest {
     /// Send what was held back, when there is some.
     pub(super) fn poke(&self) {
         if lock(&self.out).held_back {
+            self.ready.notify_one();
+        }
+    }
+
+    /// What holds of the page's voice now, unless one with a greater number was told already.
+    pub(super) fn voice(&self, no: u64, frame: &Json) {
+        let mut out = lock(&self.out);
+        if no > out.voice_no {
+            out.voice_no = no;
+            out.voice = Some(frame.to_string());
             self.ready.notify_one();
         }
     }
@@ -243,7 +256,7 @@ impl Out {
     /// sent and when: neither one who walked from a zone it sees in full into a veiled one, nor one who came out.
     fn frames(&mut self, now: Instant) -> Vec<String> {
         self.held_back = false;
-        let mut frames: Vec<String> = self.notes.drain(..).collect();
+        let mut frames: Vec<String> = self.notes.drain(..).chain(self.voice.take()).collect();
         let Some(view) = self.view.take() else {
             return frames;
         };

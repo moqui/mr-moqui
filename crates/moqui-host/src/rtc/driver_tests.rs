@@ -28,6 +28,7 @@ use serde_json::{json, Value as Json};
 
 use super::{Driver, LegRoute, RelayBucket, RoomNotices, Route};
 use crate::rtc::media::Media;
+use crate::rtc::place_voices::PlaceVoices;
 use crate::rtc::Command;
 
 thread_local! {
@@ -74,7 +75,15 @@ fn driver(factory: &Arc<ExecutionContextFactory>) -> Driver<'_> {
         ink: HashMap::new(),
         origins: HashMap::new(),
         pairing_legs: 0,
+        voices: Arc::new(silent_voices()),
     }
+}
+
+/// The voices of places, of which none is there.
+fn silent_voices() -> PlaceVoices {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let public = socket.local_addr().unwrap();
+    PlaceVoices::new(socket, public, Box::new(|_| true), Arc::default())
 }
 
 /// The socket id of each leg: its index, from 1.
@@ -738,6 +747,64 @@ fn browser_offer() -> String {
     change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
     let (offer, _pending) = change.apply().expect("an offer");
     offer.to_sdp_string()
+}
+
+/// However many voices of places come, those of a call are taken as ever: a line's datagrams are not looked for among the calls'
+/// legs, what waits for the voices' thread is bounded, and a check that is a leg's is the leg's from whatever address.
+#[test]
+fn a_flood_of_voices_leaves_a_calls_datagrams_alone() {
+    use str0m::media::{Direction, MediaKind};
+    let ctx = ExecutionContextFactory::test_context();
+    let mut d = driver(ctx.factory());
+    let public: SocketAddr = "127.0.0.1:10000".parse().unwrap();
+    d.sfu = Sfu::new(SfuConfig {
+        udp_candidates: vec![public],
+        ..SfuConfig::default()
+    });
+    let (caller, page): (SocketAddr, SocketAddr) =
+        ("127.0.0.1:5000".parse().unwrap(), "127.0.0.1:5002".parse().unwrap());
+    d.voices.stand_still_for_test(page);
+
+    let mut rtc = str0m::Rtc::builder().build(Instant::now());
+    rtc.add_local_candidate(str0m::Candidate::host(caller, "udp").unwrap());
+    let mut change = rtc.sdp_api();
+    change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
+    let (offer, pending) = change.apply().expect("an offer");
+    let join = json!({"rtc":"join","sdp": offer.to_sdp_string()});
+    d.frame(route(1), ROOM, "A", 1, "", &join);
+    let sent = take_sent();
+    let answer = to(&sent, 1, "joined")[0]["sdp"].as_str().unwrap().to_string();
+    let answer = str0m::change::SdpAnswer::from_sdp_string(&answer).unwrap();
+    rtc.sdp_api().accept_answer(pending, answer).unwrap();
+    let check = loop {
+        match rtc.poll_output().unwrap() {
+            str0m::Output::Transmit(sent) => break sent.contents.to_vec(),
+            str0m::Output::Timeout(at) => rtc.handle_input(str0m::Input::Timeout(at)).unwrap(),
+            str0m::Output::Event(_) => {}
+        }
+    };
+
+    let sound = vec![0x80; 100];
+    for _ in 0..5_000 {
+        d.udp_datagram(page, public, &sound);
+    }
+    assert_eq!(d.sfu.stats().received, 0, "the calls are not asked of a line's");
+    assert_eq!(d.voices.counts_for_test(), (2_048, 2_952));
+    // there is room for what connections stand on, and it is bounded too
+    for _ in 0..600 {
+        d.udp_datagram(page, public, &[22; 60]);
+    }
+    assert_eq!(d.voices.counts_for_test(), (2_560, 3_040));
+
+    let taken = |d: &Driver<'_>| d.sfu.stats().received;
+    d.udp_datagram(caller, public, &check);
+    assert_eq!((taken(&d), d.voices.counts_for_test().1), (1, 3_040), "the leg's own");
+    d.udp_datagram(page, public, &check);
+    assert_eq!(
+        (taken(&d), d.voices.counts_for_test().1),
+        (2, 3_040),
+        "its check from a line's address"
+    );
 }
 
 /// The candidate lines of the answer the leg on `socket` was sent when it joined.
