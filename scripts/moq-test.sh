@@ -2918,6 +2918,14 @@ case $(uname -s)-$(uname -m) in
             : >"$L/runtime/components/base/webroot/screen/webroot/libs/vue/vue.js"
             rehearse() { "$L/moq" release-archives --version 9.9.9 --skip source,server,desktop,android --dir "$FIX/made" "$@"; }
             check "release-archives takes clean clones at the tag, built" 0 'release-archives 9.9.9, made here' -- rehearse
+            # a Firebase project's file, which git ignores, is never in a release's APK
+            firebase=crates/moqui-mobile/gen/android/app
+            mkdir -p "$L/$firebase" && echo '{}' >"$L/$firebase/google-services.json"
+            echo "/$firebase/google-services.json" >>"$L/.git/info/exclude"
+            check "a release's APK has no Firebase" 1 'google-services.json is here, and a release.s APK has no Firebase' -- \
+                "$L/moq" release-archives --version 9.9.9 --skip source,server,desktop --dir "$FIX/made"
+            check "which is of no matter without the APK" 0 'release-archives 9.9.9, made here' -- rehearse
+            rm -rf "$L/crates/moqui-mobile"
             mkdir -p "$L/runtime/components/addon/mine"
             echo '<component name="mine"/>' >"$L/runtime/components/addon/mine/component.xml"
             check "a rehearsal names a component that is not of the release, and goes on" 0 '^  runtime/components/addon/mine$' -- \

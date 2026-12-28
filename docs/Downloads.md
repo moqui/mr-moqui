@@ -69,6 +69,9 @@ Android checks at each update.
   open it at first: open it once, then choose Open Anyway in System Settings › Privacy & Security. For the server
   archive, clear the download mark from the unpacked directory before running it:
   `xattr -dr com.apple.quarantine mr-moqui-<version>-macos-aarch64`.
+- **Notifications of the Android app.** The app has no Firebase, Google's push service. For calls and messages while it is
+  closed, the phone needs a UnifiedPush app such as ntfy: install it and open it once, and the app uses it. A build of
+  your own can have Firebase ([Android app](Build-Test.md#android-app)).
 - **Enterprise and other trusted deployments.** For now we generally recommend building the server and client binaries
   yourself, from the source archive or a clone at the release's tag: you choose the package (`./moq build
   --enterprise` for external databases, [Packages](Build-Test.md#packages)), sign the apps with your own keys, and

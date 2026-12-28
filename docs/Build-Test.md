@@ -1047,8 +1047,13 @@ its own commit, and a release notes the ones the build machine chose (the NDK, t
 | JDK | `JAVA_HOME`, else the `javac` on the PATH: record it | not pinned |
 | CEF (desktop) | the build `patches/download-cef` takes for the `cef` crate's, checked by SHA-256 | `crates/moqui-desktop/cef-archives.sha256` |
 
-Firebase (native push) is in a build only with `gen/android/app/google-services.json` ([moqui-mobile
-README](../crates/moqui-mobile/README.md)); a release for users wants it.
+**Firebase** (push by Google's service) is an option for custom builds, with a Firebase project of your own: put its
+`google-services.json`, with a client for the app id you build, in `gen/android/app/` ([moqui-mobile
+README](../crates/moqui-mobile/README.md)), and give your server the project's service account key
+([`push/fcm@service-account`](ui/Qvt-Client.md)). Only a server with that key can push to the app by Firebase, so the
+project's own builds never have it, and `./moq release-archives` refuses the file: they get their pushes by UnifiedPush,
+from an app on the phone such as ntfy ([Mobile-Client](ui/Mobile-Client.md#chat-notifications)). A build with Firebase
+takes UnifiedPush only when the user picks it.
 
 In the Play Console, once:
 

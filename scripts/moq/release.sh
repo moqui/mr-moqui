@@ -745,6 +745,8 @@ EOF
 # The release's downloads (docs/Downloads.md, docs/Build-Test.md "Release archives"): the files, by the parts that make
 # them and the system each is made on. Every other system, package or option is built from the source archive.
 RELEASE_ARCHIVE_PARTS='source server desktop android'
+# A Firebase project's file, with which the Android app is built with Firebase (gen/android/app/build.gradle.kts).
+RELEASE_FIREBASE=crates/moqui-mobile/gen/android/app/google-services.json
 
 # The newest glibc symbol version a Linux binary of the release may need: Ubuntu 24.04's. The build image (Debian 13)
 # makes binaries that need 2.39 at most; one built on a newer host (Ubuntu 26.04: 2.43) does not start there.
@@ -1274,6 +1276,10 @@ task_release_archives() {
     esac
     dir=${dir:-$ROOT/target/release-archives/$version}
     release_archives_ready "$version" "$untagged"
+    # git ignores the file, so a clean clone can have one, and the build takes it without a word
+    if [ "$system" = linux ] && ! release_skipped android && [ -f "$ROOT/$RELEASE_FIREBASE" ]; then
+        die "$RELEASE_FIREBASE is here, and a release's APK has no Firebase, which is for custom builds (docs/Build-Test.md, Release builds and Google Play): move it away, or --skip android"
+    fi
     # now, while someone is there to answer, not after the server's build
     [ "$system" != macos ] || release_skipped desktop || ask_finder_for_dmg dmg
     run_cmd mkdir -p "$dir" || die "could not make $(rel "$dir")"
@@ -1326,7 +1332,7 @@ runtime/components and no file git ignores there or in runtime/conf but the buil
 would be packed too, so make a release from fresh clones), unless --untagged. The Linux binaries are built in
 localhost/moqui-build (podman/build.sh --build-image --desktop), whose target directory is
 target/build-image, and each must need glibc 2.39 (Ubuntu 24.04) or older; the APK needs the Android SDK
-and the signing variables of ./moq help android.
+and the signing variables of ./moq help android, and is made without Firebase (no google-services.json).
 
 Options:
       --version X      The release's version (default: the workspace's, Cargo.toml)
