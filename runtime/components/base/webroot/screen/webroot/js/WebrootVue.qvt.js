@@ -15900,8 +15900,8 @@
             // once when the page starts and again after a re-login; the keys of the providers are registered from it.
             loadShellData() {
                 // asked for what the page was opened for. Before the first answer its names are not known, so the address says all it
-                // has; the server takes those a root declares
-                const asked = Object.assign({}, moqui.pageParameters);
+                // has; the server takes those a root declares. Raw, as the answer is told by the very object: one of data is a proxy
+                const asked = markRaw(Object.assign({}, moqui.pageParameters));
                 if (!this.shellData) Object.entries(moqui.searchToObj(this.currentSearch || "")).forEach(([name, value]) => {
                     if (moqui.isString(value) && value && value.length <= 100 && asked[name] === undefined) asked[name] = value;
                 });
