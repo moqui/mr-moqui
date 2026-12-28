@@ -18,6 +18,7 @@ deployer sets is in [Run-Deploy](../Run-Deploy.md#account-notices).
 | A second factor added or ended, codes to print made | At the change; a phone when a code came back from it | The same |
 | A new app password, access token, SSH key, key for one service, or connection of an assistant (MCP) | When it is made | The same |
 | Printed codes, an access token, an SSH key, a program's key for one service (the AI gateway, tasks, a terminal, Git), a second factor or the password ends soon | 30, 7 and 1 days before (`reminder-days`), each once; not for one made for less time than that | The account's address |
+| The password was set with a sign-in code that somebody made for the account ([Sign-In-Pathways](Sign-In-Pathways.md#a-sign-in-code-from-somebody-who-helps)) | When it is used: who made the code, by name, and when | The application alone, also with `enabled` off; the new password itself is told as any |
 
 Whether the person or somebody else made a change makes no difference; the mail says when it was another user. A notice says
 what happened, when, from which browser and network (never the whole address), and what to do if it was not the reader. It
@@ -79,7 +80,9 @@ Two mails go the way of any notification, to the account's address alone:
 
 - What nobody changed: a hash made again at a sign-in, a code sent or used, a device's key that renews itself, seed data, an
   import, another server's sync.
-- An account that nobody has used yet: its creation, a hiring, a registration, the first sign-in through a provider.
+- An account that nobody has used yet: its creation, a hiring, a registration, the first sign-in through a provider, one made by
+  the invitation to a household.
+- What the account's own user accepted: joining a household by an invitation.
 - A device's own key: its sign-in is the new device's notice. A SIP device or an end-to-end key of a chat signs in to no more
   than calls or a room.
 - The recovery of a lost second factor sends its own notices ([Factor-Recovery](Factor-Recovery.md)).

@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <statement id="dnhv8">
         <text>Call is between users, of a room or with phones, is video or sound, and has a status and the reason it
-            ended.</text>
+            ended. One that started quietly rang nobody.</text>
         <link type="designs" ref="story/CallRouting#a7845" pin="ee91e7eb"/>
         <link type="designs" ref="story/CallRouting#avs34" pin="f0499e29"/>
         <link type="implements" artifact="entity:moqui.call.CallSession"/>

@@ -151,7 +151,8 @@ pub struct ShellAssist {
 /// shell's own providers.
 pub fn shell_providers() -> ShellAssist {
     let _checked = moqui_core::context::ExecutionContext::with_current(|ec| ec.require_authz());
-    let read = moqui_core::screen::with_current_render(|state| moqui_core::screen::shell::shell_providers(state, None));
+    let read =
+        moqui_core::screen::with_current_render(|state| moqui_core::screen::shell::shell_providers(state, None, false));
     let value = match read {
         Some(Ok(value)) => moqui_lib::json::to_json(&value),
         Some(Err(error)) => {

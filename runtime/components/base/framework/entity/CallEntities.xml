@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
             recording, captions, phone legs, desk phones or guests.</description>
         <field name="callSessionId" type="id" is-pk="true"/>
         <field name="chatRoomId" type="id"/>
-        <field name="callLinkId" type="id"><description>The call link a meeting was opened by (its guests come in through it)</description></field>
+        <field name="callLinkId" type="id"><description>The call link a meeting was opened by. Guests may come by other links of its room (CallGuest)</description></field>
         <field name="kindEnumId" type="id"/>
         <field name="statusId" type="id"/>
         <field name="shareModeEnumId" type="id" default="CsmAnyone"/>
@@ -43,6 +43,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="revision" type="number-integer" default="1"/>
         <field name="directionEnumId" type="id"/>
         <field name="video" type="text-indicator"/>
+        <field name="quiet" type="text-indicator"><description>Y: the call of a room that began by someone walking in
+            (start#Call quiet): nobody was rung, and the room's kept transcript (keepCallTranscript) does not start by
+            itself. No more once somebody calls the room (start#Call without quiet)</description></field>
         <field name="startedByUserId" type="id"/>
         <field name="idempotencyKey" type="text-medium"><description>The starter's key for start#Call, so a repeated
             request answers the same call</description></field>
@@ -218,6 +221,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="movedFromLegId" type="id"><description>"Move to this device" (move#Call, plans/archive/Comms-Messaging.md §8.3
             item 6): the user's leg this one takes the call from; that leg leaves once this one's media is
             connected.</description></field>
+        <field name="tabId" type="text-short"><description>The browser tab a web leg is in, by the random digits its page says
+            (moqui.tab, join#Call): each tab of a user is a leg of its own. Only while the leg is open, and told to nobody but
+            for its first four digits, where the user is in the call with more than one tab.</description></field>
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one" related="moqui.call.CallParticipant" short-alias="participant"/>
         <relationship type="one" title="CallLegType" related="moqui.basic.Enumeration" short-alias="legType">
@@ -333,8 +339,9 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="CallLink" package="moqui.call" use="transactional" cache="never" generic-access="read">
         <description>A link to a meeting, for people with no account (W3): /call/&lt;token&gt;. Only the token's hash is kept
             (the token is shown once, when the link is made). policyEnumId: ClpLobby, a guest waits until someone in the call
-            admits them; ClpLink, a guest comes straight in (into a meeting no guest was removed from or turned away from). Opening the link starts its meeting (a CallSession with this
-            callLinkId) when none is going. A revoked or expired link takes no one, nor does one whose owner's account is disabled or ended;
+            admits them; ClpLink, a guest comes straight in (into a meeting no guest was removed from or turned away from, and
+            into a call the link did not open only while its owner is in it). Opening the link starts its meeting (a
+            CallSession with this callLinkId) when none is going and its room has no call. A revoked or expired link takes no one, nor does one whose owner's account is disabled or ended;
             revoking it removes its guests.</description>
         <field name="callLinkId" type="id" is-pk="true"/>
         <field name="tokenHash" type="text-medium"/>
@@ -927,6 +934,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="keepCallTranscript" type="text-indicator"><description>Y: a call of the room keeps a transcript from its
             start, kept by its host, with the notice and consent a host's "Keep a transcript" has (plans/archive/Machine-Learning.md
             §2.9); set by an owner or moderator (CallCaptionServices set#RoomCallTranscript)</description></field>
+        <field name="callMembersOnly" type="text-indicator"><description>Y: the calls of the room are for its members
+            alone: no call link leads into them, nobody else and no number is added to them, and they are not merged with another
+            call. For rooms whose members a component keeps by a right of its own; set by its data</description></field>
     </extend-entity>
     <!-- ========== end W8 ========== -->
 </entities>

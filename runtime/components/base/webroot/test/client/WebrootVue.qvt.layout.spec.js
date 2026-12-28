@@ -24,7 +24,7 @@ feature("the tray fits its layout when a scrollbar reduces the available width",
                 trayTabs:[{key:'today',label:'Today',icon:'sym_o_today'},{key:'chat',label:'Chat',icon:'sym_o_chat'},
                     {key:'notifications',label:'Alerts',icon:'sym_o_notifications'},{key:'dialer',label:'Call',icon:'sym_o_dialpad'}],
                 trayFloating:{},labels:{closeTray:'Close tray'}};},
-                computed:{trayDockedTabs(){return this.trayTabs;}},
+                computed:{trayDockedTabs(){return this.trayTabs;},trayScreens(){return this.trayTabs.map(tab=>({id:tab.key,key:tab.key,current:true,loaded:false}));}},
                 methods:{countOf(){return 12;},countText(){return '12';},openTray(key){this.trayTab=key;this.trayOpen=true;},
                     closeTray(){this.trayOpen=false;},keepTrayScroll(){},trayFloatTarget(){return null;}}});
             app.use(Quasar);app.config.globalProperties.moqui=moqui;

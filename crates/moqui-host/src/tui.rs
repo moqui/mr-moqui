@@ -24,9 +24,12 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 
 use moqui_core::context::{client_text, Error, ErrorKind, ExecutionContext, ExecutionContextFactory};
-use moqui_core::screen::{RenderOptions, RenderOrigin, RenderOutput, PAGE_PATH_HEADER};
+use moqui_core::screen::{
+    RenderOptions, RenderOrigin, RenderOutput, PAGE_PARAMETERS_HEADER, PAGE_PATH_HEADER, SUITE_HEADER,
+};
 use moqui_core::user::CodeLogin;
 use moqui_lib::object::Value;
+use moqui_lib::string::url_encode;
 use moqui_lib::sync::lock;
 use moqui_tui::{
     counts_of, query_parameters, AdminAccount, AdminSetup, Choice, CodeAsk, LinkCall, LinkError, Look, Mark, MenuItem,
@@ -55,6 +58,11 @@ pub struct Ask {
     /// For a level above the leaf, the leaf's path (no query): sent as `X-Moqui-Page-Path`, so a level the user may not
     /// open alone answers as that page's frame (docs/security/Attack-Surface-Web.md, "Parent frames"). Empty otherwise.
     pub page: String,
+    /// What the screen shown was opened for, sent as `X-Moqui-Page-Parameters` (docs/ui/Qvt-Client.md, "Page parameters"),
+    /// without what the request names itself. Empty for a screen with none; [`Link`] sets it.
+    pub page_parameters: String,
+    /// The suite of apps the screen shown is of, sent as `X-Moqui-Suite` ("Suites" there). Empty for none; [`Link`] sets it.
+    pub suite: String,
 }
 
 thread_local! {
@@ -172,6 +180,8 @@ pub(crate) fn create_initial_admin_over<T: Transport + ?Sized>(
         tui: false,
         remember: false,
         page: String::new(),
+        page_parameters: String::new(),
+        suite: String::new(),
     })?;
     // the transition's redirect to the Login screen is its success
     if (300..400).contains(&output.status) {
@@ -242,6 +252,12 @@ pub struct Link<T> {
     transport: T,
     /// The path of the last level that rendered, used to resolve a relative transition or options url.
     last_path: Arc<Mutex<String>>,
+    /// The page parameters the last screen's answer told, by name.
+    page_parameters: Arc<Mutex<BTreeMap<String, String>>>,
+    /// Where an app's offers follow them (`followsPage` of the shell data), those the shell data was asked with.
+    shell_page: Arc<Mutex<Option<BTreeMap<String, String>>>>,
+    /// The suite of the app the shell was last asked for; an app of none stays in it.
+    suite: Arc<Mutex<String>>,
 }
 
 enum NavigationReply {
@@ -306,6 +322,9 @@ impl<T: Transport> Link<T> {
         Self {
             transport,
             last_path: Arc::new(Mutex::new(String::new())),
+            page_parameters: Arc::default(),
+            shell_page: Arc::default(),
+            suite: Arc::default(),
         }
     }
 
@@ -319,8 +338,21 @@ impl<T: Transport> Link<T> {
     ///
     /// Returns [`LinkError::Remote`] when the menu request fails or the body is not a JSON array.
     pub fn menu(&self, path: &str) -> Result<Vec<MenuItem>, LinkError> {
-        let output = self.transport.send(Ask::get(menu_url(path)))?;
+        let output = self.send(Ask::get(menu_url(path)))?;
         menu_from(&output)
+    }
+
+    /// Send `ask` with what the screen shown was opened for, but for what the request names itself: a form's own hidden
+    /// value is that of the screen it was drawn in.
+    fn send(&self, mut ask: Ask) -> Result<RenderOutput, LinkError> {
+        ask.page_parameters = lock(&self.page_parameters)
+            .iter()
+            .filter(|(name, value)| !value.is_empty() && ask.parameters.get(*name).is_none_or(String::is_empty))
+            .map(|(name, value)| format!("{}={}", url_encode(name), url_encode(value)))
+            .collect::<Vec<_>>()
+            .join("&");
+        ask.suite.clone_from(&lock(&self.suite));
+        self.transport.send(ask)
     }
 
     fn absolute(&self, url: &str) -> String {
@@ -342,7 +374,7 @@ impl<T: Transport> Link<T> {
         for _ in 0..FRAGMENT_REDIRECTS {
             let mut ask = self.tui_ask(path.clone(), &parameters, true);
             ask.page = page.to_string();
-            let output = self.transport.send(ask)?;
+            let output = self.send(ask)?;
             if !(300..400).contains(&output.status) && is_attachment(&output) {
                 check_status(&output)?;
                 return Ok(NavigationReply::Attachment(raw_body(output)));
@@ -357,6 +389,11 @@ impl<T: Transport> Link<T> {
             model.messages = carried;
             if page.is_empty() {
                 *lock(&self.last_path) = model.screen.path.clone();
+                if let Some(told) = output.header(PAGE_PARAMETERS_HEADER) {
+                    lock(&self.page_parameters).extend(moqui_core::web::form_pairs(told));
+                }
+                let now = lock(&self.page_parameters).clone();
+                model.shell_again = lock(&self.shell_page).as_ref().is_some_and(|asked| *asked != now);
             }
             return Ok(NavigationReply::Screen(Box::new(model)));
         }
@@ -376,7 +413,7 @@ impl<T: Transport> Link<T> {
         parameters: &BTreeMap<String, String>,
         remember: bool,
     ) -> Result<RenderOutput, LinkError> {
-        self.transport.send(self.tui_ask(path, parameters, remember))
+        self.send(self.tui_ask(path, parameters, remember))
     }
 
     fn tui_ask(&self, path: String, parameters: &BTreeMap<String, String>, remember: bool) -> Ask {
@@ -388,6 +425,8 @@ impl<T: Transport> Link<T> {
             tui: true,
             remember,
             page: String::new(),
+            page_parameters: String::new(),
+            suite: String::new(),
         }
     }
 
@@ -420,7 +459,7 @@ impl<T: Transport> Link<T> {
         for _ in 0..FRAGMENT_REDIRECTS {
             let mut ask = self.tui_ask(path.clone(), &asked, false);
             ask.page.clone_from(page);
-            let output = self.transport.send(ask)?;
+            let output = self.send(ask)?;
             if Mark::of(output.header(moqui_core::watch::WATCHED_HEADER)) == Mark::Refused {
                 return Ok(None);
             }
@@ -452,6 +491,8 @@ impl<T: Transport> Link<T> {
             tui: false,
             remember: false,
             page: String::new(),
+            page_parameters: String::new(),
+            suite: String::new(),
         }
     }
 }
@@ -466,6 +507,8 @@ impl Ask {
             tui: false,
             remember: false,
             page: String::new(),
+            page_parameters: String::new(),
+            suite: String::new(),
         }
     }
 }
@@ -558,6 +601,9 @@ impl HostLink {
                 ..self.transport.clone()
             },
             last_path: Arc::clone(&self.last_path),
+            page_parameters: Arc::clone(&self.page_parameters),
+            shell_page: Arc::clone(&self.shell_page),
+            suite: Arc::clone(&self.suite),
         }
     }
 
@@ -738,6 +784,12 @@ impl Transport for InProcess {
             }
             if !ask.page.is_empty() {
                 render = render.header(PAGE_PATH_HEADER, page_path_header(&ask.page));
+            }
+            if !ask.page_parameters.is_empty() {
+                render = render.header(PAGE_PARAMETERS_HEADER, ask.page_parameters);
+            }
+            if !ask.suite.is_empty() {
+                render = render.header(SUITE_HEADER, ask.suite);
             }
             if let Some(tab) = &tab {
                 render = render.header(moqui_core::watch::TAB_HEADER, tab.header.clone());
@@ -1023,7 +1075,7 @@ impl<T: Transport> ScreenLink for Link<T> {
         parameters: &BTreeMap<String, String>,
     ) -> Result<serde_json::Value, LinkError> {
         let ask = self.ask(url, method, "GET", parameters, true);
-        let result = self.transport.send(ask).and_then(|output| {
+        let result = self.send(ask).and_then(|output| {
             check_status(&output)?;
             let text = output.body_text();
             Ok(serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)))
@@ -1059,7 +1111,7 @@ impl<T: Transport> ScreenLink for Link<T> {
 
     /// A file: an export, as the server renders it, with its type and name.
     fn raw(&self, url: &str, parameters: &BTreeMap<String, String>) -> Result<RawBody, LinkError> {
-        let output = self.transport.send(self.ask(url, "", "GET", parameters, false))?;
+        let output = self.send(self.ask(url, "", "GET", parameters, false))?;
         check_status(&output)?;
         Ok(raw_body(output))
     }
@@ -1070,13 +1122,13 @@ impl<T: Transport> ScreenLink for Link<T> {
         method: &str,
         fields: &BTreeMap<String, String>,
     ) -> Result<TransitionOutcome, LinkError> {
-        let output = self.transport.send(self.ask(url, method, "POST", fields, true))?;
+        let output = self.send(self.ask(url, method, "POST", fields, true))?;
         transition_outcome(&self.absolute(url), fields, &output)
     }
 
     /// A transition that writes its own attachment (`DocumentExport.json`) answers with the file.
     fn transition_reply(&self, url: &str, method: &str, fields: &BTreeMap<String, String>) -> Reply {
-        let output = match self.transport.send(self.ask(url, method, "POST", fields, true)) {
+        let output = match self.send(self.ask(url, method, "POST", fields, true)) {
             Ok(output) => output,
             Err(err) => return Reply::Transition(Err(err)),
         };
@@ -1113,11 +1165,24 @@ impl<T: Transport> ScreenLink for Link<T> {
             Err(LinkError::Auth(text)) => return Err(LinkError::Auth(text)),
             Err(err) => tracing::warn!("TUI menu for {path} failed: {err}"),
         }
-        let output = self.transport.send(Ask::get("/shellData".to_string()))?;
-        match serde_json::from_str::<serde_json::Value>(&output.body_text()) {
+        let mut asked = lock(&self.page_parameters).clone();
+        let mut output = self.send(Ask::get("/shellData".to_string()))?;
+        let mut data = serde_json::from_str::<serde_json::Value>(&output.body_text());
+        let follows = data.as_ref().is_ok_and(follows_page);
+        let now = lock(&self.page_parameters).clone();
+        if follows && now != asked {
+            // the screen's answer came meanwhile, and says what it is opened for
+            output = self.send(Ask::get("/shellData".to_string()))?;
+            data = serde_json::from_str(&output.body_text());
+            asked = now;
+        }
+        *lock(&self.shell_page) = follows.then_some(asked);
+        match data {
             Ok(data) => {
                 tui_values(&data, &mut shell);
-                shell_values(&data, &mut shell);
+                let suite = suite_at(&data, path, &lock(&self.suite));
+                shell_values(&data, &suite, &mut shell);
+                *lock(&self.suite) = suite;
             }
             Err(err) => tracing::warn!("TUI shell data was not JSON: {err}"),
         }
@@ -1125,6 +1190,10 @@ impl<T: Transport> ScreenLink for Link<T> {
     }
 
     fn login(&self, username: &str, password: &str, code: &str) -> Result<(), LinkError> {
+        // what a screen was opened for, and its suite, are of the user who had it open
+        lock(&self.page_parameters).clear();
+        *lock(&self.shell_page) = None;
+        lock(&self.suite).clear();
         self.transport.login(username, password, code)
     }
 
@@ -1667,11 +1736,53 @@ fn tui_values(data: &serde_json::Value, shell: &mut ShellInfo) {
     shell.keys = string_map(tui.get("keys"));
 }
 
-/// The apps, their quick create items and palette actions, the tray's screens and the counts of the shell data.
-fn shell_values(data: &serde_json::Value, shell: &mut ShellInfo) {
+/// Whether an app of the shell data offers what follows the page parameters.
+fn follows_page(data: &serde_json::Value) -> bool {
+    let apps = data.get("apps").and_then(serde_json::Value::as_array);
+    apps.is_some_and(|apps| apps.iter().any(|app| app["followsPage"] == true))
+}
+
+/// The suite of the screen at `path`, as the browser settles it: its app's; for an app of every suite the one `kept`, where
+/// the user came from, else the user's only one. Empty where no app says one.
+fn suite_at(data: &serde_json::Value, path: &str, kept: &str) -> String {
+    let apps = data.get("apps").and_then(serde_json::Value::as_array);
+    let apps = apps.map(Vec::as_slice).unwrap_or_default();
+    let name = path
+        .strip_prefix("/apps/")
+        .or_else(|| path.strip_prefix("/qapps/"))
+        .and_then(|rest| rest.split(['/', '?']).next())
+        .unwrap_or_default();
+    let current = apps.iter().find(|app| json_field(app, "name") == name);
+    let own = current.map(|app| json_field(app, "suite")).unwrap_or_default();
+    if !own.is_empty() {
+        return own;
+    }
+    let mut suites: Vec<String> = apps.iter().map(|app| json_field(app, "suite")).collect();
+    suites.retain(|suite| !suite.is_empty());
+    suites.sort();
+    suites.dedup();
+    match suites.as_slice() {
+        _ if suites.iter().any(|suite| suite == kept) => kept.to_string(),
+        [only] => only.clone(),
+        _ => String::new(),
+    }
+}
+
+/// The apps, their quick create items and palette actions, the tray's screens and the counts of the shell data, for a screen of
+/// `suite` (empty for none): without the apps of another, and with the suite's own tray and counts where it has them.
+fn shell_values(data: &serde_json::Value, suite: &str, shell: &mut ShellInfo) {
     let list =
         |value: Option<&serde_json::Value>| value.and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let own = data.get("suites").and_then(|suites| suites.get(suite));
+    if own.is_some() {
+        shell.suite = suite.to_string();
+    }
     for app in list(data.get("apps")) {
+        let of = json_field(&app, "suite");
+        if !suite.is_empty() && !of.is_empty() && of != suite {
+            shell.other_apps.push(json_field(&app, "name"));
+            continue;
+        }
         let title = json_field(&app, "title");
         let path = json_field(&app, "path");
         // the app's name, as the browser matches it to the current app; else the last name of its path (`/qapps/<name>`)
@@ -1733,7 +1844,7 @@ fn shell_values(data: &serde_json::Value, shell: &mut ShellInfo) {
             }
         }
     }
-    if let Some(values) = data.get("shell") {
+    if let Some(values) = own.unwrap_or(data).get("shell") {
         for (key, label) in [
             ("trayToday", "Today"),
             ("trayChat", "Chat"),
@@ -1746,7 +1857,7 @@ fn shell_values(data: &serde_json::Value, shell: &mut ShellInfo) {
             }
         }
     }
-    if let Some(counts) = data.get("counts").filter(|counts| !counts.is_null()) {
+    if let Some(counts) = own.unwrap_or(data).get("counts").filter(|counts| !counts.is_null()) {
         shell.counts = counts_of(counts);
     }
     shell.drawer_open = data

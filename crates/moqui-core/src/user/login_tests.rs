@@ -926,6 +926,31 @@ fn the_old_password_of_a_change_is_behind_the_login_gate() {
         Some(Proof::ResetPassword)
     );
     assert_eq!(check_old_password("bob", "Reset-9012", "").unwrap(), None);
+    // a sign-in code beside them, however it is typed, for its own time and not for the reset passwords'
+    let code = |digits: &str, left: i64| {
+        let mut row = facade.make_value(RESET_PASSWORD).unwrap();
+        row.set("userResetPasswordId", Value::string(format!("CODE{left}")));
+        row.set("userId", Value::string("bob"));
+        row.set("resetPassword", Value::string(hash_password(digits).unwrap()));
+        row.set("fromDate", stamp(now_millis()));
+        row.set("expireDate", stamp(now_millis() + left));
+        row.set("issuedByUserId", Value::string("ada"));
+        row.create(&facade).unwrap();
+    };
+    code("1234567890123456", 600_000);
+    code("6543210987654321", -1);
+    for typed in ["1234567890123456", "1234 5678 9012 3456", " 1234-5678-9012-3456 "] {
+        assert_eq!(
+            check_old_password("bob", typed, "").unwrap(),
+            Some(Proof::SignInCode),
+            "{typed}"
+        );
+    }
+    assert_eq!(
+        check_old_password("bob", "Reset-1234", "").unwrap(),
+        Some(Proof::ResetPassword)
+    );
+    assert_eq!(check_old_password("bob", "6543 2109 8765 4321", "").unwrap(), None);
     update_user(
         &facade,
         "bob",
@@ -933,7 +958,7 @@ fn the_old_password_of_a_change_is_behind_the_login_gate() {
     )
     .unwrap();
     assert_eq!(check_old_password("bob", "Reset-1234", "").unwrap(), None);
-    assert_eq!(i64_field(&load_user(&facade, "bob"), "successiveFailedLogins"), 2);
+    assert_eq!(i64_field(&load_user(&facade, "bob"), "successiveFailedLogins"), 3);
     session::reset_session();
 }
 

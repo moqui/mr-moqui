@@ -25,6 +25,7 @@ use moqui_db::sql::Condition;
 use moqui_lib::object::{to_plain_string, Value};
 
 use super::login::{entity_facade, now_effective_value, now_value};
+use super::models::{models_refused, ModelUse};
 use super::session;
 use crate::context::{Error, ExecutionContext};
 use crate::entity::EntityValue;
@@ -32,8 +33,8 @@ use crate::transaction::TransactionAttribute;
 
 const USER_PREFERENCE: &str = "moqui.security.UserPreference";
 const GROUP_PREFERENCE: &str = "moqui.security.UserGroupPreference";
-const GROUP_MEMBER: &str = "moqui.security.UserGroupMember";
-const GROUP_PERMISSION: &str = "moqui.security.UserGroupPermission";
+pub(super) const GROUP_MEMBER: &str = "moqui.security.UserGroupMember";
+pub(super) const GROUP_PERMISSION: &str = "moqui.security.UserGroupPermission";
 const ALL_USERS: &str = "ALL_USERS";
 
 /// The preference for the logged-in user, or the defaults when nobody is logged in.
@@ -267,21 +268,21 @@ pub fn user_has_permission(user_id: &str, user_permission_id: &str) -> Result<bo
     if !user_granted(user_id, user_permission_id, &now_effective_value())? {
         return Ok(false);
     }
-    // an external user never holds the agent permissions, whatever group grants them
-    Ok(!EXTERNAL_WITHHELD.contains(&user_permission_id) || !is_external_user(user_id))
+    // nor does an external user or a guarded account ever hold the agent permissions, whatever group grants them
+    Ok(!AGENT_PERMISSIONS.contains(&user_permission_id) || !models_refused(user_id, ModelUse::Agent))
 }
 
 /// The framework permission of a user from outside the organization that runs the server: a client contact, a vendor's
 /// or partner's user. Such a user reaches no room bound to a record (`org.moqui.chat.ChatServices`: not as a member
 /// either, and `check#RecordVisible` answers false for them whatever the app's hook says), no public room but as a
 /// member, no record folder of a records drive (`FileServices.get#DriveAccess`, over the screens, WebDAV and SFTP),
-/// sees no other user's presence, and never holds the agent permissions ([`EXTERNAL_WITHHELD`]: no Assist, chat agents,
+/// sees no other user's presence, and never holds the agent permissions ([`AGENT_PERMISSIONS`]: no Assist, chat agents,
 /// AI tasks, A2A, MCP or the LLM gateway). The framework grants it to no group; an app grants it to its group of outside
 /// users (IronStone BOSS: `BOSS_PROJECT_CLIENT`).
 pub const EXTERNAL_USER: &str = "EXTERNAL_USER";
 
-/// The permissions a user with [`EXTERNAL_USER`] never holds.
-pub const EXTERNAL_WITHHELD: &[&str] = &[
+/// The permissions a user the models are refused to ([`models_refused`]: an external user, a guarded account) never holds.
+pub const AGENT_PERMISSIONS: &[&str] = &[
     "AgentUse",
     "AgentAdmin",
     "AgentAudit",
@@ -322,8 +323,8 @@ pub fn current_user_external() -> bool {
 
 /// Whether a group `user_id` is in grants `user_permission_id`, both rows in date at `now`: the effective time for
 /// `hasPermission`, as Java's `hasPermissionById` with `nowTimestamp` (found while fixing SEC-BOS-97: this read the
-/// clock), and the clock for [`EXTERNAL_USER`].
-fn user_granted(user_id: &str, user_permission_id: &str, now: &Value) -> Result<bool, Error> {
+/// clock), and the clock for [`EXTERNAL_USER`] and [`super::GUARDED_ACCOUNT`].
+pub(super) fn user_granted(user_id: &str, user_permission_id: &str, now: &Value) -> Result<bool, Error> {
     let _authz = without_authz();
     let facade = entity_facade()?;
     let members = facade.find(GROUP_MEMBER)?.eq("userId", Value::string(user_id)).list()?;
@@ -367,7 +368,7 @@ fn property(key: &str) -> Option<String> {
     Some(moqui_lib::env::get_prop_or_env(&underscore)).filter(|value| !value.is_empty())
 }
 
-fn text(row: &EntityValue, field: &str) -> Option<String> {
+pub(super) fn text(row: &EntityValue, field: &str) -> Option<String> {
     match row.get(field) {
         None | Some(Value::Null) => None,
         Some(value) => Some(to_plain_string(value)),

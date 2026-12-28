@@ -295,6 +295,81 @@ impl semantic::Embedder for KindModel {
     }
 }
 
+/// [`KindModel`], outside this server.
+struct AwayModel(KindModel);
+
+impl semantic::Embedder for AwayModel {
+    fn is_local(&self) -> bool {
+        false
+    }
+    fn model(&self) -> &str {
+        "away"
+    }
+    fn dimensions(&self) -> usize {
+        2
+    }
+    fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
+        self.0.note("embed", texts)
+    }
+}
+
+/// While there is a guarded account no document and no query goes to a model outside this server, though the conf allows one:
+/// the documents wait. The conf's embedder stays installed for when it may be used, and a local one goes on.
+#[test]
+fn no_document_is_embedded_outside_while_an_account_is_guarded() {
+    let entity = crate::testing::open();
+    let store = Arc::new(EmbedStore {
+        pending: vec!["a saved record"],
+        stored: Mutex::new(Vec::new()),
+        failed: Mutex::new(Vec::new()),
+        stamps: Mutex::new(Vec::new()),
+    });
+    let away = Arc::new(AwayModel(KindModel::default()));
+    let facade = SearchFacade::new(Arc::clone(&store) as Arc<dyn SearchBackend>, entity.clone());
+    facade.set_semantic(semantic::SemanticSettings {
+        allow_remote: true,
+        ..semantic::SemanticSettings::default()
+    });
+    facade.set_embedder(Some(Arc::clone(&away) as semantic::SharedEmbedder));
+    let target = Target::Documents(vec![telemetry::LOGS.to_string()]);
+    let count = || lock(&away.0.seen).len();
+    assert_eq!(facade.embed_pending(&target, 10).unwrap(), 1);
+    assert_eq!(count(), 1);
+
+    let row = |name: &str, fields: &[(&str, &str)]| {
+        let mut value = entity.make_value(name).unwrap();
+        for (field, text) in fields {
+            value.set(*field, Value::string(*text));
+        }
+        if name != "moqui.security.UserAccount" {
+            value.set("fromDate", crate::user::stamp_value(0));
+        }
+        value.create(&entity).unwrap();
+    };
+    row("moqui.security.UserAccount", &[("userId", "sam"), ("username", "sam")]);
+    row(
+        "moqui.security.UserGroupPermission",
+        &[
+            ("userGroupId", "CHILDREN"),
+            ("userPermissionId", crate::user::GUARDED_ACCOUNT),
+        ],
+    );
+    row(
+        "moqui.security.UserGroupMember",
+        &[("userGroupId", "CHILDREN"), ("userId", "sam")],
+    );
+    assert!(facade.embedder().is_none());
+    assert!(facade.installed_embedder().is_some());
+    let _ = facade.embed_pending(&target, 10);
+    assert_eq!(count(), 1, "nothing more was sent");
+    assert!(lock(&store.failed).is_empty(), "nor marked failed");
+
+    let near = Arc::new(KindModel::default());
+    facade.set_embedder(Some(Arc::clone(&near) as semantic::SharedEmbedder));
+    assert_eq!(facade.embed_pending(&target, 10).unwrap(), 1);
+    assert_eq!(lock(&near.seen).len(), 1);
+}
+
 /// Stored vectors carry a stamp of the model and of the settings that change a document's vector, and a search
 /// compares only with vectors of the same stamp. A query goes to the embedder as a query, unless the conf has a query
 /// prefix: then the prefix is the model's instruction and the text goes as it is.

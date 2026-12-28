@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- The forms of the page parameter test app (PageParameterApp.xml). -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Places">
+    <transition name="save"><actions><script>ec.message.addMessage('Saved in ' + testPlaceId + ': ' + (note || ''))</script></actions>
+        <default-response url="."/></transition>
+    <actions><script>placeRows = [{note: 'One of ' + testPlaceId}]</script></actions>
+    <widgets>
+        <label id="PlaceOfPage" text="${testPlaceId}" type="p"/>
+        <form-single name="NoteForm" transition="save">
+            <field name="note"><default-field title="Note"><text-line/></default-field></field>
+            <field name="saveButton"><default-field title="Save"><submit/></default-field></field>
+        </form-single>
+        <form-list name="PlaceRows" list="placeRows" header-dialog="true" saved-finds="true" skip-form="true">
+            <field name="note"><header-field title="Note"><text-find/></header-field><default-field><display/></default-field></field>
+        </form-list>
+    </widgets>
+</screen>

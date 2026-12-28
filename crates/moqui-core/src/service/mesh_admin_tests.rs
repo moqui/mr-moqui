@@ -798,6 +798,8 @@ fn a_location_is_checked_in_every_segment_and_a_change_set_in_every_change() {
         "moqui.security.UserResetPassword",
         "mantle.party.UserInvitation",
         "mantle.party.UserInvitationGroup",
+        "mantle.party.HouseholdInvitation",
+        "mantle.party.HouseholdInvitationShare",
         "mantle.party.HouseholdMember",
         "mantle.party.HouseholdMemberApp",
         "mantle.party.OrganizationPermission",

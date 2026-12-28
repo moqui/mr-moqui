@@ -1,0 +1,15 @@
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- What a .qvue screen under an app root with a page parameter does: none of its requests says the place itself. -->
+<template><div>
+    <p id="PlaceAsked">{{ place }}</p>
+    <m-link id="ToFind" href="/apps/pageParameterTest/Find">Places</m-link>
+</div></template>
+
+<script>
+module.exports = {
+    name: 'PageParameterPage',
+    inject: { mScreen: { default: null } },
+    data() { return { place: '' }; },
+    mounted() { moqui.request(this.mScreen.path + '/data').then(({ json }) => { this.place = json.testPlaceId; }); }
+};
+</script>

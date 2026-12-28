@@ -172,6 +172,7 @@ Accounts, passwords, second factors and the current user's keys.
 | `update#Password` | `oldPassword*`, `newPassword*`, `newPasswordVerify*`, `userId` or `username`, `code`, `endCredentials` (also end the account's login keys, MCP clients and app passwords) → `updateSuccessful`, `passwordIssues` |
 | `update#PasswordInternal` | `userId*`, `newPassword*`, `newPasswordVerify*`, `requirePasswordChange` → `updateSuccessful`, `passwordIssues`. No old password: for server code only. Every rule for a new password is here ([what it may not be](../security/Sign-In-Pathways.md#what-a-new-password-may-not-be)); the reasons are public messages |
 | `reset#Password` | `userId` or `username` (or the email address as `username`): emails a reset password. Anonymous, and answers the same whether or not the account exists |
+| `issue#SignInCode`, `end#SignInCode` | `userId*` (to end only one user's: `issuedByUserId`): make, where `user-facade/password@sign-in-codes` is true, or end, a [sign-in code](../security/Sign-In-Pathways.md#a-sign-in-code-from-somebody-who-helps) for another account, which its user gives as `oldPassword` → `username`, `signInCode`, `expireDate`; `ended`. For a service that asked who may, with a recent sign-in: they run only with authorization disabled |
 | `enable#UserAccount`, `disable#UserAccount` | `userId*` |
 | `set#Preference` | `preferenceKey*`, `preferenceValue`: the current user's preference, as `ec.user.setPreference` does |
 | `end#UserVisit` | `visitId*` (or a session's key, `ec.user.sessionKey`) → `sessionCount`: end another session of the current user |
@@ -257,7 +258,7 @@ Form responses, database forms and scheduled screen renders.
 | `get#FormResponseStats` | `formId*` → `formResponseCount` and counts by field |
 | `publish#DbForm` | `formId*`, `fromDate`, `fieldNames` → `publishedFieldNames`: start the drafts of a dated form |
 | `evaluate#DbFormDependencies` | `formId*`, `values`, `asOfDate` → `visibleFieldNames`, `hiddenFieldNames`, `requiredFieldNames`, `missingFieldNames` |
-| `render#ScheduledScreens` | The job that renders and emails each `ScreenScheduled`, as its user when it has one: a user who cannot log in or view the screen is sent nothing |
+| `render#ScheduledScreens` | The job that renders and emails each `ScreenScheduled`, as its user when it has one: a user who cannot log in or view the screen is sent nothing, nor is one who no longer has what the find's page was opened for (`pageParameters`) |
 
 The other DbForm services (`create#DbFormField`, `update#DbFormField`, `end#DbFormField`, `create#DbFormFieldSuccessor`, `store#DbFormFieldDependency`, ...) are what the form editor calls ([Db-Forms](../ui/Db-Forms.md)).
 
@@ -378,6 +379,7 @@ Rooms, members, messages and presence in `ChatServices`; end-to-end encryption k
 | `ChatServices.get#UnreadCounts` | `userId` → `total`, `unread`, `mentions`, `roomCounts` |
 | `ChatServices.upload#Attachment` | `chatRoomId*`, `file` or `uploadId` → `chatAttachmentId`, `location`, `fileName` |
 | `ChatServices.search#ChatEvents` | `searchText*`, `chatRoomId`, `limit`, `pageIndex` → `eventList`, `total` |
+| `ChatServices.make#KeptRoom`, `keep#RoomMember` | `roomName*`, `createdByUserId*` → `chatRoomId`; `chatRoomId*`, `userId*`, `roleEnumId` (out of the room with none) → `changed` (`in`, `out`, `role` or null). For a room whose people an application keeps by a record of its own, as a household's room; with authorization disabled only |
 | `ChatServices.create#Poll`, `vote#Poll`, `close#Poll` | `chatRoomId*`, `question*`, `optionList*`, `anonymous`, `multiple` → `eventSeq` |
 | `ChatServices.set#UserStatus`, `get#UserStatuses` | `status` (online, away, dnd, invisible), `statusText`, `emoji`, `clearAfterMinutes` → `myStatus` |
 | `ChatPushServices.run#ChatPush` | `nowMillis` → `jobCount`, `queuedCount`, `sentCount`, `retriedCount`, `failedCount`, `droppedCount`: one round of the chat push worker (internal; the tests' clock; [Qvt-Client, Chat push](../ui/Qvt-Client.md#install-and-web-push)) |
@@ -678,8 +680,10 @@ What the shell and shared widgets call. `NotificationServices` is inline actions
 | `NotificationServices.ack#Push` | `ackId*` → `acked`: the current user's device showed the push |
 | `NotificationServices.find#PushHealth` | → `deviceList`, `totals`: every user's push devices and their counts (PushHealthAdmin) |
 | `NotificationServices.send#WebPush` | `userIdList*`, `title`, `link`, `topic`, `tag` → `sentCount`, `failedCount`. Internal; a persisted notification sends it |
-| `ShellServices.get#ShellCounts`, `publish#ShellCounts` | `userId` → `counts`; `userIdList*`: the badge counts of the shell |
-| `ShellServices.get#Providers`, `call#Providers` | `hook*`, `parameters`, `sourceId`, `mutation` → `providerList`; `results`, `failedParts`: the shell providers the apps declare, then those a component's conf registers (`screen-facade/shell-providers`: `sms-consent`, `shell-indicator`, `same-organization`). A `world-source` and a `world-act` name the screen that guards them and run in its frame; one whose screen the user may not view is left out. A `world-source` is refused with `mutation`, a `world-act` without `mutation` and `sourceId` |
+| `ShellServices.get#ShellCounts`, `publish#ShellCounts` | `userId` → `counts`, `suites`; `userIdList*`: the badge counts of the shell, and of each [suite](../ui/Qvt-Client.md#suites) with its own |
+| `ShellServices.get#OtherSuiteTopics` | `userId` → `topicList`: the notification topics the user finds in another suite's shell than the page's, which a list or count here leaves out |
+| `ShellServices.get#OtherSuiteApps` | → `appNameList`: the current user's apps of another suite than the page's |
+| `ShellServices.get#Providers`, `call#Providers` | `hook*`, `parameters`, `sourceId`, `mutation` → `providerList`; `results`, `failedParts`, `refusedUserIdList` (of `chat-target` and `call-target`): the shell providers the apps declare, then those a component's conf registers (`screen-facade/shell-providers`: `sms-consent`, `shell-indicator`, `same-organization`). A `world-source` and a `world-act` name the screen that guards them and run in its frame; one whose screen the user may not view is left out. A `world-source` is refused with `mutation`, a `world-act` without `mutation` and `sourceId` |
 | `WatchServices.get#People`, `open#PeopleChat` | `recordList*` (`[[entityName, id]]`), `lastChange` → `recordList` (`people`, `more`, `changedBy`); `recordEntityName*`, `recordId*`, `userId` → `chatRoomId`: who else has a record open that a page of the user is about, and a chat with them ([Entity-Watch](../logic/Entity-Watch.md#who-else-is-here)) |
 | `WatchServices.get#UserNames` | `userIdList*`, `chat` → `nameMap`, `chatUserIdList`: what the current user is told these people are called, where they edit a document with them or are in one [place](../tools/Comms.md#rooms), and with `chat` those of them the user may start a chat with. Internal; the sockets run it |
 | `ShellServices.get#Appearance`, `set#UserScreenTheme` | `screenThemeId` → `appearance` ([Themes](../ui/Themes.md)) |

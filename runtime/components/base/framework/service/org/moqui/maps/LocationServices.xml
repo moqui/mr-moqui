@@ -526,6 +526,19 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('roomLeft', context))</script></actions>
     </service>
 
+    <service verb="end" noun="GroupShares" authenticate="anonymous-all" allow-remote="false" transaction="force-new">
+        <description>Internal, for a user group audience (LsaUserGroup): userId is no longer in userGroupId, and an application whose
+            group it is ends what they shared with it: their own shares' entries for that group are revoked, and a share of
+            theirs left with no audience is ended, each on its own, as end#RoomShares does for a room. What others share with the
+            group they stop reading with their membership. Out: endedCount.</description>
+        <in-parameters>
+            <parameter name="userGroupId" required="true"/>
+            <parameter name="userId" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="endedCount" type="Integer"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('groupLeft', context))</script></actions>
+    </service>
+
     <service verb="notify" noun="RoomJoined" authenticate="anonymous-all" allow-remote="false">
         <description>Internal, for a chat room audience (LsaChatRoom): userId joined chatRoomId (ChatInviteServices
             accept#RoomInvite calls it once the person is in, in its transaction). Each owner of an active share with the room (but the person)

@@ -564,7 +564,7 @@ impl Walk<'_> {
 /// pane sent the whole page to the compact record, and a link out of the pane opened compact.
 const NEVER_CARRIED: [&str; 1] = ["peek"];
 
-fn is_never_carried(name: &str) -> bool {
+pub(super) fn is_never_carried(name: &str) -> bool {
     NEVER_CARRIED.contains(&name)
 }
 

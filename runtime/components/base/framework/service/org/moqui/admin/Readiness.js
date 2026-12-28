@@ -363,6 +363,32 @@ const instanceChecks = {
                 : ready("admin.adminFactors", "Administrator factors", ec.l10n.localize("Every administrator has a second sign-in factor"))
         ]
     },
+    // while an open account is a guarded one (GUARDED_ACCOUNT, docs/ai/Guarded-Accounts.md) no text goes to an embedding model
+    // outside this server, so with no other the documents of semantic search wait. Open as the server reads it
+    // (crates/moqui-core user/models.rs): a lock after failed sign-ins ends by itself.
+    "admin.guardedEmbedding": () => {
+        const [key, title] = ["admin.guardedEmbedding", "Search by meaning"]
+        if (!switchOnText(ec.factory.getConfValue("search-facade/semantic@enabled")))
+            return [ready(key, title, ec.l10n.localize("Off: nothing is embedded for search"))]
+        if (ec.search.hasEmbedder()) return [ready(key, title, ec.l10n.localize("An embedding model may read the documents"))]
+        const now = nowMs()
+        const inDate = row => (ms(row.fromDate) ?? -Infinity) <= now && (ms(row.thruDate) ?? Infinity) > now
+        const groupIds = rows("moqui.security.UserGroupPermission", {userPermissionId: "GUARDED_ACCOUNT"}).filter(inDate).map(row => row.userGroupId)
+        const userIds = groupIds.length
+            ? Array.from(find("moqui.security.UserGroupMember").condition("userGroupId", "in", groupIds).list()).filter(inDate).map(row => row.userId)
+            : []
+        const guarded = userIds.length
+            ? Array.from(find("moqui.security.UserAccount").condition("userId", "in", userIds).list()).some(
+                  row => (row.disabled !== "Y" || row.disabledDateTime) && (ms(row.terminateDate) ?? Infinity) > now
+              )
+            : false
+        return [
+            guarded
+                ? check(key, title, "warning", "GUARDED_EMBEDDING_WAITS",
+                      ec.l10n.localize("Documents wait for an embedding model on this server, as there is a child's or another guarded account"))
+                : ready(key, title, ec.l10n.localize("No guarded account keeps documents from being embedded"))
+        ]
+    },
     // the accounts that owe a second factor and have none a sign-in takes, since the conf turned a kind off
     // (login@email-codes, login@phone-codes): they cannot sign in until an administrator recovers them. Looked for among
     // those with a factor of a kind that is off and, with emailed codes off, those with a phone's (one not confirmed yet is

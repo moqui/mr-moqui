@@ -94,6 +94,169 @@
         if (data.error || (data.errors && data.errors.length)) throw Error(String(data.error || data.errors));
         return data;
     }
+    // The drawing bundle, with what it reads as it starts: where its fonts are, and whether the pack of CJK ones is installed.
+    board.load = async () => {
+        // without the record of installed packs, draw CJK text in the system font rather than not open
+        if (root.MoquiBoardCjk === undefined) root.MoquiBoardCjk = await fetchJson("/libs/fonts-extra/installed.json")
+            .then(packs => Array.isArray(packs) && packs.includes("excalidraw-cjk"), () => false);
+        root.EXCALIDRAW_ASSET_PATH = new URL(base, root.location.href).href;
+        await moqui.loadScript(base + "editor.js", null, () => !!root.MoquiBoardEditor);
+        return root.MoquiBoardEditor;
+    };
+    // Excalidraw's own repair of elements from elsewhere (missing or malformed fields), so one bad element does not stop
+    // the board drawing; an element it cannot read is left out.
+    board.restore = elements => {
+        const E = root.MoquiBoardEditor;
+        if (!E || !E.restoreElements) return elements;
+        try { return E.restoreElements(elements, null, {refreshDimensions: false, repairBindings: true}); }
+        catch (err) {
+            console.warn("m-whiteboard: elements not restored together, one at a time:", err);
+            return elements.flatMap(e => { try { return E.restoreElements([e], null); } catch (one) { return []; } });
+        }
+    };
+    /** An image of a board, read from this server: the file as Excalidraw keeps it. filesUrl has {name}, or ends where the name goes. */
+    board.image = async (filesUrl, id, ref) => {
+        const name = typeof ref === "string" ? ref : ref.attachmentName;
+        if (!filesUrl || !name || /[\\/]/.test(name) || name === "." || name === "..") throw Error(moqui.t("Invalid image attachment"));
+        const response = await moqui.fetchHere(localUrl(filesUrl.includes("{name}") ? filesUrl.replace("{name}", encodeURIComponent(name)) :
+            filesUrl + encodeURIComponent(name)));
+        if (!response.ok) throw Error(moqui.t("Image attachment unavailable"));
+        let blob = await response.blob();
+        const mimeType = imageTypes.includes(blob.type) ? blob.type : ref.mimeType;
+        if (!imageTypes.includes(mimeType)) throw Error(moqui.t("Unsupported image attachment"));
+        if (blob.type !== mimeType) blob = blob.slice(0, blob.size, mimeType);
+        return {id, mimeType, dataURL: await dataUrl(blob), created: 1};
+    };
+    // a socket client whose frames name the call and the leg by which a meeting's board is read
+    const inMeeting = (client, callSessionId, callLegId) => ({
+        isOpen: () => client.isOpen(), onState: fn => client.onState(fn), registerListener: (topic, fn) => client.registerListener(topic, fn),
+        send: frame => client.send({...frame, callSessionId, callLegId})
+    });
+
+    // ---- a board's picture on a page that is no board (moqui.board, WebrootVue.qvt.js) ----
+    // A board's address is that of its screen: <Comms>/Boards/Board?wikiPageId=..., for one that a call shows with the
+    // callSessionId and callLegId the page is there by. The server decides at each read, as for the screen.
+    const LARGEST = 4096, TELL_MS = 250;
+    // the boards this page watches, by their address
+    const watched = new Map();
+    const painted = new WeakMap();
+    function placeOf(address) {
+        const url = new URL(localUrl(address)), given = name => url.searchParams.get(name) || "";
+        const wikiPageId = given("wikiPageId"), callSessionId = given("callSessionId"), callLegId = given("callLegId");
+        if (!wikiPageId) throw Error("Not the address of a board: " + address);
+        const path = url.pathname.replace(/^\/qapps\//, "/apps/").replace(/\/+$/, "");
+        const query = new URLSearchParams({wikiPageId, ...(callSessionId && callLegId ? {callSessionId, callLegId} : {})}).toString();
+        return {key: path + "?" + query, path, query, wikiPageId, callSessionId, callLegId, inCall: !!(callSessionId && callLegId)};
+    }
+    const sceneOf = live => ({title: null, elements: board.shown(board.read(live.doc)), app: live.doc.getMap("app").toJSON(),
+        files: live.doc.getMap("files").toJSON(), images: live.images});
+    async function savedScene(place) {
+        const data = await fetchJson(place.path + "/board?" + place.query);
+        const scene = data.scene ? JSON.parse(data.scene) : {};
+        return {title: data.title || "", elements: (scene.elements || []).filter(board.allowed), app: scene.appState || {}, files: scene.files || {}, images: new Map()};
+    }
+    // a call's board is read by the call, which the saved scene of the page is not: from its room, once
+    const roomScene = address => new Promise((resolve, reject) => {
+        let end = null;
+        const done = act => { clearTimeout(timer); act(); Promise.resolve().then(() => end && end()); };
+        const timer = setTimeout(() => done(() => reject(Error(moqui.t("The board is unavailable")))), 20000);
+        end = board.watch(address, news => done(() => news.live ? resolve(sceneOf(watched.get(placeOf(address).key))) : reject(Error(news.error))));
+    });
+    /**
+     * Draws a board once onto a canvas, as wide as options.width (else the canvas) and as high as its drawing needs: the
+     * board as it was saved, or, while the page watches it, as it is now. Answers {width, height, isEmpty, title}; the
+     * title of a call's board is "" (the call's meetingBoards transition has it).
+     */
+    board.paint = async (address, canvas, options) => {
+        const place = placeOf(address), turn = (painted.get(canvas) || 0) + 1;
+        painted.set(canvas, turn);
+        const E = await board.load(), live = watched.get(place.key);
+        const scene = live && live.live ? sceneOf(live) : place.inCall ? await roomScene(address) : await savedScene(place);
+        const elements = board.restore(scene.elements).filter(e => !e.isDeleted);
+        const width = Math.max(16, Math.min(LARGEST, Math.round(Number((options || {}).width) || canvas.width)));
+        const used = board.usedFiles(elements), files = {};
+        await Promise.all(Object.entries(scene.files).filter(([id]) => used.has(id)).map(async ([id, ref]) => {
+            if (!scene.images.has(id)) scene.images.set(id, board.image(place.path + "/image?" + place.query + "&filename=", id, ref));
+            try { files[id] = await scene.images.get(id); }
+            catch (err) { scene.images.delete(id); console.warn("whiteboard: image " + id + " is not shown:", err); }
+        }));
+        // the room of a board tells no title: a page's is read once while it is watched; a call's board has it from the call
+        if (scene.title === null && !place.inCall) live.title = live.title || savedScene(place).then(saved => saved.title, () => { live.title = null; return ""; });
+        const title = scene.title === null ? (!place.inCall && await live.title) || "" : scene.title;
+        const drawn = elements.length ? await E.exportToCanvas({elements, files, exportPadding: 16,
+            appState: {...settings(scene.app), exportBackground: true, viewBackgroundColor: scene.app.viewBackgroundColor || "#ffffff"},
+            getDimensions: (w, h) => { const scale = Math.min(width / w, LARGEST / h); return {width: Math.round(w * scale), height: Math.round(h * scale), scale}; }}) : null;
+        // the right to see it went while it was drawn: what was read of it is not shown
+        if (live && live.refused) throw Error(live.refused);
+        const size = drawn ? {width: drawn.width, height: drawn.height} : {width, height: Math.round(width * 9 / 16)};
+        // of two at once the later one stays
+        if (painted.get(canvas) === turn) {
+            Object.assign(canvas, size);
+            const context = canvas.getContext("2d");
+            if (drawn) context.drawImage(drawn, 0, 0);
+            else { context.fillStyle = "#ffffff"; context.fillRect(0, 0, size.width, size.height); }
+        }
+        return {...size, isEmpty: !drawn, title};
+    };
+    /**
+     * Follows a board as others draw on it: listener({live: true}) once it is there and as it changes, at most four times a
+     * second, for the page to paint again; {live: false, error} when it cannot be read, or no longer may be, which ends it:
+     * the picture is to go then. It writes nothing and tells no pointer; those who have the board open see who looks on.
+     * Answers the function that ends it.
+     */
+    board.watch = (address, listener) => {
+        const place = placeOf(address);
+        let live = watched.get(place.key);
+        if (!live) {
+            live = {live: false, listeners: new Set(), images: new Map(), timer: null, toldAt: 0};
+            watched.set(place.key, live);
+            follow(place, live).catch(err => giveUp(place, live, err));
+        } else if (live.live) Promise.resolve().then(() => { if (live.listeners.has(listener)) listener({live: true}); });
+        live.listeners.add(listener);
+        return () => { if (live.listeners.delete(listener) && !live.listeners.size) close(place, live); };
+    };
+    async function follow(place, live) {
+        await Promise.all([board.load(), moqui.loadScript("/libs/yjs/yjs.min.js", null, () => !!root.Yjs)]);
+        if (watched.get(place.key) !== live) return;
+        const client = (moqui.call && moqui.call.guest) || (moqui.webrootVue && moqui.webrootVue.notificationClient);
+        if (!client) throw Error(moqui.t("The collaboration connection is unavailable"));
+        const T = root.Yjs;
+        live.doc = new T.Y.Doc();
+        live.awareness = new T.Awareness(live.doc);
+        // nothing of this one's: no name, pointer or place on the board
+        live.awareness.setLocalState(null);
+        live.doc.on("update", () => { if (live.live) tell(live); });
+        live.provider = new moqui.coedit.Provider({
+            client: place.inCall ? inMeeting(client, place.callSessionId, place.callLegId) : client, lib: T, doc: live.doc, awareness: live.awareness,
+            docKey: "WikiPage:" + place.wikiPageId, readOnly: true, follows: true,
+            onAccess: () => { live.live = true; tell(live); },
+            onFallback: info => giveUp(place, live, Error(info.message || moqui.t("The board is unavailable")))
+        });
+        live.provider.start();
+    }
+    function tell(live) {
+        if (live.timer) return;
+        live.timer = setTimeout(() => {
+            live.timer = null;
+            live.toldAt = Date.now();
+            live.listeners.forEach(fn => fn({live: true}));
+        }, Math.max(0, live.toldAt + TELL_MS - Date.now()));
+    }
+    function giveUp(place, live, err) {
+        if (watched.get(place.key) !== live) return;
+        const listeners = [...live.listeners];
+        live.refused = String((err && err.message) || err);
+        close(place, live);
+        listeners.forEach(fn => fn({live: false, error: live.refused}));
+    }
+    function close(place, live) {
+        if (watched.get(place.key) === live) watched.delete(place.key);
+        live.live = false;
+        live.listeners.clear();
+        clearTimeout(live.timer);
+        for (const part of [live.provider, live.awareness, live.doc]) if (part) part.destroy();
+    }
+
     // The converter (mermaid-to-excalidraw) lays a diagram out with its own pele and answers element skeletons: it needs
     // no Mermaid and puts nothing in the page.
     board.converter = async () => {
@@ -408,14 +571,10 @@
             },
             async open() {
                 try {
-                    // without the record of installed packs, draw CJK text in the system font rather than not open
-                    root.MoquiBoardCjk = await fetchJson("/libs/fonts-extra/installed.json")
-                        .then(packs => Array.isArray(packs) && packs.includes("excalidraw-cjk"), () => false);
-                    root.EXCALIDRAW_ASSET_PATH = new URL(base, root.location.href).href;
                     moqui.loadStylesheet(base + "editor.css");
                     const lib = Promise.all([...defaultLibraries, ...(this.libraries || [])].map(async path =>
                         (await fetchJson(path)).libraryItems));
-                    const loads = [lib, moqui.loadScript(base + "editor.js", null, () => !!root.MoquiBoardEditor)];
+                    const loads = [lib, board.load()];
                     if (this.wikiPageId) loads.push(moqui.loadScript("/libs/yjs/yjs.min.js", null, () => !!root.Yjs));
                     const [groups] = await Promise.all(loads);
                     if (this.closed) return;
@@ -436,10 +595,7 @@
                 this.awareness = root.Vue.markRaw(new T.Awareness(this.doc));
                 const name = this.userName || this.$root.userFullName || this.$root.username || this.$root.userId || this.t("Guest");
                 this.awareness.setLocalStateField("user", { name, color: moqui.coedit.userColor(this.$root.userId || name), legId: this.legId });
-                this.provider = root.Vue.markRaw(new moqui.coedit.Provider({ client:this.meetingId ? {
-                    isOpen:()=>client.isOpen(), onState:fn=>client.onState(fn), registerListener:(topic,fn)=>client.registerListener(topic,fn),
-                    send:frame=>client.send({...frame,callSessionId:this.meetingId,callLegId:this.legId})
-                }:client, lib: T, doc: this.doc, awareness: this.awareness,
+                this.provider = root.Vue.markRaw(new moqui.coedit.Provider({ client:this.meetingId ? inMeeting(client,this.meetingId,this.legId) : client, lib: T, doc: this.doc, awareness: this.awareness,
                     docKey: "WikiPage:" + this.wikiPageId,
                     onStatus: status => { this.$emit("editors", status.peers.map(p => p.name)); this.presence(); },
                     onAccess: allowed => { clearTimeout(this.connectTimer); this.canEdit = allowed; this.draw(); this.remote(); },
@@ -500,17 +656,7 @@
                 this.metaFiles = this.doc.getMap("files").toJSON();
                 this.loadFiles(this.metaFiles);
             },
-            // Excalidraw's own repair of elements from elsewhere (missing or malformed fields), so one bad element does
-            // not stop the board drawing; an element it cannot read is left out.
-            restore(elements) {
-                const E = root.MoquiBoardEditor;
-                if (!E || !E.restoreElements) return elements;
-                try { return E.restoreElements(elements, null, {refreshDimensions: false, repairBindings: true}); }
-                catch (err) {
-                    console.warn("m-whiteboard: elements not restored together, one at a time:", err);
-                    return elements.flatMap(e => { try { return E.restoreElements([e], null); } catch (one) { return []; } });
-                }
-            },
+            restore(elements) { return board.restore(elements); },
             presence() {
                 if (!this.api || !this.awareness || this.closed) return;
                 const collaborators = new Map();
@@ -617,24 +763,16 @@
                 }
             },
             async fetchImage(id, ref) {
-                const name = typeof ref === "string" ? ref : ref.attachmentName;
-                if (!this.filesUrl || !name || /[\\/]/.test(name) || name === "." || name === "..") throw Error(this.t("Invalid image attachment"));
                 if (this.guestFiles) {
+                    const name = typeof ref === "string" ? ref : ref.attachmentName;
+                    if (!this.filesUrl || !name || /[\\/]/.test(name) || name === "." || name === "..") throw Error(this.t("Invalid image attachment"));
                     const data=await this.guestFiles.read(this.wikiPageId,name);
                     if (!imageTypes.includes(data.mimeType) || !data.base64 || data.errors) throw Error(this.t("Image attachment unavailable"));
                     if (!this.closed) this.api.addFiles([{id,mimeType:data.mimeType,dataURL:"data:"+data.mimeType+";base64,"+data.base64,created:1}]);
                     return;
                 }
-                const target = this.filesUrl.includes("{name}") ? this.filesUrl.replace("{name}", encodeURIComponent(name)) :
-                    this.filesUrl + encodeURIComponent(name);
-                const response = await moqui.fetchHere(localUrl(target));
-                if (!response.ok) throw Error(this.t("Image attachment unavailable"));
-                let blob = await response.blob();
-                const mimeType = imageTypes.includes(blob.type) ? blob.type : ref.mimeType;
-                if (!imageTypes.includes(mimeType)) throw Error(this.t("Unsupported image attachment"));
-                if (blob.type !== mimeType) blob = blob.slice(0, blob.size, mimeType);
-                const url = await dataUrl(blob);
-                if (!this.closed) this.api.addFiles([{id, mimeType, dataURL: url, created: 1}]);
+                const image = await board.image(this.filesUrl, id, ref);
+                if (!this.closed) this.api.addFiles([image]);
             },
             token() { return {"X-CSRF-Token": this.$root.moquiSessionToken || moqui.sessionToken || ""}; },
             exportArgs() { return {elements: this.api.getSceneElements(), appState: this.api.getAppState(), files: this.api.getFiles()}; },

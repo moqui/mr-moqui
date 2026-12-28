@@ -789,6 +789,27 @@ left:
   recorded, `telemetry::unrecorded`; `cluster/latest.rs` and the topic `room-presence`): that one
   who is not shown is sent to nobody, that a mark of a veiled zone tells no person, and what one member of a cluster believes
   of another ([Routes](../docs/security/Attack-Surface-Routes.md), [Cluster-Edge](../docs/security/Attack-Surface-Cluster-Edge.md)).
+- **Built after the reading too:** a room's call walked into (mr-moqui `b70787f38`, `c0dfe8ade`, `cbd8b7068`, `4a893138e`, `bace90324`, `6f914261f`): who `get#RoomCalls` and the
+  push `roomCall` tell of a call (`Calls.js` `roomCalls` and `sendRoomCall`, two forms of one rule), that a quiet start writes of nobody
+  else, that a link of the room which leads into its call makes nobody its host and lets no guest in unasked (`linkCall`, `straightIn`),
+  what the media node keeps of a leg and for how long (`Said` in `rtc/driver.rs`), and `CallTransitions.xml`, whose transitions are
+  open to whom the including screen is ([Comms](../docs/security/Attack-Surface-Comms.md#call-services)).
+- **And the tabs of one user in a call and in a room** (mr-moqui `ad2e91823`, `8bafade0e`, `e8d86628c`, `bd9835795`, `45afc5400`,
+  `7e22bef9e`, `ee82e7b14`, `87707ab1a`, `055e4f8ec`): which leg a tab is given (`legOfTab` in `Calls.js`, never another tab's), that the id is only in a request's body
+  and four digits of it only where a user has two (`view`, and the pushes of `signal#Typing`), and the keys of an encrypted
+  call that two tabs of a browser give each other (`tellTabs` in `WebrootCrypto.js`, and what `take` in
+  `WebrootCallKeys.js` accepts of it); and whose acknowledgement of a recording or a transcript a new leg starts with (`partyAnswer` in
+  `CallRecordings.js` and `CallCaptions.js`), and that a transfer closes all legs of who made it (`transferLeave`).
+- **And the tabs of one user in a meeting in 3D** (mr-three `cbc8988`, `80346c9`; mr-moqui `770ced15b`, `b0db94f5a`): what `place` of
+  `screen/venue.xml` tells a user of their own legs by the tab that asks (`ownLegs` in `script/Meetings.js`: nobody else's, and no tab's
+  id whole), and that `without` of `moqui.call.join` only hides controls: the screen's own transitions are what may be asked.
+- **And who may ask what of a call from that page** (mr-three `95aceaf`, `f80734f`, `dc58c61`; mr-moqui `f0a07d496`, `9cd698b72`): `check` and
+  `isInCall` in `script/Meetings.js` (who is in a call by an answered leg is let past the right to come in, so `COMING_IN` must name each
+  transition that lets somebody in), `membersOnly` and `closedTo` in `Calls.js` at each way into a call (a link, by hand, a number, a merge), and whom
+  `callQuietRoom` rings.
+- **And after it:** `memberIds` in the answer of a `socket-room` service (`notws/room.rs`, `notws/room/rights.rs`): that a place whose service
+  does not say so tells no user id but by `userIds` and the chat's rule, and that a card is made anew when the answer changes
+  ([Routes](../docs/security/Attack-Surface-Routes.md)).
 - **The final pin**, and the check of every entry here at those commits, just before the release.
 - **Of the units, still to read:** the MySQL driver's `transmute` of a lifetime (E5), and the four untriaged shapes of
   P5 (unbounded work, git, sign-in entry points, global flags).

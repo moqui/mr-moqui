@@ -41,6 +41,8 @@ along with this software (see the LICENSE.md file). If not, see
     (org.moqui.chat.ChatPushServices), not send#WebPush. A device acknowledges a push it showed (ack#Push,
     /qapps/ackClientPush), and System, Push Health shows each device's counts (find#PushHealth). -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <!-- With two suites of apps on the server (docs/ui/Qvt-Client.md, "Suites") a page of one neither lists, counts nor marks the
+        notifications of topics that only apps of the other's shell register (ShellServices.get#OtherSuiteTopics). -->
     <service verb="get" noun="UserNotifications">
         <description>The current user's notifications, newest first, with their topic, inbox, reason, record, actor and app,
             and the counts the screens show beside them. Filters: inboxEnumId (NinNotifications by default; 'all' for both),
@@ -122,7 +124,15 @@ along with this software (see the LICENSE.md file). If not, see
                 return updateTopics.length ? cf.makeCondition([cf.makeCondition('topic', 'not-in', updateTopics),
                         cf.makeCondition('topic', 'equals', null)], 'or') : null
             }
-            const mine = () => ec.entity.find('moqui.security.user.NotificationMessageByUser').condition('userId', userId).disableAuthz()
+            // what the user finds in the shell of another suite, unless asked for by its topic
+            const elsewhere = topic || topicList?.length ? [] :
+                Array.from(ec.service.sync().name('org.moqui.ui.ShellServices.get#OtherSuiteTopics').call().topicList)
+            const here = elsewhere.length ? cf.makeCondition([cf.makeCondition('topic', 'not-in', elsewhere),
+                    cf.makeCondition('topic', 'equals', null)], 'or') : null
+            const mine = () => {
+                const find = ec.entity.find('moqui.security.user.NotificationMessageByUser').condition('userId', userId).disableAuthz()
+                return here ? find.condition(here) : find
+            }
             const unread = () => mine().condition('viewedDate', null)
 
             unreadCounts.NinNotifications = unread().condition(inboxCondition('NinNotifications')).count()
@@ -217,6 +227,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (ids.length) {
                 find = find.condition('notificationMessageId', 'in', ids)
             } else {
+                const elsewhere = Array.from(ec.service.sync().name('org.moqui.ui.ShellServices.get#OtherSuiteTopics').call().topicList)
                 const topics = Array.from(ec.entity.find('moqui.security.user.NotificationTopic').useCache(true).disableAuthz().list())
                 const updateTopics = topics.filter((row) => !row.approveServiceName && row.inboxEnumId === 'NinUpdates').map((row) => row.topic)
                 // an approval waiting is decided, not read: all of an inbox leaves it
@@ -224,8 +235,9 @@ along with this software (see the LICENSE.md file). If not, see
                 if (inboxEnumId === 'NinUpdates') {
                     if (!updateTopics.length) return
                     find = find.condition('topic', 'in', updateTopics)
+                    if (elsewhere.length) find = find.condition('topic', 'not-in', elsewhere)
                 } else {
-                    const left = inboxEnumId ? updateTopics.concat(approvalTopics) : approvalTopics
+                    const left = (inboxEnumId ? updateTopics.concat(approvalTopics) : approvalTopics).concat(elsewhere)
                     if (left.length) {
                         const cf = ec.entity.conditionFactory
                         find = find.condition(cf.makeCondition([cf.makeCondition('topic', 'not-in', left),

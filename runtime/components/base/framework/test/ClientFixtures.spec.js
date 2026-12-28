@@ -37,6 +37,8 @@ const USERS = [
     { username: "sec.pw.screen", password: "Zinnia-ridge-88!", group: "SEC_NONE_GROUP" },
     // the MCP OAuth proofs' user (test/proofs/V10OAuth), in the seed's group that may use the MCP server
     { username: "sec.mcp.oauth", password: "Pewter-ridge-66!", group: "AGENT_MCP_USERS" },
+    // the page parameters' user (test/client/PageParametersPage.spec.js), with the test app alone
+    { username: "sec.page.place", password: "Tamarind-ridge-92!", group: "SEC_PAGE_GROUP" },
 ]
 
 // hash_login_key("sec-test-login-key-fixed-40-chars-value"): SHA-256 hex, empty salt (login-key/@encrypt-hash-type,
@@ -166,6 +168,11 @@ spec({
             ensureAuthz("SEC_VIEW_TOOLS", "SEC_VIEW_GROUP", "TOOLS_APP", "AUTHZA_VIEW")
             ensureAuthz("SEC_VIEW_SYS", "SEC_VIEW_GROUP", "SYSTEM_APP", "AUTHZA_VIEW")
             ensureGroup("SEC_NONE_GROUP", "Security test no artifact authz")
+            ensureGroup("SEC_PAGE_GROUP", "Page parameters test")
+            ensure("moqui.security.ArtifactGroup", { artifactGroupId: "SEC_PAGE_APP" }, { description: "Page parameters test app" })
+            ensure("moqui.security.ArtifactGroupMember", { artifactGroupId: "SEC_PAGE_APP",
+                artifactName: "component://framework/test/screen/PageParameterApp.xml", artifactTypeEnumId: "AT_XML_SCREEN" }, { nameIsPattern: "N", inheritAuthz: "Y" })
+            ensureAuthz("SEC_PAGE_AUTHZ", "SEC_PAGE_GROUP", "SEC_PAGE_APP", "AUTHZA_ALL")
             ensureGroup("SEC_ALL_GROUP", "Security test AUTHZA_ALL")
             ensureAuthz("SEC_ALL_TOOLS", "SEC_ALL_GROUP", "TOOLS_APP", "AUTHZA_ALL")
             ensureAuthz("SEC_ALL_SYS", "SEC_ALL_GROUP", "SYSTEM_APP", "AUTHZA_ALL")

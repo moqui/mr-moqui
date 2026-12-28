@@ -91,27 +91,35 @@ let callId = null
 feature("an agent's preference counts only for a service of calls/agent@services", {
     when() {
         ec.user.internalLoginUser("call.agent.spec.a")
-        room = sys(() => ec.service.sync().name("org.moqui.chat.ChatServices.create#Room")
-            .parameters({roomTypeEnumId: "CrtPrivate", roomName: "Call agent spec", memberUserIdList: [B, AGENT]}).call()).chatRoomId
+        const makeRoom = roomName => sys(() => ec.service.sync().name("org.moqui.chat.ChatServices.create#Room")
+            .parameters({roomTypeEnumId: "CrtPrivate", roomName, memberUserIdList: [B, AGENT]}).call()).chatRoomId
+        room = makeRoom("Call agent spec")
+        const quietRoom = makeRoom("Call agent spec quiet")
         ec.message.clearErrors()
-        sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId: room, userId: AGENT}).updateAll({roleEnumId: "CmrAgent"}))
+        sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition("chatRoomId", "in", [room, quietRoom]).condition("userId", AGENT)
+            .updateAll({roleEnumId: "CmrAgent"}))
         const notListed = takesCalls(room)
         const first = as(A, "start#Call", {chatRoomId: room})
         // the listed case below waits for its join; one asked here would have joined by then too
         const firstId = first.callSessionId
         as(A, "end#Call", {callSessionId: first.callSessionId})
         const listed = withConf("calls/agent@services", "some.Other.service#Name, " + JOIN, () => {
+            // a meeting that starts quietly, in a room of its own, asks no agent: one asked would have joined by the wait's end
+            const quietId = as(A, "start#Call", {chatRoomId: quietRoom, quiet: true}).callSessionId
             const started = as(A, "start#Call", {chatRoomId: room})
-            return {started, takes: takesCalls(room)}
+            return {quietId, started, takes: takesCalls(room)}
         })
         callId = listed.started.callSessionId
         waitFor(() => agentLegs(callId).length > 0, 5000)
-        return {notListed, first, notAsked: agentLegs(firstId).length, listed, legs: agentLegs(callId), view: as(A, "get#Call", {callSessionId: callId})}
+        const quietly = {call: listed.quietId, agents: agentLegs(listed.quietId).length}
+        as(A, "end#Call", {callSessionId: listed.quietId})
+        return {notListed, first, notAsked: agentLegs(firstId).length, quietly, listed, legs: agentLegs(callId), view: as(A, "get#Call", {callSessionId: callId})}
     },
-    then({notListed, first, notAsked, listed, legs, view}) {
+    then({notListed, first, notAsked, quietly, listed, legs, view}) {
         notListed == false
         first.errors == ""
         notAsked == 0
+        quietly.call != null && quietly.agents == 0
         listed.started.errors == ""
         listed.takes == true
         legs.length == 1

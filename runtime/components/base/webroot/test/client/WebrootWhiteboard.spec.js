@@ -298,3 +298,92 @@ feature("the first diagram placed on an empty board has its words measured in th
         assert.deepEqual(off, {texts: 2, off: []})
     }
 })
+
+// moqui.board (docs/ui/Qvt-Client.md, "A board's picture on another page"): someone may look at a board without being on it.
+feature("a board's picture on another page: drawn once as it was saved, then as others change it; it writes nothing, tells no pointer, and ends with the right to see it", {
+    expect() {
+        const page = browser.newPage({ settleAfterAction: false })
+        page.setContent(`<!doctype html><html><body><canvas id="wall"></canvas>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script src="/libs/yjs/yjs.min.js"></script><script>
+            const Y = Yjs.Y, server = new Y.Doc(), c = moqui.coedit, sent = [], asked = [], told = [];
+            const shape = (id, x, more) => ({id, type:'rectangle', x, y:0, width:200, height:100, version:1, versionNonce:1, index:'a' + x, seed:1,
+                strokeColor:'#ff0000', backgroundColor:'#ff0000', fillStyle:'solid', strokeWidth:1, roughness:0, opacity:100, angle:0, groupIds:[], ...more});
+            const saved = {elements: [shape('one', 0), shape('pic', 0, {type:'image', y:150, fileId:'F1', status:'saved', scale:[1,1]}),
+                {id:'evil', type:'iframe', x:900, y:0, width:500, height:100, version:1, versionNonce:1}], files: {F1: {attachmentName:'F1.png', mimeType:'image/png'}}};
+            let answer = saved, mayRead = true;
+            const real = window.fetch;
+            window.fetch = async (url, options) => {
+                const path = String(url).replace(location.origin, '');
+                if (!path.startsWith('/apps/')) return real(url, options);
+                asked.push(path);
+                if (!mayRead) return new Response('no', {status: 404});
+                if (path.includes('/image?')) return new Response(await new Promise(done => {
+                    const dot = document.createElement('canvas'); dot.width = dot.height = 2; dot.getContext('2d').fillRect(0, 0, 2, 2); dot.toBlob(done); }), {headers: {'Content-Type': 'image/png'}});
+                return new Response(JSON.stringify({title: 'Plan', scene: JSON.stringify(answer)}), {headers: {'Content-Type': 'application/json'}});
+            };
+            let deliver, client;
+            moqui.webrootVue = {notificationClient: { registerListener(topic, fn) { deliver = fn; return () => {}; }, isOpen: () => true, onState: () => () => {},
+                send(m) {
+                    sent.push(m);
+                    if (m.collab !== 'join') return;
+                    client = m.client;
+                    setTimeout(() => deliver({type:'joined', client, canEdit:true, sv:c.toBase64(Y.encodeStateVector(new Y.Doc())), update:c.toBase64(Y.encodeStateAsUpdate(server))}));
+                } }};
+            // what others drew, one of it deleted again
+            const draw = (key, element) => server.getMap('elements').set(key, element);
+            draw('1', shape('one', 0)); draw('2', shape('two', 300)); server.getMap('elements').delete('2');
+            const wall = document.getElementById('wall');
+            const red = () => { const p = wall.getContext('2d').getImageData(Math.round(wall.width / 6), 40, 1, 1).data; return p[0] > 200 && p[1] < 60; };
+            </script></body></html>`)
+        const board = "/qapps/Comms/Boards/Board?wikiPageId=B1"
+        assert.equal(page.evaluate(() => !moqui.whiteboard && !window.MoquiBoardEditor), true)
+        // once, as it was saved: 200 wide with its margin, no page of an iframe beside it
+        const once = page.evaluate(async (address) => ({...await moqui.board.paint(address, wall, {width: 464}), red: red(), asked, sent}), board)
+        assert.deepEqual({...once, height: null}, {width: 464, height: null, isEmpty: false, title: "Plan", red: true, sent: [],
+            asked: ["/apps/Comms/Boards/Board/board?wikiPageId=B1", "/apps/Comms/Boards/Board/image?wikiPageId=B1&filename=F1.png"]})
+        assert.ok(once.height > 400, once.height)
+        assert.deepEqual(page.evaluate(async (address) => { answer = {elements: []}; return moqui.board.paint(address, wall, {width: 320}) }, board),
+            {width: 320, height: 180, isEmpty: true, title: "Plan"})
+        assert.equal(page.evaluate((address) => moqui.board.paint("https://evil.example" + address, wall).then(() => "drawn", (err) => err.message), board), "A local URL is required")
+
+        // a page's board has its title while it is watched too, read once
+        const named = page.evaluate(async (address) => {
+            const before = asked.length, there = new Promise((done) => (window.endPage = moqui.board.watch(address, done)))
+            await there
+            const titles = [await moqui.board.paint(address, wall), await moqui.board.paint(address, wall)].map((one) => one.title)
+            endPage()
+            sent.length = 0
+            return {titles, asked: asked.splice(before)}
+        }, board)
+        assert.deepEqual(named, {titles: ["Plan", "Plan"], asked: ["/apps/Comms/Boards/Board/board?wikiPageId=B1"]})
+        // as it is now, in a call: read by the call
+        page.evaluate((address) => { window.end = moqui.board.watch(address + "&callSessionId=C1&callLegId=L1", (news) => told.push(news)); return true }, board)
+        page.waitFor(() => told.length === 1)
+        const live = page.evaluate(async (address) => {
+            const wide = await moqui.board.paint(address + "&callSessionId=C1&callLegId=L1", wall, {width: 464})
+            draw("3", shape("three", 600))
+            deliver({type: "update", client: "other", update: c.toBase64(Y.encodeStateAsUpdate(server))})
+            await new Promise((done) => { const wait = () => told.length > 1 ? done() : setTimeout(wait, 10); wait() })
+            const wider = await moqui.board.paint(address + "&callSessionId=C1&callLegId=L1", wall, {width: 464})
+            return {told, lower: wider.height < wide.height / 2, sent: sent.map(({collab, doc, follows, callSessionId, callLegId}) => ({collab, doc, follows, callSessionId, callLegId})),
+                editing: moqui.coedit.open.size, asked: asked.length}
+        }, board)
+        assert.deepEqual(live, {told: [{live: true}, {live: true}], lower: true, editing: 0, asked: 3,
+            sent: [{collab: "join", doc: "WikiPage:B1", follows: true, callSessionId: "C1", callLegId: "L1"}]})
+        // the right to see it is gone: told, and what was read of it is drawn no more
+        const after = page.evaluate(async (address) => {
+            // it goes while a picture is being drawn
+            const editor = MoquiBoardEditor
+            window.MoquiBoardEditor = {...editor, exportToCanvas: async (options) => {
+                const drawn = await editor.exportToCanvas(options)
+                mayRead = false
+                deliver({type: "error", client, code: 403, message: "no longer"})
+                return drawn
+            }}
+            const late = await moqui.board.paint(address + "&callSessionId=C1&callLegId=L1", wall).then(() => "drawn", (err) => err.message)
+            return {last: told[told.length - 1], again: await moqui.board.paint(address, wall).then(() => "drawn", () => "refused"),
+                late, left: sent[sent.length - 1].collab}
+        }, board)
+        assert.deepEqual(after, {last: {live: false, error: "no longer"}, again: "refused", late: "no longer", left: "leave"})
+    }
+})

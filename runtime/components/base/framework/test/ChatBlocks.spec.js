@@ -148,6 +148,42 @@ feature("their messages in a shared room are hidden from me and count, mention a
     }
 })
 
+// A has blocked B; the pushes of the shared room by whom they are for
+feature("which tabs somebody types in is told only while there are two, by four digits, to those who are told that they type; their own tabs hear of each", {
+    when() {
+        const capture = ec.factory.getTool("NotificationCapture")
+        const X = "a3f200000001", Y = "9b7e00000002"
+        const type = (userId, parameters) => {
+            capture.clear()
+            const {errors} = as(userId, CHAT + "signal#Typing", Object.assign({chatRoomId: shared.team}, parameters))
+            const told = Array.from(capture.getMessages("chatRoom:" + shared.team)).map((one) => ({to: Array.from(one.userIds).sort(),
+                message: typeof one.message === "string" ? JSON.parse(one.message) : one.message}))
+            return {errors, others: told.find((one) => !one.message.own), own: told.find((one) => one.message.own), text: JSON.stringify(told)}
+        }
+        capture.enable()
+        try {
+            return {one: type(B, {tab: X}), two: type(B, {tab: Y}), stopped: type(B, {tab: Y, typing: false}), done: type(B, {tab: X, typing: false}),
+                none: type(B, {}), bad: type(B, {tab: "A3F2, not hex"}), short: type(B, {tab: "a3f2"}), blocker: type(A, {tab: X})}
+        } finally {
+            capture.disable()
+            capture.clear()
+        }
+    },
+    then({one, two, stopped, done, none, bad, short, blocker}) {
+        one.errors == ""
+        one.others.to == [C] && one.others.message.typing == true && !("tabs" in one.others.message)
+        one.own.to == [B] && one.own.message.tab == "a3f2" && one.own.message.typing == true
+        two.others.to == [C] && two.others.message.tabs == ["9b7e", "a3f2"]
+        two.own.to == [B] && two.own.message.tab == "9b7e"
+        stopped.others.message.typing == true && !("tabs" in stopped.others.message) && stopped.others.message.forSeconds <= 6
+        stopped.own.message.typing == false
+        done.others.message.typing == false
+        [none, bad, short].every((told) => told.others.message.typing == true && !told.own && !("tabs" in told.others.message))
+        blocker.others.to == [B, C] && blocker.own.to == [A]
+        [one, two, stopped, done].every((told) => !told.text.includes("0000000"))
+    }
+})
+
 feature("my direct room with them is in Spam & blocked and shows everything there; unblock brings it all back", {
     when() {
         const rooms = ids(as(A, CHAT + "find#Rooms"))

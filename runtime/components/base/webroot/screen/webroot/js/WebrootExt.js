@@ -11,6 +11,9 @@
  *   dialog or as the page; a transition action posts the mapped parameters and emits done.
  * - <m-ext-panel slot="room-panel" :item="room">: each panel of the slot, its screen loaded with the mapped parameters in a
  *   container of its own; one that fails shows the not-found state, the others still render.
+ * - moqui.ext.offer(name, test): the script of the app that adds an action or a panel says for which items it leads somewhere, where
+ *   the item's fields do not tell: test(item) is true or false, in a computed value, so what it reads of a reactive object counts.
+ *   One that no script speaks for is offered by its condition alone. It is a display test, as a condition is.
  * - moqui.files and <m-file-openers :source="{kind: 'drive', driveId, path}" :name="file.name">: the screens of the user's
  *   apps that open or import a file (file-opener in their shell-providers), for a file named by its typed keys.
  *
@@ -40,7 +43,13 @@
         return field.split(".").reduce((value, key) => (value == null ? undefined : value[key]), item)
     }
 
+    // the tests of apps' own scripts, by the name of what they add (offer)
+    const offers = root.Vue && root.Vue.reactive ? root.Vue.reactive({}) : {}
+
     const ext = {
+        offer(name, test) {
+            offers[name] = test
+        },
         items(path) {
             const clean = String(path || "").split("?")[0]
             if (!clean) return Promise.resolve({actions: [], panels: []})
@@ -58,6 +67,8 @@
 
         // the item meets the declared condition
         matches(declared, item) {
+            const offered = offers[declared.name]
+            if (offered && !offered(item || {})) return false
             const test = declared.condition
             if (!test) return true
             const value = fieldOf(item, test.field)
@@ -134,11 +145,12 @@
     // file's typed keys, which the server resolves as the user in the screen that gets them (DocumentSources.js fileFor):
     // an opener offered here grants nothing.
     const files = {
-        // of the apps the user may open, one for a name, the current app's first, in sequence order. With an extension, of
-        // those that take it: an app whose opener does not take the file hides no other's of the same name.
+        // of the apps the user may open that are for the page (of its suite or of none), one for a name, the current app's
+        // first, in sequence order. With an extension, of those that take it: an app whose opener does not take the file
+        // hides no other's of the same name.
         all(extension) {
             const shell = vm()
-            const apps = (shell.shellData && shell.shellData.apps) || []
+            const apps = shell.suiteApps || (shell.shellData && shell.shellData.apps) || []
             const isCurrent = app => app.name === shell.currentAppName
             const found = new Map()
             for (const app of [...apps.filter(isCurrent), ...apps.filter(app => !isCurrent(app))])

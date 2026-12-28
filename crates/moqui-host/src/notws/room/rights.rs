@@ -73,6 +73,8 @@ pub(super) struct Rights {
     zones: Vec<Zone>,
     pub(super) says: HashMap<String, Rule>,
     pub(super) user_ids: bool,
+    /// They know everybody in this place already, as those in one call do: they are told who each is (`memberIds`).
+    pub(super) member_ids: bool,
 }
 
 fn is_true(value: Option<&Value>) -> bool {
@@ -167,6 +169,7 @@ impl Rights {
             zones,
             says,
             user_ids: is_true(answer.get("userIds")),
+            member_ids: is_true(answer.get("memberIds")),
         }))
     }
 

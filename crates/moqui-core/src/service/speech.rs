@@ -87,6 +87,14 @@ fn transcribe_audio(
 ) -> Result<BTreeMap<String, Value>, LibError> {
     use base64::Engine;
     let factory = factory()?;
+    // whose voice it is, where the caller knows: a guarded account's goes to no model, whoever asks and whichever job runs
+    let heard = super::shell::user_ids(parameters.get("speakerUserIdList"));
+    if heard.iter().any(|user| crate::user::no_models_around(user)) {
+        return Ok(refused(&SpeechError::new(
+            "refused",
+            "the audio was not transcribed: someone heard in it has an account without AI",
+        )));
+    }
     let turns = parameters
         .get("turns")
         .is_some_and(|value| to_plain_string(value) == "true");

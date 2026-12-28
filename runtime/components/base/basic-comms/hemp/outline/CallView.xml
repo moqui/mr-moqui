@@ -77,8 +77,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/MeetInCalls#at8z0" pin="ce9e0d25"/>
             <link type="designs" ref="framework:story/AgentWork#apw6m" pin="f780b158"/>
             <link type="designs" ref="framework:story/AgentWork#a83ig" pin="711b88e9"/>
-            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Calls.xml#startPresenter:post"/>
-            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Calls.xml#requestPresenter:post"/>
+            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Calls.xml#startPresenter:any"/>
+            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Calls.xml#requestPresenter:any"/>
         </element>
         <element id="ezom7" kind="button" label="Record, Pause, Stop recording">
             <shows>to everyone, that the call is recorded and by whom</shows>
@@ -99,7 +99,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/AnswerQueues#amybr" pin="5729436a"/>
             <link type="designs" ref="framework:story/CallRouting#aqmgd" pin="38939c69"/>
         </element>
-        <element id="en6bc" kind="button" label="Move to this device, Leave, End for everyone">
+        <element id="en6bc" kind="button" label="Move to this device, Join here too, Leave, End for everyone">
             <response>a call moved goes on here and ends on the other device; a call that is ended is over for
                 all</response>
             <link type="designs" ref="story/MeetInCalls#a5cpt" pin="cf8d9acb"/>

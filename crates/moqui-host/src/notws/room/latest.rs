@@ -48,14 +48,26 @@ pub(super) struct Veiled {
     pub(super) at: [i32; 3],
 }
 
+/// What tells a tab apart from the others of its user.
+#[derive(Clone, Debug)]
+pub(super) struct Tab {
+    pub(super) id: u32,
+    /// Whose it is, which is never sent.
+    pub(super) user: Arc<str>,
+    pub(super) label: String,
+}
+
 /// All a page is to see of its place.
 #[derive(Clone, Debug, Default)]
 pub(super) struct View {
     pub(super) place: Arc<str>,
     /// The page's own user.
     pub(super) me: u32,
+    pub(super) user: Arc<str>,
     /// Each as the frame has them, by their ids.
     pub(super) people: BTreeMap<u32, Arc<str>>,
+    /// Those of them that may be told apart by their tabs.
+    pub(super) tabs: Vec<Tab>,
     pub(super) at: Vec<(u32, Spot)>,
     pub(super) veiled: Vec<Veiled>,
     pub(super) more: usize,
@@ -71,6 +83,29 @@ pub(super) struct Say {
     pub(super) to: Option<u32>,
     pub(super) at: Option<[i32; 2]>,
     pub(super) text: Option<String>,
+}
+
+impl View {
+    /// Say which tab each of `people` is whose user the client is told of twice, itself counted. Only those it is told of now
+    /// count: a label that came before the other tab did would say who the mark was that went just now.
+    fn label(&self, people: &mut BTreeMap<u32, Arc<str>>) {
+        let mut count: HashMap<&str, usize> = HashMap::from([(&*self.user, 1)]);
+        for tab in self.tabs.iter().filter(|tab| people.contains_key(&tab.id)) {
+            *count.entry(&tab.user).or_default() += 1;
+        }
+        for tab in self
+            .tabs
+            .iter()
+            .filter(|tab| count.get(&*tab.user).is_some_and(|count| *count > 1))
+        {
+            if let Some(person) = people.get_mut(&tab.id) {
+                if let Some(mut card) = parsed(person) {
+                    card["tab"] = Json::String(tab.label.clone());
+                    *person = Arc::from(card.to_string());
+                }
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -221,7 +256,8 @@ impl Out {
             .map(|(id, person)| (*id, Arc::clone(person)))
             .partition(|(id, _)| self.marks.contains(id) || self.unmarked.contains_key(id));
         self.held_back |= !waits.is_empty();
-        let people: BTreeMap<u32, Arc<str>> = people.into_iter().collect();
+        let mut people: BTreeMap<u32, Arc<str>> = people.into_iter().collect();
+        view.label(&mut people);
         let went: Vec<u32> = {
             let went = self.people.keys().filter(|id| !people.contains_key(id));
             let mut went: Vec<u32> = went.copied().collect();

@@ -18,6 +18,32 @@
 })(globalThis, function (root, moqui) {
     "use strict";
 
+    // Which of the user's browser tabs this page is in: {id: 12 random hexadecimal digits, label: its first four, which people
+    // are shown}. The server tells the tabs of a user apart by it (a call's legs, who is typing), so the whole id goes only to
+    // the server, in a request's body: never in an address, which is logged. A page of the tab loaded within ten seconds has the
+    // id of the one before (a reload, a link). The id is in the tab's storage only while no page is there: a copy of an open
+    // tab, whose storage is copied with it, gets an id of its own. Without storage it lasts as long as the page.
+    const TAB_KEY = "moqui.tab";
+    const TAB_KEPT = 10000;
+    moqui.tabOf = (page, now = Date.now) => {
+        const keep = (change) => {
+            try { return change(page.sessionStorage); } catch (err) { return null; }
+        };
+        const take = () => keep((store) => {
+            const [id, at] = (store.getItem(TAB_KEY) || "").split(" ");
+            store.removeItem(TAB_KEY);
+            return Math.abs(now() - at) < TAB_KEPT ? id : null;
+        });
+        const kept = take();
+        const id = /^[0-9a-f]{12}$/.test(kept || "") ? kept
+            : Array.from(page.crypto.getRandomValues(new Uint8Array(6)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+        page.addEventListener("pagehide", () => keep((store) => store.setItem(TAB_KEY, id + " " + now())));
+        // one the browser brings back as it was left is there again
+        page.addEventListener("pageshow", (event) => { if (event.persisted) take(); });
+        return { id, label: id.slice(0, 4) };
+    };
+    if (root.document && root.addEventListener && root.crypto) moqui.tab = moqui.tabOf(root);
+
     // Full-height screens fill from their own top to the bottom of the page or floating screen. Measure as
     // if scrolled to the start. A float, a reserved page or a framed one scrolls locally, independently of the document.
     // The page as its own scroller: room reserved for windows beside it (floats.layout), or framed over what a
@@ -374,11 +400,18 @@
 
         // A fetch whose answer must come from the very address asked, so it follows no redirect. One redirect is asked again:
         // a request on its way while the browser got a new session cookie is sent round with that cookie, to the same
-        // address (moqui-core user/session.rs). A second one is an error, as with redirect: "error".
+        // address (moqui-core user/session.rs). A second one is an error, as with redirect: "error". To this site it has the
+        // headers of the page's own requests (tabHeaders) beside those given, which stay as they are.
         fetchHere: async (url, options) => {
-            const answer = await root.fetch(url, Object.assign({}, options, { redirect: "manual" }));
+            const init = Object.assign({}, options);
+            const own = moqui.isOtherSite(url) ? [] : Object.entries(moqui.tabHeaders());
+            if (own.length) {
+                init.headers = new root.Headers(init.headers);
+                own.forEach(([name, value]) => { if (!init.headers.has(name)) init.headers.set(name, value); });
+            }
+            const answer = await root.fetch(url, Object.assign({}, init, { redirect: "manual" }));
             if (answer.type !== "opaqueredirect") return answer;
-            return root.fetch(url, Object.assign({}, options, { redirect: "error" }));
+            return root.fetch(url, Object.assign({}, init, { redirect: "error" }));
         },
 
         // Load a script once. The callback gets (error, script) as in the Java client, and a promise is returned too. A validate
@@ -915,7 +948,90 @@
         },
 
         // The header that says which tab of the browser a request to this server is of (WebrootWatch.js), for a fetch of one's own.
-        tabHeaders: () => (moqui.watch ? moqui.watch.headers() : {}),
+        // With it go the page parameters and the suite, as moqui.request sends them.
+        tabHeaders: () => Object.assign(moqui.watch ? moqui.watch.headers() : {}, moqui.pageHeaders(), moqui.suiteHeaders()),
+
+        // The suite of apps the page is of (docs/ui/Qvt-Client.md, "Suites"), which the shell of WebrootVue.qvt.js keeps: for a request
+        // to this site whose path says none (the palette's search, an app of every suite). None where no app says one.
+        PAGE_SUITE: "X-Moqui-Suite",
+        pageSuite: "",
+        suiteHeaders: () => (moqui.pageSuite ? { [moqui.PAGE_SUITE]: moqui.pageSuite } : {}),
+        // the suite this tab was last in, else the browser's last (a new tab); a user with no app of it has it left out
+        keptSuite() {
+            try { return root.sessionStorage.getItem("moqui.suite") || root.localStorage.getItem(moqui.scopedKey("moqui.suite")) || ""; } catch (err) { return ""; }
+        },
+        keepSuite(suite) {
+            if (!suite) return;
+            try {
+                root.sessionStorage.setItem("moqui.suite", suite);
+                root.localStorage.setItem(moqui.scopedKey("moqui.suite"), suite);
+            } catch (err) { /* no storage */ }
+        },
+
+        // ---- page parameters (docs/ui/Qvt-Client.md, "Page parameters") ----
+
+        // What this page was opened for, as the parameters an app's root declares ({householdPartyId: "100001"}): the first value the
+        // server answers is this page's until it is loaded anew, so two tabs on two values each stay on theirs.
+        PAGE_PARAMETERS: "X-Moqui-Page-Parameters",
+        pageParameters: {},
+        // the names each app root declares, as the shell data and the menu data's answers say them ({home: ["householdPartyId"]})
+        pageParameterNames: {},
+        isOtherSite: (url) => { try { return new URL(url, root.location.href).origin !== root.location.origin; } catch (_) { return true; } },
+        // for a request to this site: the server reads them only for a path under a root that declares them
+        pageHeaders(parameters) {
+            const text = moqui.objToSearch(parameters || moqui.pageParameters);
+            return text ? { [moqui.PAGE_PARAMETERS]: text } : {};
+        },
+        // the names the app of a url of this site declares, the page's own address (/qapps/...) or the screens' (/apps/...)
+        pageParametersNamedFor(url) {
+            let path = String(url || "").replace(/[?#].*$/, "");
+            const origin = root.location.origin;
+            if (origin && path.indexOf(origin + "/") === 0) path = path.slice(origin.length);
+            if (moqui.appRootPath && path.indexOf(moqui.appRootPath + "/") === 0) path = path.slice(moqui.appRootPath.length);
+            const at = /^\/q?apps\/([^/]+)/.exec(path);
+            const names = at && Object.prototype.hasOwnProperty.call(moqui.pageParameterNames, at[1]) ? moqui.pageParameterNames[at[1]] : null;
+            return names || [];
+        },
+        // the page's values of those names
+        pageParametersFor(url) {
+            const out = {};
+            moqui.pageParametersNamedFor(url).forEach((name) => { if (moqui.pageParameters[name]) out[name] = moqui.pageParameters[name]; });
+            return out;
+        },
+        // A url of this site with the page's values of the names its app declares and it does not say itself: for a link, and for
+        // what the browser fetches by itself (a download, an image), whose request has no header of ours.
+        withPageParameters(url) {
+            const values = moqui.pageParametersFor(url);
+            const names = Object.keys(values);
+            if (!names.length) return url;
+            const [, address, hash] = /^([^#]*)(#.*)?$/.exec(url);
+            const query = address.indexOf("?") < 0 ? "" : address.slice(address.indexOf("?") + 1);
+            const said = moqui.searchToObj(query);
+            const missing = names.filter((name) => said[name] === undefined || String(said[name]) === "");
+            if (!missing.length) return url;
+            missing.forEach((name) => { delete said[name]; values[name] = moqui.pageParameters[name]; });
+            const kept = query.split("&").filter((part) => part && !missing.some((name) => part === encodeURIComponent(name) || part.indexOf(encodeURIComponent(name) + "=") === 0));
+            missing.forEach((name) => kept.push(encodeURIComponent(name) + "=" + encodeURIComponent(values[name])));
+            return address.replace(/\?.*$/, "") + "?" + kept.join("&") + (hash || "");
+        },
+        // whether a url names another value of a page parameter than the page has: it is another page's, in a document of its own
+        ofOtherPage(url) {
+            const values = moqui.pageParametersFor(url);
+            const names = Object.keys(values);
+            if (!names.length) return false;
+            const said = moqui.parseHref(url).query;
+            return names.some((name) => said[name] !== undefined && [].concat(said[name]).some((value) => String(value) !== "" && String(value) !== values[name]));
+        },
+        // Read what an answer about the page at url (the menu data's) says of its page parameters: their names are kept, and their
+        // values come back, "" for one that has none; null when its app declares none.
+        toldPageParameters(url, headers) {
+            const text = headers && moqui.isFunction(headers.get) ? headers.get(moqui.PAGE_PARAMETERS) : null;
+            if (!text) return null;
+            const told = moqui.searchToObj(text);
+            const at = /\/q?apps\/([^/?#]+)/.exec(url);
+            if (at) moqui.pageParameterNames[at[1]] = Object.keys(told);
+            return told;
+        },
 
         // load (options): the act that this request is made for. watch: the part of the page it loads (WebrootWatch.js). fetch with the session cookie and token. params is an object (a FormData, a string or a plain object). Resolves to
         // { ok, status, headers, text, json } and rejects with the same shape plus error on a network failure.
@@ -931,6 +1047,9 @@
                     if (targetOrigin === root.location.origin) headers["X-Moqui-Page-Trace"] = moqui.pageTraceId;
                 } catch (_) { /* the ordinary fetch path reports malformed URLs */ }
             }
+            // what the page was opened for, or pageParameters (options) for a request that is not of the page as it is now
+            const pageHeaders = Object.assign(moqui.pageHeaders(opts.pageParameters), moqui.suiteHeaders());
+            if (Object.keys(pageHeaders).length && !moqui.isOtherSite(url)) Object.assign(headers, pageHeaders);
             if (method !== "GET" && moqui.sessionToken && !headers["X-CSRF-Token"]) headers["X-CSRF-Token"] = moqui.sessionToken;
             // a page opened as a preview of proposed screen text (moquiPreview in its URL, a dev instance) asks for every
             // part of itself the same way (plans/archive/design-dev-aide.md F14)

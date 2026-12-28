@@ -317,7 +317,11 @@ fn a_restricting_permission_stays_held_when_withheld_and_is_not_offered() {
         "moqui.security.UserGroupMember",
         &[("userGroupId", "R_CLIENT"), ("userId", "nobody"), ("fromDate", "")],
     );
-    let restricting = [super::super::EXTERNAL_USER, "PROJECT_CLIENT"];
+    let restricting = [
+        super::super::EXTERNAL_USER,
+        super::super::GUARDED_ACCOUNT,
+        "PROJECT_CLIENT",
+    ];
     for permission in restricting.iter().copied().chain(["R_VIEW"]) {
         create(
             &world,
@@ -330,7 +334,12 @@ fn a_restricting_permission_stays_held_when_withheld_and_is_not_offered() {
         );
     }
     session::set_user("nobody", "nobody");
-    set_withheld(Some(perms(&[super::super::EXTERNAL_USER, "PROJECT_CLIENT", "R_VIEW"])));
+    set_withheld(Some(perms(&[
+        super::super::EXTERNAL_USER,
+        super::super::GUARDED_ACCOUNT,
+        "PROJECT_CLIENT",
+        "R_VIEW",
+    ])));
     assert!(!super::super::has_permission("R_VIEW").unwrap());
     for permission in restricting {
         assert!(

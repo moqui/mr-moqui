@@ -35,12 +35,16 @@ pub(super) struct GoWait {
     overlays: usize,
 }
 
+/// The name of the app a path is under (`/apps/<name>/...`), empty for none.
+pub(super) fn app_of(path: &str) -> &str {
+    let rest = path.strip_prefix("/apps/").unwrap_or("");
+    rest.split(['/', '?']).next().unwrap_or("")
+}
+
 impl Session {
     /// The current app: the first name under `/apps` of the screen's path.
     pub fn current_app(&self) -> &str {
-        let path = self.path();
-        let rest = path.strip_prefix("/apps/").unwrap_or("");
-        rest.split(['/', '?']).next().unwrap_or("")
+        app_of(self.path())
     }
 
     /// The go-to chords that act now: the current app's own, then the global ones, the first of each key.

@@ -438,7 +438,19 @@
             }
             if (topic.indexOf("chatRoom:") === 0) {
                 const roomId = message.chatRoomId || topic.slice("chatRoom:".length);
+                // the user's own typing in another tab ({own: true, tab: four digits}); this one knows its own
+                if (message.kind === "typing" && message.own) {
+                    if (message.userId !== me || !message.tab || (moqui.tab && message.tab === moqui.tab.label)) return null;
+                    const own = state.typingOwn = state.typingOwn || {};
+                    const tabs = own[roomId] = Object.assign({}, own[roomId]);
+                    if (message.typing) tabs[message.tab] = now + TYPING_FOR;
+                    else delete tabs[message.tab];
+                    return { kind: "typing", chatRoomId: roomId, userId: me, own: true, tab: message.tab, typing: !!message.typing };
+                }
                 if (message.kind === "typing") {
+                    // the tabs of who types in more than one, four digits each
+                    const several = state.typingTabs = state.typingTabs || {};
+                    several[roomId] = Object.assign({}, several[roomId], { [message.userId]: Array.isArray(message.tabs) ? message.tabs.map(String) : [] });
                     const typing = state.typing[roomId] = Object.assign({}, state.typing[roomId]);
                     // a few seconds unless sent again, or the sender's forSeconds (up to 180) when it waits on one long call
                     const forMs = message.forSeconds > 0 ? Math.min(Number(message.forSeconds), 180) * 1000 : TYPING_FOR;
@@ -508,6 +520,18 @@
         typingUsers(state, roomId, now) {
             const typing = state.typing[roomId] || {};
             return Object.keys(typing).filter((userId) => typing[userId] > now);
+        },
+        // How those who type in a room are said, userIds of typingUsers: a name each, or "John · a3f2" for each tab of who types in
+        // two, unless with somebody else that is more than two to say
+        typingNames(state, roomId, userIds, nameOf) {
+            const tabs = (userId) => (((state.typingTabs || {})[roomId] || {})[userId] || []);
+            const names = userIds.flatMap((userId) => (tabs(userId).length > 1 ? tabs(userId).map((tab) => nameOf(userId) + " · " + tab) : [nameOf(userId)]));
+            return userIds.length > 1 && names.length > 2 ? userIds.map(nameOf) : names;
+        },
+        // the user's own other tabs that type in a room
+        typingOwnTabs(state, roomId, now) {
+            const own = (state.typingOwn || {})[roomId] || {};
+            return Object.keys(own).filter((tab) => own[tab] > now).sort();
         },
         // The server's counts (get#UnreadCounts roomCounts) in the store: each room it names, and a room it no longer names
         // (read elsewhere, or out of sight in Spam & blocked) at nothing.
@@ -1001,7 +1025,7 @@
             if (!stop && chat.typingSent[roomId] && now - chat.typingSent[roomId] < 3000) return;
             if (stop && !chat.typingSent[roomId]) return;
             chat.typingSent[roomId] = stop ? 0 : now;
-            chat.request("/chatTyping", { chatRoomId: roomId, typing: !stop }, "POST");
+            chat.request("/chatTyping", Object.assign({ chatRoomId: roomId, typing: !stop }, moqui.tab ? { tab: moqui.tab.id } : {}), "POST");
         },
         typingIn(roomId) { return chat.typingUsers(chat.state, roomId, Date.now()); },
         // the status text of a user typing in a room (an agent's), "" for none
@@ -1130,7 +1154,7 @@
             const id = file.chatAttachmentId;
             if (roomId) chat.fileRooms[id] = roomId;
             if (chat.fileUrls[id]) return chat.fileUrls[id];
-            chat.fileUrls[id] = root.fetch(url, { credentials: "same-origin" }).then((response) => {
+            chat.fileUrls[id] = root.fetch(url, { credentials: "same-origin", headers: moqui.tabHeaders() }).then((response) => {
                 if (!response.ok) throw new Error("status " + response.status);
                 return response.arrayBuffer();
             }).then((data) => moqui.crypto.decryptFile(data, file.sealed)).then((bytes) => root.URL.createObjectURL(new root.Blob([bytes],
@@ -1421,7 +1445,9 @@
         // waits, {failed: true, error} when refused; rejects when the outbox cannot take it (full, or too large).
         // onSafe is called once, when the message is safe (whenSafe): then a draft of it can go.
         send(item, onSafe) {
-            const kept = Object.assign({ clientRef: chat.newClientRef(), createdDate: Date.now(), attempts: 0, nextDate: 0, status: "waiting" }, item);
+            // what this page was opened for stays with it, whichever page or host sends it later
+            const kept = Object.assign({ clientRef: chat.newClientRef(), createdDate: Date.now(), attempts: 0, nextDate: 0, status: "waiting" }, item,
+                { params: Object.assign(moqui.pageParametersFor(item.url), item.params) });
             const list = chat.outboxAdd(chat.readOutbox(), kept);
             if (!list) return Promise.reject({ outbox: true, status: 0 });
             if (onSafe) chat.whenSafe[kept.clientRef] = onSafe;
@@ -1453,7 +1479,7 @@
                 return { failed: true, unkept: true, clientRef: item.clientRef, error: json && json.errors ? [].concat(json.errors).join(" ") : null };
             };
             const params = Object.assign({}, item.params, { chatRoomId: item.chatRoomId, clientRef: item.clientRef });
-            return moqui.request(item.url, { method: "POST", params }).then((result) => {
+            return moqui.request(item.url, { method: "POST", params, pageParameters: {} }).then((result) => {
                 const json = (result && result.json) || {};
                 if (json.event || json.eventSeq != null) {
                     chat.nowSafe(item.clientRef);
@@ -1485,7 +1511,7 @@
             if (chat.inFlight[item.clientRef]) return chat.inFlight[item.clientRef];
             const params = Object.assign({}, item.params, { chatRoomId: item.chatRoomId, clientRef: item.clientRef });
             chat.state.sending = Object.assign({}, chat.state.sending, { [item.clientRef]: true });
-            const ask = () => moqui.request(item.url, { method: "POST", params });
+            const ask = () => moqui.request(item.url, { method: "POST", params, pageParameters: {} });
             const done = (after ? after.then(ask) : ask()).then((result) => {
                 const json = (result && result.json) || {};
                 if (json.event || json.eventSeq != null) {

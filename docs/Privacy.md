@@ -32,6 +32,7 @@ nothing of you.
   The app tells you each time, and you can turn it off for what you share, which holds for the rest of the call. The
   picture, and the note of whose screen it was, who asked and when, are kept with the conversation of the person who
   asked: for 365 days after its last message, unless your organization sets another time.
+  The members of a chat room see that a call goes on in it and who is in it, before they join it.
 - **Voice notes and dictation.** A voice note you record goes to your server with its message. What you dictate is
   turned into text on this device where you downloaded a model for it; otherwise its sound is sent to your server for
   that, or, only where your server's operator turned the browser's own dictation on (it is off by default), to the

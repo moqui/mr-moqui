@@ -38,7 +38,9 @@ along with this software (see the LICENSE.md file). If not, see
       {kind: 'event', chatRoomId, eventSeq, event, roomChangeSeq}   a new event, as get#Timeline lists one (without
                                                          aggregates); on a reply event.replyForViewer says whether it is to the
                                                          recipient or in a thread they started or wrote in; roomChangeSeq when a message changed
-      {kind: 'typing', chatRoomId, userId, typing}       signal#Typing, nothing stored
+      {kind: 'typing', chatRoomId, userId, typing}       signal#Typing, nothing stored; tabs with it (four digits each) where
+                                                         the user types in more than one browser tab, and {own: true, tab} to
+                                                         the user's own other tabs
       {kind: 'read', chatRoomId, userId, lastReadEventSeq}   a member's read marker moved (read receipts; none for a
                                                          member whose preference CHAT_READ_RECEIPTS is N)
       {kind: 'update', chatRoomId, eventSeq, threadRootEventSeq, fields, roomChangeSeq}   a message changed with no event of its own:
@@ -314,22 +316,59 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="get" noun="GuardedUsers" type="rust" location="moqui_core::service::chat::get_guarded_users"
+            transaction="ignore" allow-remote="false">
+        <description>Internal: the users of userIdList around whom no agent, captions or
+            transcript may be, whoever asks: a guarded account (the framework permission GUARDED_ACCOUNT, such as a child's;
+            docs/ai/Guarded-Accounts.md). A user whose rows cannot be read counts as one.</description>
+        <in-parameters><parameter name="userIdList" type="List"/></in-parameters>
+        <out-parameters>
+            <parameter name="guardedUserIdList" type="List"/>
+            <parameter name="anyGuarded" type="Boolean"/>
+        </out-parameters>
+    </service>
+
+    <service verb="check" noun="AgentMembers" allow-remote="false">
+        <description>Internal, before userIdList comes into chatRoomId (a new room when empty): an error when one of them is an
+            agent's chat user (AgentDefinition.chatUserId) and one of them, or of the room's members, is a guarded account
+            (get#GuardedUsers). A guarded account may come into a room an agent is in; the agent is silent there from then on
+            (find#OutsideRooms).</description>
+        <in-parameters>
+            <parameter name="chatRoomId"/>
+            <parameter name="userIdList" type="List" required="true"/>
+        </in-parameters>
+        <actions><script><![CDATA[
+            const coming = Array.from(userIdList).map(String)
+            if (!ec.entity.find('moqui.agent.AgentDefinition').condition('chatUserId', 'in', coming).disableAuthz().count()) return
+            const there = chatRoomId ? Array.from(ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId)
+                    .condition('leftDate', null).selectField('userId').disableAuthz().list()).map((row) => row.userId).filter((id) => id) : []
+            const out = ec.service.sync().name('org.moqui.chat.ChatServices.get#GuardedUsers')
+                    .parameter('userIdList', Array.from(new Set(coming.concat(there)))).disableAuthz().call()
+            if (!out || out.anyGuarded !== false)
+                ec.message.addError(ec.l10n.localize('Someone in this room has an account without AI, so no agent can be in it'))
+        ]]></script></actions>
+    </service>
+
     <service verb="find" noun="OutsideRooms" type="rust" location="moqui_core::service::chat::find_outside_rooms"
             transaction="ignore" allow-remote="false">
-        <description>Internal: the rooms of chatRoomIdList that people from outside the organization are in or get, the one rule
-            for all who ask (agents keep out of them): a current member is an EXTERNAL_USER or has no user (an outside actor),
-            or the room is linked now to a group or conversation of another network (ChatRoomBridge), from the link on, before
-            anyone there writes. The link of one member (memberChatActorId) and a federated room's own address count by their
-            members alone.</description>
+        <description>Internal: the rooms of chatRoomIdList that agents keep out of, the one rule for all who ask.
+            guardedRoomIdList: a current member is a guarded account (get#GuardedUsers), whoever else is in the room.
+            outsideRoomIdList: of the others, those that people from outside the organization are in or get what is said
+            there: a current member is an EXTERNAL_USER or has no user (an outside actor), or the room is linked now to a
+            group or conversation of another network (ChatRoomBridge), from the link on, before anyone there writes. The
+            link of one member (memberChatActorId) and a federated room's own address count by their members alone.</description>
         <in-parameters><parameter name="chatRoomIdList" type="List"/></in-parameters>
-        <out-parameters><parameter name="outsideRoomIdList" type="List"/></out-parameters>
+        <out-parameters>
+            <parameter name="outsideRoomIdList" type="List"/>
+            <parameter name="guardedRoomIdList" type="List"/>
+        </out-parameters>
     </service>
 
     <service verb="find" noun="AgentHiddenRooms" allow-remote="false">
         <description>Internal: of chatRoomIdList, the rooms an agent's read leaves out when this context works for an
             agent (ec.user.agentId: an MCP, A2A, chat or job run; docs/ai/Connect-Claude.md): an encrypted room, whose text
-            the server does not have, and a room with people from outside the organization (find#OutsideRooms; a failed check
-            counts as outside), whose messages are not sent to an agent's model, the rule the chat agent follows
+            the server does not have, and a room with people from outside the organization or with a guarded account
+            (find#OutsideRooms; a failed check counts as outside), whose messages are not sent to an agent's model, the rule the chat agent follows
             (crates/moqui-llm/src/chat.rs). For a read (forRead, the default) by a remote chat
             member's user (docs/ai/Assist.md "Remote members"), also every room but those of its open turns
             (RemoteAgentServices.get#TurnRooms). A document selection or citation open sets forAgent to apply the
@@ -341,7 +380,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="hiddenRoomIdList" type="List"/>
-            <parameter name="reasonByRoom" type="Map"><description>encryptedRoom, externalMembers or outsideTurn, by chatRoomId</description></parameter>
+            <parameter name="reasonByRoom" type="Map"><description>encryptedRoom, externalMembers, guardedMember or outsideTurn, by chatRoomId</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
             hiddenRoomIdList = []; reasonByRoom = {}
@@ -354,6 +393,7 @@ along with this software (see the LICENSE.md file). If not, see
                     .parameter('chatRoomIdList', open).disableAuthz().call() : null
             // the check failed: every room counts as one with people from outside
             for (const id of out && out.outsideRoomIdList ? out.outsideRoomIdList : open) reasonByRoom[id] = 'externalMembers'
+            for (const id of out?.guardedRoomIdList || []) reasonByRoom[id] = 'guardedMember'
             // a remote member reads only the rooms of its open turns
             if (forRead !== false) {
                 const turns = ec.service.sync().name('org.moqui.agent.RemoteAgentServices.get#TurnRooms').disableAuthz().call()
@@ -372,7 +412,7 @@ along with this software (see the LICENSE.md file). If not, see
             paragraphs and its lines kept, as the chat agent's replies are; threadRootEventSeq puts it in a thread and
             replyToEventSeq quotes a message. send#Message does the rest, as the current user, a member of the room. Refused:
             an encrypted room, whose messages the server cannot write, and for an agent a room with members from outside the
-            organization (find#AgentHiddenRooms).</description>
+            organization or with a guarded account (find#AgentHiddenRooms).</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <!-- any: the script escapes every character of it, so "a < b" is text, not refused -->
@@ -391,10 +431,13 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.addError(ec.l10n.localize('An encrypted room takes messages from its members\' apps only'))
                 return
             }
-            if (ec.user.agentId && ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
-                    .parameters({chatRoomIdList: [chatRoomId], forRead: false}).call().hiddenRoomIdList?.length) {
-                reasonCode = 'externalMembers'
-                ec.message.addError(ec.l10n.localize('An agent does not post in a room with members from outside the organization'))
+            const hidden = !ec.user.agentId ? null : ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
+                    .parameters({chatRoomIdList: [chatRoomId], forRead: false}).call()
+            if (hidden?.hiddenRoomIdList?.length) {
+                reasonCode = hidden.reasonByRoom?.[chatRoomId] === 'guardedMember' ? 'guardedMember' : 'externalMembers'
+                ec.message.addError(ec.l10n.localize(reasonCode === 'guardedMember'
+                        ? 'Someone in this room has an account without AI, so an agent does not post in it'
+                        : 'An agent does not post in a room with members from outside the organization'))
                 return
             }
             const escape = (line) => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -411,8 +454,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal (SEC-COM-01): of userIdList, the users the current user may not reach, whom the people
             search leaves out and create#Room, add#Member and a public room's mentions answer as users that do not exist:
             those a provider of hook (chat-target, or call-target for the Calls pickers) of the apps the user may open
-            refuses (org.moqui.ui.ShellServices.call#Providers; a provider that fails refuses them all, as call-target does
-            in Calls.js), and for an external caller (EXTERNAL_USER) everyone they share no room with. The current user is
+            refuses (refusedUserIdList of org.moqui.ui.ShellServices.call#Providers, which says how two suites and a provider that
+            fails count, as for call-target in Calls.js), and for an external caller (EXTERNAL_USER) everyone they share no room with. The current user is
             never refused. A caller with authorization disabled (internal work) is refused no one; with no user everyone is
             refused.</description>
         <in-parameters>
@@ -462,13 +505,9 @@ along with this software (see the LICENSE.md file). If not, see
                     const out = ec.service.sync().name('org.moqui.ui.ShellServices.call#Providers').parameters({hook: hookName,
                         parameters: {userIdList: open}}).disableAuthz().call() || {}
                     if (out.unavailable !== true) {
-                        if (Array.from(out.failedParts || []).length) {
-                            ec.logger.warn(`The ${hookName} providers failed for ${open.join(', ')}: every one is refused`)
-                            open.forEach((id) => refused.add(id))
-                        } else {
-                            for (const answer of Array.from(out.results || []))
-                                for (const id of Array.from(answer?.refusedUserIdList || [])) if (open.includes(String(id))) refused.add(String(id))
-                        }
+                        if (Array.from(out.failedParts || []).length)
+                            ec.logger.warn(`A ${hookName} provider failed for ${open.join(', ')}: its suite refuses every one`)
+                        for (const id of Array.from(out.refusedUserIdList || [])) refused.add(String(id))
                     }
                 } catch (err) {
                     ec.logger.warn(`The ${hookName} providers failed for ${open.join(', ')}: ${err && err.message ? err.message : err}`)
@@ -484,8 +523,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="push" noun="Signal" type="rust" location="moqui_core::service::chat::push_signal" authenticate="false"
             transaction="ignore">
-        <description>Internal: send message to the users of userIdList on a chat topic (chatRoom:id, chatUser:userId or
-            userStatus) as a NotificationMessage that is not persisted and shows no alert; after the caller's transaction
+        <description>Internal: send message to the users of userIdList on a chat topic (chatRoom:id, chatUser:userId,
+            userStatus, or chatUser alone for the same message to each user on their own chatUser:userId) as a NotificationMessage that is not persisted and shows no alert; after the caller's transaction
             commits (nothing on a rollback), and at once outside one. An external user (EXTERNAL_USER) is left out of the
             pushes of a record room and of the presence of other users on userStatus.</description>
         <in-parameters>
@@ -1874,6 +1913,10 @@ along with this software (see the LICENSE.md file). If not, see
                 const missing = others.filter((id) => !found.has(id) || refused.has(id))
                 if (missing.length) { ec.message.addError(`User ${missing.join(', ')} not found`); return }
             }
+            // no agent in a room with a guarded account (GUARDED_ACCOUNT)
+            ec.service.sync().name('org.moqui.chat.ChatServices.check#AgentMembers').parameter('userIdList', [userId].concat(others))
+                    .disableAuthz().call()
+            if (ec.message.hasError()) return
             const now = ec.user.nowTimestamp
             const roomLevel = type === 'CrtPublic' ? 'CnlMentions' : 'CnlAll'
             // each member's own default level (CHAT_NOTIFY_DEFAULT), but in a direct room, whose messages always count
@@ -2196,6 +2239,10 @@ along with this software (see the LICENSE.md file). If not, see
                             .disableAuthz().call()
                     if (!outside || outside.anyExternal !== false) { ec.message.addError(`User ${(outside?.externalUserIdList || targets).join(', ')} may not be in a record room`); return }
                 }
+                // no agent in a room with a guarded account (GUARDED_ACCOUNT)
+                ec.service.sync().name('org.moqui.chat.ChatServices.check#AgentMembers')
+                        .parameters({chatRoomId: chatRoomId, userIdList: targets}).disableAuthz().call()
+                if (ec.message.hasError()) return
                 // an agent member is an agent's own service user (AgentDefinition.chatUserId), never a person
                 if (role === 'CmrAgent' && room.encrypted) { ec.message.addError(ec.l10n.localize('An agent cannot read an encrypted room')); return }
                 if (role === 'CmrAgent') {
@@ -2343,6 +2390,32 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <service verb="make" noun="KeptRoom" authenticate="anonymous-all" allow-remote="false">
+        <description>For an application that keeps the people of a room by a record of its own: a private room with nobody in it yet, made
+            for createdByUserId. Whom the application has in it comes in by keep#RoomMember. Called with authorization disabled
+            alone.</description>
+        <in-parameters>
+            <parameter name="roomName" required="true"/>
+            <parameter name="createdByUserId" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="chatRoomId"/></out-parameters>
+        <actions><script>chatRoomId = ec.resource.script('component://framework/service/org/moqui/chat/RoomMembers.js').make({roomName, createdByUserId}).chatRoomId</script></actions>
+    </service>
+    <service verb="keep" noun="RoomMember" authenticate="anonymous-all" allow-remote="false">
+        <description>For an application that keeps the people of a room by a record of its own, as a household's room has the household's
+            members (RoomMembers.js): userId is in the room with roleEnumId (CmrOwner, CmrModerator or CmrMember), or out of it
+            with none. Called with authorization disabled alone, by a service that has checked its own rule. Who left by themselves or was taken out by a member stays out
+            until a member adds them, or the application had them out in between. An archived room and an agent stay as they
+            are. changed: in, out, role, or null when nothing was to do.</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="userId" required="true"/>
+            <parameter name="roleEnumId"/>
+        </in-parameters>
+        <out-parameters><parameter name="changed"/></out-parameters>
+        <actions><script>changed = ec.resource.script('component://framework/service/org/moqui/chat/RoomMembers.js').keep({chatRoomId, userId, roleEnumId}).changed</script></actions>
+    </service>
+
     <service verb="set" noun="MemberRole">
         <description>Give a member a role (not in a direct room): an owner gives any role, a moderator makes members and
             moderators of those who are not owners. A room keeps at least one owner. agentRef (a moderator) names the service
@@ -2369,6 +2442,12 @@ along with this software (see the LICENSE.md file). If not, see
             if (role === 'CmrAgent' && access.room.encrypted) { ec.message.addError(ec.l10n.localize('An agent cannot read an encrypted room')); return }
             if (role === 'CmrAgent' && !ec.entity.find('moqui.agent.AgentDefinition').condition('chatUserId', userId).disableAuthz().count()) {
                 ec.message.addError(`User ${userId} is no agent's chat user`); return }
+            if (role === 'CmrAgent') {
+                // nor is there an agent in a room with a guarded account (GUARDED_ACCOUNT)
+                ec.service.sync().name('org.moqui.chat.ChatServices.check#AgentMembers')
+                        .parameters({chatRoomId: chatRoomId, userIdList: [userId]}).disableAuthz().call()
+                if (ec.message.hasError()) return
+            }
             // an agent member's messages go only to an agent entry service, never to a service a moderator names (SEC-COM-07)
             const AGENT_REFS = String(ec.factory.getConfValue('chat@agent-entry-services') || 'org.moqui.agent.AgentServices.handle#ChatMessage,org.moqui.agent.RemoteAgentServices.deliver#ChatTurn')
                     .split(',').map((name) => name.trim()).filter((name) => name)
@@ -3096,6 +3175,8 @@ along with this software (see the LICENSE.md file). If not, see
                         const remake = !!(file.posterLocation || file.variantLocation)
                         copy.setFields({chatRoomId: chatRoomId, location: location, fileName: file.fileName ?? null, contentType: file.contentType ?? null,
                             fileSize: file.fileSize ?? null, uploadedByUserId: sender, uploadedDate: ec.user.nowTimestamp,
+                            // whose file it was, also for a forward of a forward
+                            firstUploadedByUserId: file.firstUploadedByUserId ?? file.uploadedByUserId ?? null,
                             durationMs: remake ? null : file.durationMs ?? null, peaks: remake ? null : file.peaks ?? null}, true, null, null)
                         copy.create()
                         if (remake && ec.factory.hasFeature('chat-media')) {
@@ -4051,13 +4132,18 @@ along with this software (see the LICENSE.md file). If not, see
             agent member's "Looking up open orders…"; userId types as another member (an agent), only with authorization
             disabled. forSeconds (1 to 180) is how long a client shows it when the sender cannot send it again soon, as an
             agent member that waits on one long call; the sender sends typing false when done, and its message ends it
-            too.</description>
+            too. tab is the browser tab the user types in, by the random digits its page says (moqui.tab, 8 to 32 small
+            hexadecimal ones; anything else is none). The other members are told of tabs only while the user types in two or
+            more: tabs, the first four digits of each. The user's own other tabs hear {kind: 'typing', chatRoomId, userId,
+            own: true, tab, typing}. Which tabs type is kept for a few seconds in the cache moqui.chat.typing.tabs, by those
+            four digits, and nowhere else.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="typing" type="Boolean" default="true"/>
             <parameter name="statusText"/>
             <parameter name="userId"/>
             <parameter name="forSeconds" type="Integer"/>
+            <parameter name="tab"/>
         </in-parameters>
         <actions><script><![CDATA[
             let me = ec.user.userId
@@ -4074,11 +4160,27 @@ along with this software (see the LICENSE.md file). If not, see
             const others = Array.from(ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('userId', 'not-equals', me)
                     .selectField('userId').selectField('leftDate').list()).filter((member) => member.userId && (isDirect || !member.leftDate))
                     .map((member) => member.userId)
+            // the user's tabs that type now: {the first digits of each: until when}, as long as a client shows one
+            const label = !userId && /^[0-9a-f]{8,32}$/.test(String(tab ?? '')) ? String(tab).slice(0, 4) : null
+            const now = Date.now()
+            let tabs = {}
+            if (label) {
+                const cache = ec.cache.getCache('moqui.chat.typing.tabs')
+                tabs = Object.fromEntries(Object.entries(JSON.parse(cache.get(chatRoomId + ':' + me) || '{}')).filter(([one, until]) => one !== label && until > now))
+                if (typing) tabs[label] = now + 6000
+                cache.put(chatRoomId + ':' + me, JSON.stringify(tabs))
+            }
+            const typingTabs = Object.keys(tabs)
+            // stopped in one tab while another types: they still type, for as long as that one said
+            const goesOn = !typing && typingTabs.length > 0
             const hush = new Set(ec.resource.script('component://framework/service/org/moqui/chat/ChatBlocks.js').execute('blockersOf', {senderUserId: me, userIdList: others}).userIdList || [])
             if (others.some((id) => !hush.has(id))) ec.service.sync().name('org.moqui.chat.ChatServices.push#Signal').parameters({topic: 'chatRoom:' + chatRoomId,
-                userIdList: others.filter((id) => !hush.has(id)), message: {kind: 'typing', chatRoomId: chatRoomId, userId: me, typing: !!typing,
+                userIdList: others.filter((id) => !hush.has(id)), message: Object.assign({kind: 'typing', chatRoomId: chatRoomId, userId: me, typing: !!typing || goesOn,
                     statusText: typing && statusText ? String(statusText).replace(/\s+/g, ' ').trim().slice(0, 80) : null,
-                    forSeconds: typing && forSeconds > 0 ? Math.min(Number(forSeconds), 180) : null}}).call()
+                    forSeconds: goesOn ? Math.ceil((Math.max(...Object.values(tabs)) - now) / 1000) : typing && forSeconds > 0 ? Math.min(Number(forSeconds), 180) : null},
+                    typingTabs.length > 1 ? {tabs: typingTabs.sort()} : {})}).call()
+            if (label) ec.service.sync().name('org.moqui.chat.ChatServices.push#Signal').parameters({topic: 'chatRoom:' + chatRoomId, userIdList: [me],
+                message: {kind: 'typing', chatRoomId: chatRoomId, userId: me, own: true, tab: label, typing: !!typing}}).call()
             // a network with a typing indicator (business RCS) shows the other side too, never holding this signal up
             if (typing && !userId) {
                 const bridgeIds = Array.from(ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomId', chatRoomId).condition('thruDate', null)
@@ -4322,12 +4424,13 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The text of a voice note (an audio file of a message) of a room the current user may read, as a
             CallTranscript of the file (chatAttachmentId). A text already made is returned as it is; else the audio goes to
             SpeechServices.transcribe#Audio (the model bound to the transcribe feature). A note of another user goes only
-            to a local provider (get#SpeechProvider local). text: the sender's own words, given by the user who uploaded the
-            file (an agent that spoke the note), kept with no transcription. A transcription that does not work is an
+            to a local provider (get#SpeechProvider local), and the note of a guarded account to none. A forwarded note is
+            still that of who recorded it (ChatAttachment.firstUploadedByUserId). text: the sender's own words, given by who
+            recorded the note (an agent that spoke it), kept with no transcription. A transcription that does not work is an
             answer: reasonCode (notAudio, notLocal, or as transcribe#Audio) and errorText; the audio is kept.</description>
         <in-parameters>
             <parameter name="chatAttachmentId" required="true"/>
-            <parameter name="text"><description>The words of the note, from the user who uploaded it</description></parameter>
+            <parameter name="text"><description>The words of the note, from who recorded it</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="callTranscriptId"/>
@@ -4341,7 +4444,9 @@ along with this software (see the LICENSE.md file). If not, see
             const row = ec.entity.find('moqui.chat.ChatAttachment').condition('chatAttachmentId', chatAttachmentId).disableAuthz().one()
             if (!row) return
             if (!/^audio\//i.test(String(file.contentType || ''))) { reasonCode = 'notAudio'; errorText = 'The file is not a sound file'; return }
-            const own = row.uploadedByUserId === ec.user.userId
+            // a forwarded note is that of who recorded it, not of who sent it on
+            const recordedBy = row.firstUploadedByUserId ?? row.uploadedByUserId
+            const own = recordedBy === ec.user.userId
             const done = ec.entity.find('moqui.call.CallTranscript').condition('chatAttachmentId', chatAttachmentId).condition('statusId', 'CtsDone')
                     .disableAuthz().one()
             if (done) { callTranscriptId = done.callTranscriptId; text = done.text; return }
@@ -4372,7 +4477,7 @@ along with this software (see the LICENSE.md file). If not, see
             ec.message.pushErrors()
             try {
                 out = ec.service.sync().name('org.moqui.call.SpeechServices.transcribe#Audio').parameters({audioLocation: file.location,
-                    mediaType: file.contentType, purpose: 'voice-note:' + chatAttachmentId}).requireNewTransaction(true).disableAuthz().call() || {}
+                    mediaType: file.contentType, speakerUserIdList: [recordedBy], purpose: 'voice-note:' + chatAttachmentId}).requireNewTransaction(true).disableAuthz().call() || {}
                 if (ec.message.hasError()) out = {reasonCode: 'failed', errorText: ec.message.errorsString}
             } catch (err) {
                 out = {reasonCode: 'failed', errorText: err && err.message ? err.message : String(err)}

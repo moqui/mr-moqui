@@ -1352,6 +1352,30 @@ fn unread_and_mention_counts_follow_the_read_marker_and_the_notification_level()
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `chatUser` alone is each user's own topic: one push, nobody's topic with another in it.
+#[test]
+fn a_push_goes_to_each_user_on_their_own_topic() {
+    let (ctx, facade, _dir) = setup("own-topics", crate::service::ServicePools::idle());
+    let _entered = ctx.enter();
+    let tape = Tape::start(&["ota", "otb"]);
+    let push = |topic: &str| {
+        let parameters = BTreeMap::from([
+            ("topic".to_string(), text(topic)),
+            ("userIdList".to_string(), list(&["ota", "otb"])),
+        ]);
+        super::chat::push_signal(&parameters, &facade).unwrap();
+    };
+    push("chatUser");
+    let mut sent: Vec<(String, Vec<String>)> = tape
+        .take("chatUser:")
+        .into_iter()
+        .map(|(topic, users, _)| (topic, users))
+        .collect();
+    sent.sort();
+    let own = |user: &str| (format!("chatUser:{user}"), vec![user.to_string()]);
+    assert_eq!(sent, [own("ota"), own("otb")]);
+}
+
 /// A push asked for where nothing may be sent is refused then, not at a commit the fence may not reach; a sim, whose
 /// commit is none, pushes nothing and goes on.
 #[test]
@@ -3328,6 +3352,66 @@ fn the_counts_of_one_query_equal_the_counts_per_room() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Agents keep out of a room a guarded account is in and of one with people from outside, each told apart, and one with both
+/// is the guarded account's, whoever came first; a room without either is none of these, and nor is one the guarded account
+/// has left.
+#[test]
+fn agents_keep_out_of_a_room_with_a_guarded_account() {
+    let (ctx, facade, dir) = setup("guarded", crate::service::ServicePools::idle());
+    let _entered = ctx.enter();
+    install(&dir);
+    users(&facade, &["gdcarol", "gdbob", "gdsam", "gdout"]);
+    for (group, member, permission) in [
+        ("GD_CHILDREN", "gdsam", crate::user::GUARDED_ACCOUNT),
+        ("GD_OUTSIDE", "gdout", crate::user::EXTERNAL_USER),
+    ] {
+        row(
+            &facade,
+            "moqui.security.UserGroupMember",
+            &[
+                ("userGroupId", text(group)),
+                ("userId", text(member)),
+                ("fromDate", int(0)),
+            ],
+        );
+        row(
+            &facade,
+            "moqui.security.UserGroupPermission",
+            &[
+                ("userGroupId", text(group)),
+                ("userPermissionId", text(permission)),
+                ("fromDate", int(0)),
+            ],
+        );
+    }
+    login("gdcarol");
+    let family = room("private", "Family", &["gdbob", "gdsam"]);
+    let parents = room("private", "Parents", &["gdbob"]);
+    let clients = room("private", "Clients", &["gdout"]);
+    let everyone = room("private", "Everyone", &["gdsam", "gdout"]);
+    let late = room("private", "Late", &["gdout"]);
+    ok("add#Member", &[("chatRoomId", text(&late)), ("userId", text("gdsam"))]);
+    let rooms = [family.clone(), parents, clients.clone(), everyone.clone(), late.clone()];
+    assert_eq!(
+        super::chat::rooms_without_agents(&facade, &rooms).unwrap(),
+        BTreeMap::from([
+            (family.clone(), crate::user::KeptFrom::Guarded),
+            (clients, crate::user::KeptFrom::Outside),
+            (everyone, crate::user::KeptFrom::Guarded),
+            (late, crate::user::KeptFrom::Guarded),
+        ])
+    );
+    ok(
+        "remove#Member",
+        &[("chatRoomId", text(&family)), ("userId", text("gdsam"))],
+    );
+    assert!(super::chat::rooms_without_agents(&facade, &[family])
+        .unwrap()
+        .is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// An external user (the permission EXTERNAL_USER, which an app grants its client contacts) reaches no record room, not
 /// as a member either, nor a public room they are not in, is never added to or mentioned into a record room, hears none
 /// of its pushes, sees no other user's presence, and never holds the agent permissions; an internal user keeps all of it.

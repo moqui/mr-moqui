@@ -44,7 +44,7 @@ function build(ec, sri, options) {
     const startPref = ec.user.userId ? ec.user.getPreference('SHELL_START_APP') : null
     if (startPref) {
         try {
-            if (sri.getShellProviders('notificationTopics').apps.some((app) => app.name === startPref)) startApp = startPref
+            if (sri.getShellProviders('notificationTopics', true).apps.some((app) => app.name === startPref)) startApp = startPref
         } catch (e) { ec.logger.warn('Start app ' + startPref + ' not checked: ' + e) }
     }
     const logoList = sri.getThemeValues('STRT_HEADER_LOGO')

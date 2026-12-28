@@ -49,6 +49,7 @@ const STATUS_CODES = { VmsStored: 'stored', VmsAudioFailed: 'audioFailed' }
 const TRANSCRIPT_CODES = { CtsPending: 'pending', CtsDone: 'done', CtsFailed: 'failed' }
 
 const {yes, blank, find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const guardedCalls = ec.resource.script('component://framework/service/org/moqui/call/CallGuarded.js')
 // a conf attribute by its selector (it has an @, plans/archive/Conf-Paths.md §1), else a property not yet moved to the conf
 const property = (name, fallback) => {
   const value = String(name).includes('@') ? ec.factory.getConfValue(name) : System.getProperty(name)
@@ -521,7 +522,9 @@ function transcribe(p) {
     ec.message.pushErrors()
     try {
       out = ec.service.sync().name('org.moqui.call.SpeechServices.transcribe#Audio').parameters({ audioLocation: voicemail.audioLocation,
-        mediaType: 'audio/ogg', userId: box ? box.userId : null, purpose: 'voicemail:' + voicemail.voicemailId,
+        mediaType: 'audio/ogg', userId: box ? box.userId : null,
+        // a user of this server who left it; a caller from outside is only a number
+        speakerUserIdList: guardedCalls.heardIn(voicemail.callSessionId), purpose: 'voicemail:' + voicemail.voicemailId,
         language: property('voicemail@transcribe-language', '') || null, maxSeconds: maxSeconds() + 1 }).requireNewTransaction(true).disableAuthz().call() || {}
       if (ec.message.hasError()) out = { reasonCode: 'failed', errorText: ec.message.errorsString }
     } catch (err) {

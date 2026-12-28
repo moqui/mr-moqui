@@ -248,14 +248,21 @@ feature("an agent in wrap-up is skipped; all at once rings every free agent and 
         tick(call, now + 16000)
         const pastWrapUp = tick(call, now + 40000)
         const both = offeredTo(call.callSessionId)
-        const won = as(A2, "org.moqui.call.CallServices.answer#Call", {callSessionId: call.callSessionId})
+        const won = as(A2, "org.moqui.call.CallServices.answer#Call", {callSessionId: call.callSessionId, tab: "a3f200000001"})
         const lost = as(A1, "org.moqui.call.CallServices.answer#Call", {callSessionId: call.callSessionId})
         const a1Log = log(call.callSessionId, A1)
-        as(A2, "org.moqui.call.CallServices.leave#Call", {callSessionId: call.callSessionId})
+        // A2 in the call with a second tab: the wrap-up is once the last of the two left
+        const beside = as(A2, "org.moqui.call.CallServices.join#Call", {callSessionId: call.callSessionId, tab: "9b7e00000002"})
+        const wrapUps = [won, beside].map((leg) => {
+            as(A2, "org.moqui.call.CallServices.leave#Call", {callSessionId: call.callSessionId, callLegId: leg.callLegId})
+            return ms(agent(A2).wrapUpUntilDate) > Date.now() && entryOf(call).endedDate != null
+        })
         as(ADMIN, "store#CallQueue", {callQueueId: queueId, strategyEnumId: "CqsLongestIdle"})
-        return {nobody, stats, whileWrapping, pastWrapUp, both, won, lost, a1Log, entry: entryOf(call)}
+        return {nobody, stats, whileWrapping, pastWrapUp, both, won, lost, a1Log, beside, wrapUps, entry: entryOf(call)}
     },
-    then({nobody, stats, whileWrapping, pastWrapUp, both, won, lost, a1Log, entry}) {
+    then({nobody, stats, whileWrapping, pastWrapUp, both, won, lost, a1Log, beside, wrapUps, entry}) {
+        beside.callLegId != won.callLegId
+        wrapUps == [false, true]
         nobody.length == 0
         stats.waitingCount == 1
         stats.agentsAvailable == 0

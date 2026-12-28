@@ -689,8 +689,24 @@ fn a_tag_in_rust_or_a_qvue_makes_a_file_artifact_with_its_references_by_line() {
         ArtifactKind::Client,
         "component://webroot/screen/webroot/js/WebrootVue.js"
     ));
+    // a module of a component's page, as the parts of a page that loads them by itself are
+    let module = read(
+        ArtifactKind::ScreenText,
+        "component://my-site/screen/sitestatic/js/pack.mjs",
+        "// hemp: my-site:outline/Pack\nexport const pack = () => {}\n",
+    );
+    assert_eq!(
+        refs_of(&module),
+        [(
+            "file:component://my-site/screen/sitestatic/js/pack.mjs",
+            "hemp",
+            "my-site:outline/Pack",
+            "hemp-tag"
+        )]
+    );
     // generated bundles and webroot's test scripts are not
     for generated in [
+        "component://webroot/screen/webroot/js/a.min.mjs",
         "component://webroot/screen/webroot/js/WebrootVue.qvt.js",
         "component://webroot/screen/webroot/js/WebrootVue.qvt.render.js",
         "component://webroot/screen/webroot/js/a.min.js",

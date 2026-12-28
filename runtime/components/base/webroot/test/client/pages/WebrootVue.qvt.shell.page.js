@@ -79,6 +79,10 @@ test("the openers of a file are those for its extension, one for a name, the cur
         assert.deepEqual(labels(source, "rates.csv"), ["Hub/Sheet", "Page"]);
         // the current app's does not take it, another app's of the same name does
         assert.deepEqual(labels(source, "rates.xlsx"), ["Insights/Sheet?profileId=P"]);
+        // the shell's list for the page leaves out another suite's
+        vm.suiteApps = vm.shellData.apps.slice(0, 3);
+        assert.deepEqual(labels(source, "rates.xlsx"), []);
+        delete vm.suiteApps;
         delete vm.shellData;
         assert.deepEqual(labels(source, "rates.csv"), []);
     } finally { moqui.webrootVue = before; }
@@ -720,6 +724,128 @@ test("beside a web tab of the desktop app a count opens its tab of the drawer or
     assert.deepEqual([went.slice(-1), vm.trayOpen], [[all.callsScreen], false]);
 });
 
+test("the shell is that of the suite of the app in the page, and an app of none keeps the suite the person came from", () => {
+    const kept = [moqui.pageSuite, sessionStorage.getItem("moqui.suite"), localStorage.getItem("moqui.suite")];
+    sessionStorage.removeItem("moqui.suite");
+    localStorage.removeItem("moqui.suite");
+    const watch = qvt.rootOptions({}).watch;
+    const app = (name, suite, extra) => ({ name, title: name, suite, path: "/qapps/" + name, menu: [], providers: Object.assign({
+        quickCreate: [{ kind: name, label: name, url: "/qapps/" + name + "/New" }],
+        accountMenuItems: [{ label: name, url: "/qapps/" + name + "/Settings" }], notificationTopics: [name + "Due"],
+        keymaps: [{ scope: "global", keys: [{ keys: "g x", label: "To " + name, url: "/qapps/" + name }] }],
+        paletteSources: [{ group: "Records", label: name }], paletteActions: [{ label: "Find in " + name, url: "/qapps/" + name + "/Find" }] }, extra) });
+    const data = { apps: [app("Work", "business"), app("House", "home"), app("Maps", null)], counts: { today: 3 },
+        shell: { trayToday: "/qapps/Work/Today", trayChat: "/qapps/Work/Chat", mailScreen: "/qapps/Work/Mail" },
+        suites: { home: { shell: { trayToday: "/qapps/House/Today", trayChat: null, mailScreen: null }, counts: { today: 1 } } } };
+    try {
+        const vm = makeRoot({}, { currentPathList: ["Maps"] });
+        const visits = [];
+        vm.setUrl = (url) => visits.push(url);
+        vm.loadShellIndicators = () => {};
+        vm.shellData = data;
+        vm.takeCounts(data.counts, { home: data.suites.home.counts });
+        // as the page's watchers do when its app changes
+        const go = (name) => {
+            const before = [vm.pageSuite, vm.shellSuite];
+            vm.currentPathList = [name];
+            if (vm.pageSuite !== before[0]) watch.pageSuite.handler.call(vm, vm.pageSuite, before[0]);
+            if (vm.shellSuite !== before[1]) watch.shellSuite.call(vm, vm.shellSuite, before[1]);
+        };
+        const shown = () => ({ suite: vm.pageSuite, tray: vm.trayTabs.map((tab) => tab.url).join(), buttons: vm.headerCounters.length, today: vm.countOf("today"),
+            create: vm.quickCreateItems.map((item) => item.kind).join(), menu: vm.accountMenuItems.map((item) => item.label).join(),
+            sources: vm.paletteSources.map((source) => source.label).join(), screens: vm.shellNotificationTopics.join() });
+        // no app has said a suite yet: everything, with the theme's shell
+        assert.deepEqual(shown(), { suite: "", tray: "/qapps/Work/Today,/qapps/Work/Chat", buttons: 3, today: 3, create: "Maps,Work,House",
+            menu: "Maps,Work,House", sources: "Work", screens: "WorkDue,HouseDue,MapsDue" });
+        go("House");
+        const house = { suite: "home", tray: "/qapps/House/Today", buttons: 1, today: 1, create: "House,Maps", menu: "House,Maps", sources: "House", screens: "HouseDue,MapsDue" };
+        assert.deepEqual(shown(), house);
+        assert.deepEqual(moqui.suiteHeaders(), { [moqui.PAGE_SUITE]: "home" });
+        // one go-to key of two suites leads into the page's
+        vm.registerProviderKeys();
+        const press = () => {
+            ["g", "x"].forEach((key) => moqui.keymap.handle({ key, target: document.body, preventDefault() {} }));
+            return visits.pop();
+        };
+        assert.equal(press(), "/qapps/House");
+        go("Maps");
+        assert.deepEqual(shown(), Object.assign({}, house, { create: "Maps,House", menu: "Maps,House" }));
+        // a push has the counts of both, and one of an older server the theme's alone
+        vm.onShellNotification({ topic: "shellCounts", message: { today: 5, suites: { home: { today: 2 } } } });
+        assert.equal(vm.countOf("today"), 2);
+        vm.onShellNotification({ topic: "shellCounts", message: { today: 6 } });
+        assert.equal(vm.countOf("today"), 2);
+        vm.recentRecords = [{ app: "Work", title: "Order" }, { app: "House", title: "Chore" }, { app: "Maps", title: "Place" }];
+        vm.navHistoryList = [];
+        assert.deepEqual(vm.paletteRecent.map((row) => row.title), ["Chore", "Place"]);
+        // the screens of this page in place of records are the suite's too
+        vm.recentRecords = [];
+        vm.navHistoryList = [["Here", "Maps"], ["Orders", "Work/Orders?a=1"], ["Chores", "House/Chores?a=1"], ["Places", "Maps"], ["All apps", ""]]
+            .map(([title, path]) => ({ title, pathWithParams: "/qapps" + (path && "/" + path) }));
+        assert.deepEqual(vm.paletteRecent.map((row) => row.title), ["Chores", "Places", "All apps"]);
+        vm.recentRecords = [{ app: "House", title: "Chore" }];
+        vm.recentRecordsAt = Date.now();
+        go("Work");
+        assert.deepEqual([vm.pageSuite, vm.countOf("today"), vm.trayTabs.length], ["business", 6, 2]);
+        assert.deepEqual([vm.recentRecords, vm.recentRecordsAt], [null, 0], "asked anew, as the server lists the suite's alone");
+        assert.equal(press(), "/qapps/Work");
+        go("Maps");
+        assert.deepEqual([vm.pageSuite, vm.paletteSources[0].label], ["business", "Work"]);
+        // a new tab begins in the suite of the last, but for who has no app of it
+        assert.equal(moqui.keptSuite(), "business");
+        const other = makeRoot({}, { currentPathList: ["Maps"] });
+        other.shellData = Object.assign({}, data, { apps: data.apps.slice(1) });
+        assert.deepEqual([other.lastSuite, other.pageSuite], ["business", "home"], "their only suite");
+        vm.providerKeysOff.forEach((off) => off());
+    } finally {
+        moqui.pageSuite = kept[0];
+        [sessionStorage, localStorage].forEach((storage, index) => {
+            if (kept[index + 1]) storage.setItem("moqui.suite", kept[index + 1]); else storage.removeItem("moqui.suite");
+        });
+    }
+});
+
+test("a tab keeps the suite it was opened in, and the shell data is asked for what the page was opened for", async () => {
+    const kept = [moqui.pageSuite, sessionStorage.getItem("moqui.suite"), localStorage.getItem("moqui.suite")];
+    const { request, pageParameters, pageParameterNames } = moqui;
+    const asked = [];
+    const home = { name: "House", title: "House", suite: "home", path: "/qapps/House", menu: [], providers: {}, pageParameters: ["placeId"], followsPage: true };
+    let data = { apps: [home, { name: "Work", title: "Work", suite: "business", path: "/qapps/Work", menu: [], providers: {} }], shell: {}, counts: null, suites: {} };
+    moqui.request = (url, options) => { asked.push([url, options.pageParameters]); return Promise.resolve({ json: data }); };
+    moqui.pageParameters = {};
+    moqui.pageParameterNames = {};
+    sessionStorage.removeItem("moqui.suite");
+    localStorage.setItem("moqui.suite", "home");
+    try {
+        const vm = makeRoot({}, { currentPathList: ["House"], currentParameters: { placeId: "P1", note: "x".repeat(200) } });
+        ["registerProviderKeys", "restoreTray", "loadShellIndicators", "renewRecentRecords", "rememberHistory"].forEach((name) => { vm[name] = () => {}; });
+        const loaded = vm.loadShellData();
+        // the first answer about the page comes in between: the same place
+        vm.keepPageParameters({ placeId: "P1" });
+        await loaded;
+        assert.deepEqual(asked, [["/shellData", { placeId: "P1" }]]);
+        // another tab goes on in the other suite
+        localStorage.setItem("moqui.suite", "business");
+        assert.deepEqual([vm.pageSuite, moqui.keptSuite()], ["home", "home"]);
+        // the page has another place since: what follows it is asked again, once
+        vm.keepPageParameters({ placeId: "P2" });
+        vm.keepPageParameters({ placeId: "P2" });
+        await new Promise((done) => setTimeout(done, 0));
+        assert.deepEqual(asked.slice(1), [["/shellData", { placeId: "P2" }]]);
+        // nothing follows it: nothing asked
+        data = Object.assign({}, data, { apps: [Object.assign({}, home, { followsPage: undefined })] });
+        await vm.loadShellData();
+        vm.keepPageParameters({ placeId: "P3" });
+        assert.equal(asked.length, 3);
+    } finally {
+        Object.assign(moqui, { request, pageParameters, pageParameterNames, pageSuite: kept[0] });
+        [sessionStorage, localStorage].forEach((storage, index) => {
+            if (kept[index + 1]) storage.setItem("moqui.suite", kept[index + 1]); else storage.removeItem("moqui.suite");
+        });
+        history.replaceState(history.state, "", location.pathname);
+    }
+});
+
 test("the root's shell: the current app and its title, the + menu, the account menu, the tray tabs and the header counters", () => {
     const vm = makeRoot({ shell: { title: "Theme title" } }, { currentPathList: ["gallery", "Detail"] });
     assert.equal(vm.headerTitle, "Theme title", "no shell data yet");
@@ -1241,7 +1367,7 @@ test("the shell components compile and the header has each element of the design
     const shell = qvt.components["m-qapps-root"].template;
     ["m-launcher", "m-app-screens", "m-search", "m-quick-create-menu", "m-account"].forEach((id) => assert.match(shell, new RegExp('id="' + id + '"'), id));
     // the tray and then the call dock close the page container
-    assert.match(shell, /<m-shell-tray v-if="trayTabs.length"><\/m-shell-tray>\n {8}<m-call-dock v-if="callsOn"><\/m-call-dock>\n {4}<\/q-page-container>/);
+    assert.match(shell, /<m-shell-tray v-if="trayScreens.length"><\/m-shell-tray>\n {8}<m-call-dock v-if="callsOn"><\/m-call-dock>\n {4}<\/q-page-container>/);
     assert.match(shell, /<m-shell-palette><\/m-shell-palette>/);
     // the shell indicators, a chip each, at every density, with responsive labels
     assert.match(shell, /<q-space><\/q-space>\n\n {8}<q-chip v-for="indicator in shellIndicatorList"/);

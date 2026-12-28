@@ -234,7 +234,7 @@ const SERVICES: &str = r#"<services>
 </services>"#;
 
 /// [`ROOT`] and an apps root with: `open`, which everyone may view, with a menu three deep and every kind of provider;
-/// `secret`, for the ADMIN group, with a palette source; `broken`, which does not parse; `needs`, which takes a parameter;
+/// `secret`, for the ADMIN group, with a palette source; `broken`, which does not parse; `needs`, which needs a parameter;
 /// and `hidden`, out of the menu. `open` mounts a `Chatter` panel (a `.qvue` one, as BOSS's apps mount `Shared/Chatter`)
 /// and no `RecordFiles`. The services are under `service/test`.
 fn tree(name: &str) -> PathBuf {
@@ -366,7 +366,7 @@ fn tree(name: &str) -> PathBuf {
     );
     write(
         "Apps/Needs.xml",
-        r#"<screen require-authentication="false"><parameter name="needId"/><widgets/></screen>"#,
+        r#"<screen require-authentication="false"><parameter name="needId" required="true"/><widgets/></screen>"#,
     );
     write("Apps/Hidden.xml", &plain("Hidden"));
     write("service/test/Shell.xml", SERVICES);
@@ -579,7 +579,7 @@ fn shell_data_lists_the_apps_the_user_may_open_with_their_menus_providers_theme_
         get(&world, &root, Some("plain"), "/shellData", &[])
     });
     assert_eq!(status, 200, "{data}");
-    // the app list's set and order: secret needs ADMIN, broken does not parse, needs takes a parameter, hidden is not in the menu
+    // the app list's set and order: secret needs ADMIN, broken does not parse, needs needs a parameter, hidden is not in the menu
     assert_eq!(names(&data["apps"], "name"), ["open"], "{data}");
     let open = &data["apps"][0];
     assert_eq!(open["title"], "Open App");
@@ -1121,7 +1121,7 @@ fn shell_counts_come_from_the_service_of_the_users_qapps_theme_and_a_failing_one
     let world = world(&dir);
     let ctx = world.factory.new_context();
     let _entered = ctx.enter();
-    let counts = |user: &str| crate::service::shell::shell_counts(user).map(Value::Map);
+    let counts = |user: &str| crate::service::shell::shell_counts(user).theme.map(Value::Map);
     // DEFAULT_QUASAR without a theme of the user's; a user's own; none without the theme value
     assert_eq!(
         counts("plain").map(|value| moqui_lib::json::to_json(&value)),
@@ -1221,9 +1221,12 @@ fn the_shell_counts_transition_answers_the_counts_of_the_current_user() {
     assert_eq!(status, 401);
     let (status, answer) = get(&world, &root, Some("plain"), "/shellCounts", &[]);
     assert_eq!(status, 200, "{answer}");
-    assert_eq!(answer, json!({"counts": {"today": 3, "chat": 1, "user": "plain"}}));
+    assert_eq!(
+        answer,
+        json!({"counts": {"today": 3, "chat": 1, "user": "plain"}, "suites": {}})
+    );
     let (_, answer) = get(&world, &root, Some("other"), "/shellCounts", &[]);
-    assert_eq!(answer, json!({"counts": {"other": true}}));
+    assert_eq!(answer, json!({"counts": {"other": true}, "suites": {}}));
     {
         let ctx = world.factory.new_context();
         let _entered = ctx.enter();
@@ -1240,7 +1243,11 @@ fn the_shell_counts_transition_answers_the_counts_of_the_current_user() {
     }
     let (status, answer) = get(&world, &root, Some("admin"), "/shellCounts", &[]);
     assert_eq!(status, 200, "{answer}");
-    assert_eq!(answer, json!({"counts": null}), "no counts service in the theme");
+    assert_eq!(
+        answer,
+        json!({"counts": null, "suites": {}}),
+        "no counts service in the theme"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1393,7 +1400,7 @@ fn the_counts_service_runs_for_the_current_user_without_service_authorization_in
     let expected = json!({"zone": "America/Chicago", "locale": "de", "user": "zoned"});
     let (status, answer) = get(&world, &root, Some("zoned"), "/shellCounts", &[]);
     assert_eq!(status, 200, "{answer}");
-    assert_eq!(answer, json!({"counts": expected}));
+    assert_eq!(answer, json!({"counts": expected, "suites": {}}));
     let (status, data) = get(&world, &root, Some("zoned"), "/shellData", &[]);
     assert_eq!(status, 200, "{data}");
     assert_eq!(data["counts"], expected, "{data}");
@@ -2780,8 +2787,13 @@ fn a_providers_authorization_toggles_end_with_its_call() {
 
     // a provider that panics: its app's frame is popped and the caller's authorization is back
     let stack = ctx.artifact_stack_names();
+    let open = crate::screen::shell::ProviderApp {
+        location,
+        requires_authentication: true,
+        ..Default::default()
+    };
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        crate::screen::shell::run_in_app(&location, true, || -> Result<(), crate::context::Error> {
+        crate::screen::shell::run_in_app(&open, &Default::default(), || -> Result<(), crate::context::Error> {
             ctx.script_disable_authz();
             panic!("a provider that panics");
         })

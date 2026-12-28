@@ -796,6 +796,8 @@ fn the_audio_and_image_routes_answer_through_the_gateway() {
     <endpoint id="up-tts" protocol="chat-completions" url="{tts_url}"/>
     <endpoint id="up-image" protocol="chat-completions" url="{images_url}"/>
     <endpoint id="claude" protocol="anthropic-messages" url="http://127.0.0.1:9"/>
+    <endpoint id="up-embed" protocol="chat-completions" url="http://127.0.0.1:9"/>
+    <model id="there-embed" endpoint="up-embed" name="embed-up"/>
     <endpoint id="stt-bad" protocol="chat-completions" url="{stt_bad}"/>
     <endpoint id="tts-bad" protocol="chat-completions" url="{tts_bad}"/>
     <endpoint id="tts-json" protocol="chat-completions" url="{tts_json}"/>
@@ -813,7 +815,7 @@ fn the_audio_and_image_routes_answer_through_the_gateway() {
         <alias name="stt" model="here-stt"/><alias name="tts" model="here-tts"/>
         <alias name="image" model="here-image"/><alias name="up-image" model="there-image"/>
         <alias name="up-stt" model="there-stt"/><alias name="up-tts" model="there-tts"/>
-        <alias name="claude" model="claude"/>
+        <alias name="claude" model="claude"/><alias name="up-embed" model="there-embed"/>
         <alias name="stt-bad" model="stt-bad"/><alias name="tts-bad" model="tts-bad"/>
         <alias name="tts-json" model="tts-json"/><alias name="tts-cut" model="tts-cut"/>
     </gateway>
@@ -1290,6 +1292,30 @@ fn the_audio_and_image_routes_answer_through_the_gateway() {
             "{status} {body}"
         );
     }
+
+    // embeddings by a model outside this server: tried (nothing listens there), and refused while an account is guarded
+    let embed = || {
+        let body = json!({"model": "up-embed", "input": "a sentence"})
+            .to_string()
+            .into_bytes();
+        json_of(&call(&ann, "/embeddings", "application/json", body))
+    };
+    let (status, body) = embed();
+    assert!(status >= 500, "{status} {body}");
+    crate::run::test_support::grant(&facade, "GA_BOB", moqui_core::user::GUARDED_ACCOUNT);
+    let (status, body) = embed();
+    assert_eq!(
+        (status, body["error"]["code"].as_str()),
+        (403, Some("model_not_allowed")),
+        "{body}"
+    );
+    let _ = facade
+        .find("moqui.security.UserGroupMember")
+        .unwrap()
+        .eq("userGroupId", Value::string("TEST_GUARDED_ACCOUNT"))
+        .disable_authz()
+        .delete_all()
+        .unwrap();
 
     // the user's token quota counts the audio: 5 tokens do not take a second of WAV
     let kept = call(

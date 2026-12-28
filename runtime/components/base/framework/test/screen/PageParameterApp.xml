@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- For moqui test runs only (test/MoquiConf.xml): an app root with a page parameter (docs/ui/Qvt-Client.md, "Page parameters"),
+    which place a page of the app is of. The root settles it for the user, whose two places are PLACE_A and PLACE_B, and wants
+    every write to name it. PageParameterFind.xml has the forms, PageParameterPage.qvue asks for itself. The spec is
+    test/client/PageParametersPage.spec.js. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Page parameter test">
+    <parameter name="testPlaceId" required-on-write="testPlaceIds.length &gt; 0"/>
+    <always-actions><script><![CDATA[
+        testPlaceIds = ['PLACE_A', 'PLACE_B']
+        testPlaceId = testPlaceIds.includes(testPlaceId) ? testPlaceId : testPlaceIds[0]
+    ]]></script></always-actions>
+    <subscreens default-item="Find">
+        <subscreens-item name="Find" menu-index="1" location="component://framework/test/screen/PageParameterFind.xml"/>
+        <subscreens-item name="Page" menu-index="2" location="component://framework/test/screen/PageParameterPage.xml"/>
+    </subscreens>
+    <widgets><subscreens-active/></widgets>
+</screen>

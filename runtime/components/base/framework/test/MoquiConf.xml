@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     (test/service/org/moqui/mapstest/MapsTestServices.xml), and the ResourceTrash spec's owner restore
     (test/service/org/moqui/trashtest/TrashTestServices.xml). The moqui.test entities (test/entity/TestEntities.xml) are
     every component's specs' to use. The Rust tests have them from the entity facade (framework_entity_dirs).
+    The app root of the PageParametersPage client spec (test/screen/PageParameterApp.xml).
     The password hash cost of a test run is argon2's minimum (19 MiB, 2 passes), not the shipped 64 MiB and 3 passes:
     the specs sign in hundreds of times, and at the shipped cost the framework's specs took 59.5 s of feature time
     where they take 32 s at this one (test/budget). The shipped cost and the rehash of a cheaper stored hash are
@@ -29,5 +30,11 @@ along with this software (see the LICENSE.md file). If not, see
         <service-file location="component://framework/test/service/org/moqui/mapstest/MapsTestServices.xml"/>
         <service-file location="component://framework/test/service/org/moqui/trashtest/TrashTestServices.xml"/>
     </service-facade>
+    <screen-facade>
+        <screen location="component://webroot/screen/webroot/apps.xml">
+            <subscreens-item name="pageParameterTest" menu-title="Page parameter test" menu-index="98"
+                    location="component://framework/test/screen/PageParameterApp.xml"/>
+        </screen>
+    </screen-facade>
     <user-facade><password argon2-memory-kib="19456" argon2-passes="2"/></user-facade>
 </moqui-conf>

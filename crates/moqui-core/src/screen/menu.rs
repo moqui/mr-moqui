@@ -246,9 +246,11 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
 
     // A subscreen's own condition reads what the screens above it set in their always-actions (the app root's appRoot,
     // a 360's tab list), as when the page renders; so when a listed subscreen has one, the always-actions of the path
-    // below the root (whose own ran for this transition) run first, as a render runs them.
+    // below the root (whose own ran for this transition) run first, as a render runs them. So do they for an app root with
+    // page parameters, whose values they settle: the links of the menu have them, and the client is told them.
+    super::root_parameters::set_from_header(&info)?;
     let conditions = needs_conditions(state, &info, full_path.len());
-    if conditions {
+    if conditions || info.page_parameters().next().is_some() {
         let mut frames = Frames::untracked();
         for (index, def) in info.path_defs.iter().enumerate() {
             frames.enter_screen(def, false)?;
@@ -395,7 +397,10 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
 
     let mut last_url = urls::build_url_names(state, full_path.clone())?;
     for (name, value) in web::parameters() {
-        last_url.add_parameter(&name, &value);
+        // a page parameter has the value the always-actions settled on, whatever was asked for
+        if !(info.has_page_parameter(&name) && last_url.parameters.contains_key(&name)) {
+            last_url.add_parameter(&name, &value);
+        }
     }
     current_path.push('/');
     current_path.push_str(&super::url::encode_path_name(&last_item));
@@ -456,6 +461,17 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
     entry.insert("extActions".into(), ext_actions);
     entry.insert("extPanels".into(), ext_panels);
     let mut saved_finds = Vec::new();
+    let page_query: String = last_url
+        .page_parameters()
+        .iter()
+        .map(|(name, value)| {
+            format!(
+                "&{}={}",
+                moqui_lib::string::url_encode(name),
+                moqui_lib::string::url_encode(value)
+            )
+        })
+        .collect();
     for (name, form) in &info.target_screen.forms {
         if !form.list || !form.saved_finds {
             continue;
@@ -486,7 +502,7 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
             item.insert("path".into(), text(&last_path));
             item.insert(
                 "pathWithParams".into(),
-                text(&format!("{last_path}?formListFindId={id}")),
+                text(&format!("{last_path}?formListFindId={id}{page_query}")),
             );
             if active.as_deref() == Some(id.as_str()) {
                 item.insert("active".into(), Value::Bool(true));
@@ -496,6 +512,7 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
     }
     entry.insert("savedFinds".into(), Value::List(saved_finds));
     out.push(Value::Map(entry));
+    super::root_parameters::tell(&info);
     Ok(Some(Value::List(out)))
 }
 

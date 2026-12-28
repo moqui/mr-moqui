@@ -86,6 +86,8 @@ function engine(session, message) {
   }
 }
 
+/** Of a call whose room says so (ChatRoom.callMembersOnly). */
+const MEMBERS_ONLY = 'This call is for the members of its chat room alone: add the person to the chat room instead'
 const REFUSALS = {
   badNumber: 'That is not a phone number',
   emergency: 'An emergency number is called directly, not transferred to or added',
@@ -446,6 +448,7 @@ function addParticipant(p) {
   if (!blank(p.userId)) {
     const target = resolveTarget('user', p.userId, me)
     if (target.refusal) return target.refusal
+    if (calls('closedTo', { callSessionId: session.callSessionId, userId: target.id }).isClosed) return refuse('membersOnly', MEMBERS_ONLY)
     const participant = one(PARTICIPANT, { callSessionId: session.callSessionId, userId: target.id })
     if (participant && rows(LEG, { callParticipantId: participant.callParticipantId }).some((l) => ['ClsOffered', 'ClsAnswered'].includes(l.statusId))) {
       return refuse('alreadyIn', 'They are in the call or it rings for them already')
@@ -463,6 +466,7 @@ function addParticipant(p) {
   if (target.refusal) return target.refusal
   if (target.type === 'user') return addParticipant(Object.assign({}, p, { phoneNumber: null, userId: target.id }))
   if (target.type !== 'number') return refuse('badTarget', 'A queue is not added to a call: transfer the caller to it')
+  if (calls('closedTo', { callSessionId: session.callSessionId }).isClosed) return refuse('membersOnly', MEMBERS_ONLY)
   const dialed = dialNumber(session, target.id, me)
   if (dialed.refusal) return dialed.refusal
   return { callLegId: dialed.callLegId, call: view(session.callSessionId) }
@@ -484,6 +488,8 @@ function merge(p) {
   for (const s of [session, other.session]) {
     if (s.encryptionMode && s.encryptionMode !== PLAIN_MEDIA) return refuse('encrypted', 'An end-to-end encrypted call is not merged')
     if (openTransfer(s.callSessionId)) return refuse('transferring', 'A call being transferred is not merged')
+    // as nobody else comes into it, by the people of another call neither
+    if (calls('closedTo', { callSessionId: s.callSessionId }).isClosed) return refuse('membersOnly', 'A call that is for the members of its room alone is not merged')
   }
   if (session.mediaNodeId !== other.session.mediaNodeId && !cascadeOn()) {
     return refuse('differentNodes', 'These calls are on different media servers, so they cannot be merged (turn on media-server@cascade-enabled)')

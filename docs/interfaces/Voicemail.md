@@ -80,7 +80,8 @@ voicemail audio goes to the speech provider. When on, after the message commits,
 Ogg file to `SpeechServices.transcribe#Audio` (the model bound to `transcribe`; the owner's quota; purpose
 `voicemail:<id>`; `voicemail@transcribe-language`) and writes its `CallTranscript`: `CtsPending`, then `CtsDone` with
 the text or `CtsFailed` with why. A failure never touches the audio. The owner sees the state and retries a failed one
-(`retry#VoicemailTranscript`, Retry on the screen).
+(`retry#VoicemailTranscript`, Retry on the screen). A message left by a [guarded account](../ai/Guarded-Accounts.md) from its
+own phone here, or left in one's box, is not transcribed.
 
 ## Phone access
 

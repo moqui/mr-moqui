@@ -291,6 +291,9 @@ fn screen_redirects_keep_session_cookies_in_memory_with_their_scope() {
             tui: false,
             remember: false,
             page: String::new(),
+            // what the screen shown was opened for reaches the server ([`crate::tui::Link`] sets it)
+            page_parameters: if path == "/apps/show" { "houseId=H+2" } else { "" }.to_string(),
+            suite: if path == "/apps/show" { "home" } else { "" }.to_string(),
         })
         .unwrap()
     };
@@ -301,6 +304,12 @@ fn screen_redirects_keep_session_cookies_in_memory_with_their_scope() {
         .contains(r#""oneTimeValue":"shown""#));
     send("/outside", "GET");
     let taken = lock(&taken);
+    let page_header = moqui_core::screen::PAGE_PARAMETERS_HEADER.to_ascii_lowercase();
+    let told: Vec<_> = taken.iter().map(|request| request.headers.get(&page_header)).collect();
+    assert_eq!(told, [None, None, Some(&"houseId=H+2".to_string()), None]);
+    let suite_header = moqui_core::screen::SUITE_HEADER.to_ascii_lowercase();
+    let told: Vec<_> = taken.iter().map(|request| request.headers.get(&suite_header)).collect();
+    assert_eq!(told, [None, None, Some(&"home".to_string()), None]);
     assert_eq!(
         taken[1].headers.get("cookie").map(String::as_str),
         Some("moqui.session=first")
