@@ -466,7 +466,10 @@ impl Session {
         match self.recent_records.as_deref() {
             Some(records) if !records.is_empty() => {
                 let shown = self.screen_record();
-                let others = records.iter().filter(|record| {
+                let here = records
+                    .iter()
+                    .filter(|record| !self.shell.other_apps.contains(&record.app));
+                let others = here.filter(|record| {
                     shown
                         .as_ref()
                         .is_none_or(|(entity, id, _)| !(*entity == record.entity && *id == record.id))
@@ -1125,7 +1128,7 @@ impl Session {
     /// The counts come back; with a count service, they are read again in a minute.
     pub(super) fn counts_reply(&mut self, result: Result<serde_json::Value, LinkError>) {
         if let Ok(value) = result {
-            let counts = crate::link::counts_of(&value);
+            let counts = crate::link::counts_for(&value, &self.shell.suite);
             if !counts.is_empty() {
                 self.counts = counts;
                 self.set_timer(Timer::Counts, Instant::now() + self.counts_every());

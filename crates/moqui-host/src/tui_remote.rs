@@ -277,6 +277,9 @@ impl Transport for Http {
         if !ask.page_parameters.is_empty() {
             request = request.header(moqui_core::screen::PAGE_PARAMETERS_HEADER, ask.page_parameters.as_str());
         }
+        if !ask.suite.is_empty() {
+            request = request.header(moqui_core::screen::SUITE_HEADER, ask.suite.as_str());
+        }
         if let Some(tab) = crate::tui::tab_ask() {
             request = request.header(moqui_core::watch::TAB_HEADER, tab.header);
             if tab.check {

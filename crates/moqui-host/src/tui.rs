@@ -24,7 +24,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 
 use moqui_core::context::{client_text, Error, ErrorKind, ExecutionContext, ExecutionContextFactory};
-use moqui_core::screen::{RenderOptions, RenderOrigin, RenderOutput, PAGE_PARAMETERS_HEADER, PAGE_PATH_HEADER};
+use moqui_core::screen::{
+    RenderOptions, RenderOrigin, RenderOutput, PAGE_PARAMETERS_HEADER, PAGE_PATH_HEADER, SUITE_HEADER,
+};
 use moqui_core::user::CodeLogin;
 use moqui_lib::object::Value;
 use moqui_lib::string::url_encode;
@@ -59,6 +61,8 @@ pub struct Ask {
     /// What the screen shown was opened for, sent as `X-Moqui-Page-Parameters` (docs/ui/Qvt-Client.md, "Page parameters"),
     /// without what the request names itself. Empty for a screen with none; [`Link`] sets it.
     pub page_parameters: String,
+    /// The suite of apps the screen shown is of, sent as `X-Moqui-Suite` ("Suites" there). Empty for none; [`Link`] sets it.
+    pub suite: String,
 }
 
 thread_local! {
@@ -177,6 +181,7 @@ pub(crate) fn create_initial_admin_over<T: Transport + ?Sized>(
         remember: false,
         page: String::new(),
         page_parameters: String::new(),
+        suite: String::new(),
     })?;
     // the transition's redirect to the Login screen is its success
     if (300..400).contains(&output.status) {
@@ -249,6 +254,8 @@ pub struct Link<T> {
     last_path: Arc<Mutex<String>>,
     /// The page parameters the last screen's answer told, by name.
     page_parameters: Arc<Mutex<BTreeMap<String, String>>>,
+    /// The suite of the app the shell was last asked for; an app of none stays in it.
+    suite: Arc<Mutex<String>>,
 }
 
 enum NavigationReply {
@@ -314,6 +321,7 @@ impl<T: Transport> Link<T> {
             transport,
             last_path: Arc::new(Mutex::new(String::new())),
             page_parameters: Arc::default(),
+            suite: Arc::default(),
         }
     }
 
@@ -340,6 +348,7 @@ impl<T: Transport> Link<T> {
             .map(|(name, value)| format!("{}={}", url_encode(name), url_encode(value)))
             .collect::<Vec<_>>()
             .join("&");
+        ask.suite.clone_from(&lock(&self.suite));
         self.transport.send(ask)
     }
 
@@ -412,6 +421,7 @@ impl<T: Transport> Link<T> {
             remember,
             page: String::new(),
             page_parameters: String::new(),
+            suite: String::new(),
         }
     }
 
@@ -477,6 +487,7 @@ impl<T: Transport> Link<T> {
             remember: false,
             page: String::new(),
             page_parameters: String::new(),
+            suite: String::new(),
         }
     }
 }
@@ -492,6 +503,7 @@ impl Ask {
             remember: false,
             page: String::new(),
             page_parameters: String::new(),
+            suite: String::new(),
         }
     }
 }
@@ -585,6 +597,7 @@ impl HostLink {
             },
             last_path: Arc::clone(&self.last_path),
             page_parameters: Arc::clone(&self.page_parameters),
+            suite: Arc::clone(&self.suite),
         }
     }
 
@@ -768,6 +781,9 @@ impl Transport for InProcess {
             }
             if !ask.page_parameters.is_empty() {
                 render = render.header(PAGE_PARAMETERS_HEADER, ask.page_parameters);
+            }
+            if !ask.suite.is_empty() {
+                render = render.header(SUITE_HEADER, ask.suite);
             }
             if let Some(tab) = &tab {
                 render = render.header(moqui_core::watch::TAB_HEADER, tab.header.clone());
@@ -1147,7 +1163,9 @@ impl<T: Transport> ScreenLink for Link<T> {
         match serde_json::from_str::<serde_json::Value>(&output.body_text()) {
             Ok(data) => {
                 tui_values(&data, &mut shell);
-                shell_values(&data, &mut shell);
+                let suite = suite_at(&data, path, &lock(&self.suite));
+                shell_values(&data, &suite, &mut shell);
+                *lock(&self.suite) = suite;
             }
             Err(err) => tracing::warn!("TUI shell data was not JSON: {err}"),
         }
@@ -1155,8 +1173,9 @@ impl<T: Transport> ScreenLink for Link<T> {
     }
 
     fn login(&self, username: &str, password: &str, code: &str) -> Result<(), LinkError> {
-        // what a screen was opened for is of the user who had it open
+        // what a screen was opened for, and its suite, are of the user who had it open
         lock(&self.page_parameters).clear();
+        lock(&self.suite).clear();
         self.transport.login(username, password, code)
     }
 
@@ -1699,11 +1718,47 @@ fn tui_values(data: &serde_json::Value, shell: &mut ShellInfo) {
     shell.keys = string_map(tui.get("keys"));
 }
 
-/// The apps, their quick create items and palette actions, the tray's screens and the counts of the shell data.
-fn shell_values(data: &serde_json::Value, shell: &mut ShellInfo) {
+/// The suite of the screen at `path`, as the browser settles it: its app's; for an app of every suite the one `kept`, where
+/// the user came from, else the user's only one. Empty where no app says one.
+fn suite_at(data: &serde_json::Value, path: &str, kept: &str) -> String {
+    let apps = data.get("apps").and_then(serde_json::Value::as_array);
+    let apps = apps.map(Vec::as_slice).unwrap_or_default();
+    let name = path
+        .strip_prefix("/apps/")
+        .or_else(|| path.strip_prefix("/qapps/"))
+        .and_then(|rest| rest.split(['/', '?']).next())
+        .unwrap_or_default();
+    let current = apps.iter().find(|app| json_field(app, "name") == name);
+    let own = current.map(|app| json_field(app, "suite")).unwrap_or_default();
+    if !own.is_empty() {
+        return own;
+    }
+    let mut suites: Vec<String> = apps.iter().map(|app| json_field(app, "suite")).collect();
+    suites.retain(|suite| !suite.is_empty());
+    suites.sort();
+    suites.dedup();
+    match suites.as_slice() {
+        _ if suites.iter().any(|suite| suite == kept) => kept.to_string(),
+        [only] => only.clone(),
+        _ => String::new(),
+    }
+}
+
+/// The apps, their quick create items and palette actions, the tray's screens and the counts of the shell data, for a screen of
+/// `suite` (empty for none): without the apps of another, and with the suite's own tray and counts where it has them.
+fn shell_values(data: &serde_json::Value, suite: &str, shell: &mut ShellInfo) {
     let list =
         |value: Option<&serde_json::Value>| value.and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let own = data.get("suites").and_then(|suites| suites.get(suite));
+    if own.is_some() {
+        shell.suite = suite.to_string();
+    }
     for app in list(data.get("apps")) {
+        let of = json_field(&app, "suite");
+        if !suite.is_empty() && !of.is_empty() && of != suite {
+            shell.other_apps.push(json_field(&app, "name"));
+            continue;
+        }
         let title = json_field(&app, "title");
         let path = json_field(&app, "path");
         // the app's name, as the browser matches it to the current app; else the last name of its path (`/qapps/<name>`)
@@ -1765,7 +1820,7 @@ fn shell_values(data: &serde_json::Value, shell: &mut ShellInfo) {
             }
         }
     }
-    if let Some(values) = data.get("shell") {
+    if let Some(values) = own.unwrap_or(data).get("shell") {
         for (key, label) in [
             ("trayToday", "Today"),
             ("trayChat", "Chat"),
@@ -1778,7 +1833,7 @@ fn shell_values(data: &serde_json::Value, shell: &mut ShellInfo) {
             }
         }
     }
-    if let Some(counts) = data.get("counts").filter(|counts| !counts.is_null()) {
+    if let Some(counts) = own.unwrap_or(data).get("counts").filter(|counts| !counts.is_null()) {
         shell.counts = counts_of(counts);
     }
     shell.drawer_open = data

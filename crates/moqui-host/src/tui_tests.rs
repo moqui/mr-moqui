@@ -101,7 +101,7 @@ fn quick_create_keeps_record_required_kinds_marked() {
         "paletteActions": [{"label": "Find", "url": "/qapps/Commons/Find", "requiresRecord": true}]
     }}]});
     let mut shell = ShellInfo::default();
-    shell_values(&data, &mut shell);
+    shell_values(&data, "", &mut shell);
     let choices: Vec<(&str, bool)> = shell
         .quick_create
         .iter()
@@ -112,6 +112,44 @@ fn quick_create_keeps_record_required_kinds_marked() {
         !shell.actions[0].requires_record,
         "only a quick create kind needs a record"
     );
+}
+
+/// The shell of a screen is its suite's (docs/ui/Qvt-Client.md, "Suites"): its apps and those of none, and its own tray and
+/// counts. An app of none is in the suite the user came from; without one, in their only one.
+#[test]
+fn the_shell_is_that_of_the_suite_of_the_screen_shown() {
+    let app = |name: &str, suite: Option<&str>| {
+        serde_json::json!({"name": name, "title": name, "path": format!("/qapps/{name}"), "suite": suite, "providers": {
+            "quickCreate": [{"label": name, "url": format!("/qapps/{name}/New")}],
+            "keymaps": [{"scope": "", "keys": [{"keys": "g x", "label": name, "url": format!("/qapps/{name}")}]}]}})
+    };
+    let data = serde_json::json!({
+        "apps": [app("Work", Some("business")), app("House", Some("home")), app("Maps", None)],
+        "shell": {"trayToday": "/qapps/Work/Today", "trayChat": "/qapps/Work/Chat"}, "counts": {"today": 3},
+        "suites": {"home": {"shell": {"trayToday": "/qapps/House/Today", "trayChat": null}, "counts": {"today": 1}}}
+    });
+    assert_eq!(suite_at(&data, "/apps/House/List?a=1", "business"), "home");
+    assert_eq!(suite_at(&data, "/apps/Maps", "home"), "home");
+    assert_eq!(suite_at(&data, "/apps/Maps", ""), "");
+    let one = serde_json::json!({"apps": [app("House", Some("home")), app("Maps", None)]});
+    assert_eq!(suite_at(&one, "/", "business"), "home");
+    let shown = |suite: &str| {
+        let mut shell = ShellInfo::default();
+        shell_values(&data, suite, &mut shell);
+        let creates: Vec<String> = shell.quick_create.iter().map(|action| action.label.clone()).collect();
+        assert_eq!(shell.keymap.len(), creates.len());
+        (
+            creates.join(","),
+            shell.other_apps.join(","),
+            shell.tray.len(),
+            shell.counts["today"],
+            shell.suite,
+        )
+    };
+    let text = |text: &str| text.to_string();
+    assert_eq!(shown("home"), (text("House,Maps"), text("Work"), 1, 1, text("home")));
+    assert_eq!(shown("business"), (text("Work,Maps"), text("House"), 2, 3, text("")));
+    assert_eq!(shown(""), (text("Work,House,Maps"), text(""), 2, 3, text("")));
 }
 
 /// F4: the go-to chords of the apps' keymaps (`g o`) with their app and scope; a key of another form, or with no screen
@@ -130,7 +168,7 @@ fn the_shell_data_brings_the_apps_go_to_chords() {
         ]
     }}]});
     let mut shell = ShellInfo::default();
-    shell_values(&data, &mut shell);
+    shell_values(&data, "", &mut shell);
     let keys: Vec<(char, &str, &str, &str, &str)> = shell
         .keymap
         .iter()

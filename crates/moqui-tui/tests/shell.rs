@@ -287,6 +287,15 @@ fn the_counters_come_with_the_shell_and_are_read_again_each_minute() {
     assert!(session.timer(&Timer::Counts).is_some());
 }
 
+/// Of an answer with the counts of a suite of its own, the shell of that suite takes its own and the theme's its own.
+#[test]
+fn the_counts_of_an_answer_are_those_of_the_shells_suite() {
+    let answer = serde_json::json!({ "counts": { "today": 4 }, "suites": { "home": { "today": 1 } } });
+    assert_eq!(moqui_tui::counts_for(&answer, "")["today"], 4);
+    assert_eq!(moqui_tui::counts_for(&answer, "home")["today"], 1);
+    assert!(moqui_tui::counts_for(&answer, "other").is_empty());
+}
+
 #[test]
 fn the_tray_shows_its_tabs_and_left_and_right_go_between_them() {
     let (mut session, link) = started();

@@ -53,6 +53,7 @@ fn the_page_cannot_send_credentials_cookies_or_an_origin() {
         ("X-Moqui-Page-Trace", "t1"),
         ("X-Moqui-Page-Path", "/apps/People/Time"),
         ("X-Moqui-Page-Parameters", "organizationPartyId=ORG_A"),
+        ("X-Moqui-Suite", "home"),
         ("X-Moqui-Tab", "t1;;page;1"),
         ("X-Moqui-Watch-Check", "1"),
         ("X-Moqui-Assist-Act", "1"),
@@ -75,6 +76,7 @@ fn the_page_cannot_send_credentials_cookies_or_an_origin() {
             "X-Moqui-Page-Trace",
             "X-Moqui-Page-Path",
             "X-Moqui-Page-Parameters",
+            "X-Moqui-Suite",
             "X-Moqui-Tab",
             "X-Moqui-Watch-Check",
             "X-Moqui-Assist-Act"

@@ -37,7 +37,7 @@ const TIMEOUT_MINUTES: u64 = 10;
 
 /// Request headers the page may send on; others are dropped. The `x-moqui-` ones are those the client sends; the edge
 /// link's (`x-moqui-edge-*`, `x-moqui-tunnel`) are not among them.
-const REQUEST_HEADERS: [&str; 19] = [
+const REQUEST_HEADERS: [&str; 20] = [
     "accept",
     "accept-language",
     "content-type",
@@ -51,6 +51,8 @@ const REQUEST_HEADERS: [&str; 19] = [
     "x-moqui-page-path",
     // what the page was opened for, such as one household of several (docs/ui/Qvt-Client.md, "Page parameters")
     "x-moqui-page-parameters",
+    // the suite of apps it is of ("Suites" there), which only chooses among what the account may open
+    "x-moqui-suite",
     "x-moqui-qvt",
     "x-moqui-preferences",
     "x-moqui-preview",
