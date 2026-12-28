@@ -1649,7 +1649,11 @@ function leave(p) {
   // the leg named (one of the user's, as two are while a move to another device goes on), else their newest
   const leg = answeredLegOfMine(session, me, p.callLegId || null)
   if (!leg) {
-    if (p.callLegId) return refuse('notFound', 'Call not found')
+    // one of theirs that has left already: the page says it on its socket and by a request
+    const gone = p.callLegId ? one(LEG, { callLegId: p.callLegId }) : null
+    if (p.callLegId && !(gone?.callSessionId === session.callSessionId && one(PARTICIPANT, { callParticipantId: gone.callParticipantId })?.userId === me)) {
+      return refuse('notFound', 'Call not found')
+    }
     return { call: view(session, me), repeated: true }
   }
   // left for a page that was lost, by the generation of its connection: a page that joined the leg since stays in the call

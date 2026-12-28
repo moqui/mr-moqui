@@ -613,6 +613,8 @@ feature("a call answered in one tab rings no more in the others, which may join;
         age(LEG, {callLegId: joined.callLegId}, "answeredDate", 40000)
         const left = as(B, "leave#Call", {callSessionId: id, callLegId: first.callLegId})
         const stillIn = inCall(B)
+        const leftAgain = as(B, "leave#Call", {callSessionId: id, callLegId: first.callLegId})
+        const notTheirs = as(B, "leave#Call", {callSessionId: id, callLegId: second.callLegId})
         // back on the direct path it does not go: the call stays where its media is
         const after = as(A, "get#Call", {callSessionId: id}).call
         const last = as(B, "leave#Call", {callSessionId: id, callLegId: joined.callLegId})
@@ -625,15 +627,16 @@ feature("a call answered in one tab rings no more in the others, which may join;
         const b = as(A, "get#Call", {callSessionId: groupId}).call.participants.find(p => p.userId == B)
         const again = as(B, "join#Call", {callSessionId: groupId, tab: TABS[1]})
         as(A, "end#Call", {callSessionId: groupId})
-        return {callerLeft, first, late, direct, joined, two, left, stillIn, after, last, time, removed, b, again, gone: inCall(B)}
+        return {callerLeft, first, late, direct, joined, two, left, stillIn, leftAgain, notTheirs, after, last, time, removed, b, again, gone: inCall(B)}
     },
-    then({callerLeft, first, late, direct, joined, two, left, stillIn, after, last, time, removed, b, again, gone}) {
+    then({callerLeft, first, late, direct, joined, two, left, stillIn, leftAgain, notTheirs, after, last, time, removed, b, again, gone}) {
         callerLeft.call.status == "ringing"
         first.call.status == "active"
         late.reasonCode == "answeredElsewhere" && !late.callLegId
         joined.callLegId != first.callLegId
         !two.directPath && !after.directPath
         left.call.status == "active" && stillIn == "Y"
+        leftAgain.repeated == true && leftAgain.errors == "" && notTheirs.reasonCode == "notFound"
         last.call.status == "ended" && gone == "N"
         time >= 60 && time < 70
         removed.errors == ""
