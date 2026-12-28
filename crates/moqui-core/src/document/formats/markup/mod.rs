@@ -24,12 +24,17 @@ use base64::Engine as _;
 use moqui_lib::html_md::{self, Options, Pick, Target};
 use pulldown_cmark::{Event, Parser};
 
-use super::super::Result;
+use super::super::{Document, Result};
+use super::archive::{part, Package};
 use crate::resource::blob::blob_id;
 use crate::service::model_image;
 
+mod blocks;
+pub(in crate::document) mod docx;
+mod docx_styles;
 pub(in crate::document) mod epub;
 pub(in crate::document) mod markdown;
+mod ooxml;
 
 /// The most bytes of Markdown of one page.
 pub(in crate::document) const PAGE: usize = 1024 * 1024;
@@ -58,6 +63,15 @@ pub(in crate::document) const LINKS_AS_WORDS: &str = "linksAsWords";
 pub(in crate::document) const PARTS_UNREAD: &str = "partsUnread";
 pub(in crate::document) const CHARACTERS: &str = "characters";
 pub(in crate::document) const ARTICLE: &str = "article";
+pub(in crate::document) const HEADERS: &str = "headers";
+pub(in crate::document) const COMMENTS: &str = "comments";
+pub(in crate::document) const DELETED: &str = "deleted";
+pub(in crate::document) const HIDDEN: &str = "hidden";
+pub(in crate::document) const OBJECTS: &str = "objects";
+pub(in crate::document) const EQUATIONS: &str = "equations";
+pub(in crate::document) const NUMBERING: &str = "numbering";
+pub(in crate::document) const HEADING_NUMBERS: &str = "headingNumbers";
+pub(in crate::document) const SYMBOLS: &str = "symbols";
 
 pub(in crate::document) type Notes = BTreeMap<&'static str, usize>;
 
@@ -81,7 +95,7 @@ pub(in crate::document) struct Picture {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::document) struct Converted {
-    /// `html`, `md`, `txt`, `epub`.
+    /// `html`, `md`, `txt`, `epub`, `docx`.
     pub format: String,
     /// Empty when the file gives it none.
     pub title: String,
@@ -202,6 +216,47 @@ impl Kept {
             bytes,
         });
         Some(address)
+    }
+}
+
+/// The pictures of a package's parts, each read once.
+struct PartPictures<'a, 'z> {
+    zip: &'a RefCell<Package<'z>>,
+    kept: &'a RefCell<Kept>,
+    doc: &'a Document,
+    known: RefCell<HashMap<String, Option<String>>>,
+}
+
+impl<'a, 'z> PartPictures<'a, 'z> {
+    fn new(zip: &'a RefCell<Package<'z>>, kept: &'a RefCell<Kept>, doc: &'a Document) -> Self {
+        Self {
+            zip,
+            kept,
+            doc,
+            known: RefCell::default(),
+        }
+    }
+
+    /// Keep the picture that is the part `at`: its address in the page.
+    fn keep(&self, at: &str) -> Option<String> {
+        if let Some(known) = self.known.borrow().get(at) {
+            return known.clone();
+        }
+        let read = part(&mut self.zip.borrow_mut(), at, self.doc);
+        let mut kept = self.kept.borrow_mut();
+        let address = match read {
+            Ok(bytes) => kept.add(at.rsplit('/').next().unwrap_or_default(), bytes),
+            Err(reason) => {
+                kept.note(if reason == "limit" {
+                    PICTURES_BEYOND
+                } else {
+                    PICTURES_MISSING
+                });
+                None
+            }
+        };
+        self.known.borrow_mut().insert(at.to_string(), address.clone());
+        address
     }
 }
 
@@ -387,7 +442,12 @@ fn html_title(html: &str) -> String {
         let end = start + lower[start..].find("</title")?;
         Some(&html[start..end])
     };
-    let words: String = words().unwrap_or_default().chars().take(1_000).collect();
+    words_of(words().unwrap_or_default())
+}
+
+/// The words of a small part of HTML, as a title.
+fn words_of(html: &str) -> String {
+    let words: String = html.chars().take(1_000).collect();
     let read = crate::screen::html_text::html_text(&words);
     one_line(
         &read

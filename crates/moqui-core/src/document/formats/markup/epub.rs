@@ -22,8 +22,8 @@ use moqui_lib::html_md::Pick;
 use super::super::archive::{self, part, safe, Package};
 use super::super::office::{is_protected, resolve, walk, Dialect, Item};
 use super::super::MEMBERS;
-use super::{decoded, leading_heading, one_line, page, Converted, Kept, Section};
-use super::{ALL_PAGES, PAGE, PARTS_UNREAD, PICTURES_BEYOND, PICTURES_MISSING};
+use super::{decoded, leading_heading, one_line, page, Converted, Kept, PartPictures, Section};
+use super::{ALL_PAGES, PAGE, PARTS_UNREAD, PICTURES_MISSING};
 use crate::document::{Document, Result};
 
 /// What a book's package file names.
@@ -192,7 +192,7 @@ pub(in crate::document) fn read(bytes: &[u8], split: bool, doc: &mut Document) -
     let titles = book.titles(&mut zip, doc)?;
     let zip = RefCell::new(zip);
     let kept = RefCell::new(Kept::default());
-    let pictures: RefCell<HashMap<String, Option<String>>> = RefCell::default();
+    let pictures = PartPictures::new(&zip, &kept, doc);
     let mut seen = HashSet::new();
     let mut sections: Vec<Section> = Vec::new();
     for path in book.chapters {
@@ -218,24 +218,7 @@ pub(in crate::document) fn read(bytes: &[u8], split: bool, doc: &mut Document) -
                 kept.borrow_mut().note(PICTURES_MISSING);
                 return None;
             };
-            if let Some(known) = pictures.borrow().get(&at) {
-                return known.clone();
-            }
-            let read = part(&mut zip.borrow_mut(), &at, doc);
-            let mut kept = kept.borrow_mut();
-            let address = match read {
-                Ok(bytes) => kept.add(at.rsplit('/').next().unwrap_or_default(), bytes),
-                Err(reason) => {
-                    kept.note(if reason == "limit" {
-                        PICTURES_BEYOND
-                    } else {
-                        PICTURES_MISSING
-                    });
-                    None
-                }
-            };
-            pictures.borrow_mut().insert(at, address.clone());
-            address
+            pictures.keep(&at)
         };
         let mut section = page(&html, Pick::All, &kept, &near)?;
         // a picture that no time was left for is not one the book lacks

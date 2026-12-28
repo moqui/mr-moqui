@@ -41,7 +41,7 @@ type Map = BTreeMap<String, Value>;
 pub(crate) const APART: &str = "document-markdown";
 
 /// What is told of each note, with `${count}`.
-const NOTES: [(&str, &str); 8] = [
+const NOTES: [(&str, &str); 17] = [
     (
         markup::PICTURES_MISSING,
         "Pictures left out, as they are not in the file: ${count}",
@@ -71,6 +71,27 @@ const NOTES: [(&str, &str); 8] = [
         "Some characters may be wrong, as the file does not say how it is written",
     ),
     (markup::ARTICLE, "Only the main article of the web page is kept"),
+    (
+        markup::OBJECTS,
+        "Charts, diagrams and embedded objects left out: ${count}",
+    ),
+    (
+        markup::EQUATIONS,
+        "Equations kept as plain text, to be checked: ${count}",
+    ),
+    (
+        markup::NUMBERING,
+        "Lists that have plain numbers here, not their own such as 1.1 or (a): ${count}",
+    ),
+    (markup::HEADING_NUMBERS, "Headings kept without their numbers: ${count}"),
+    (markup::SYMBOLS, "Signs of a symbol font left out: ${count}"),
+    (markup::HEADERS, "Headers and footers are left out"),
+    (markup::COMMENTS, "Comments left out: ${count}"),
+    (
+        markup::DELETED,
+        "Text deleted in tracked changes is left out, and text added in them is kept",
+    ),
+    (markup::HIDDEN, "Hidden text is left out"),
 ];
 const NO_TEXT: &str = "No text was found in the file";
 /// The title of what is in a book before its first chapter.
@@ -248,6 +269,7 @@ fn kind_of(name: &str, mime: &str, bytes: &[u8]) -> Result<&'static str> {
         // a text whose name has no end is a log to the readers
         "txt" | "log" => "txt",
         "epub" => "epub",
+        "docx" => "docx",
         _ => return Err("unsupportedFormat"),
     })
 }
@@ -273,6 +295,7 @@ fn convert_here(kind: &str, mime: &str, bytes: &[u8], split: bool, doc: &mut Doc
         "md" => markup::markdown::read(bytes, mime, doc),
         "txt" => markup::text(bytes, mime),
         "epub" => markup::epub::read(bytes, split, doc),
+        "docx" => markup::docx::read(bytes, doc),
         _ => Err("unsupportedFormat"),
     }
 }

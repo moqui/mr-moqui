@@ -22,6 +22,9 @@ use super::markup::PAGE;
 use super::markup::{ALL_PICTURES, PICTURE, PICTURES};
 use super::*;
 
+#[path = "office_convert_tests.rs"]
+mod office;
+
 const TIME: Duration = Duration::from_secs(60);
 
 fn made(name: &str, bytes: &[u8]) -> Result<Converted> {

@@ -144,7 +144,7 @@ fn tags(data: &[u8], dialect: Dialect, doc: &Document, mut visit: impl FnMut(&st
     })
 }
 
-/// Read a part whose tags are few, as a manifest or a book's contents.
+/// Read a part item by item. Each tag's attributes are read, wanted or not.
 pub(super) fn walk(data: &[u8], dialect: Dialect, doc: &Document, mut visit: impl FnMut(Item<'_>) -> Result) -> Result {
     let mut reader = xml(data)?;
     let mut depth = 0usize;
@@ -202,32 +202,84 @@ pub(super) fn resolve(base: &str, path: &str) -> Result<String> {
     Ok(name)
 }
 
-fn relationships(zip: &mut Package<'_>, source: &str, kind: &str, doc: &Document) -> Result<HashMap<String, String>> {
-    let name = source
+/// What a part names as its own by an id.
+pub(super) struct Relation {
+    pub id: String,
+    /// The last word of its type, as `image`.
+    pub kind: String,
+    /// As it is written: see [`Relation::part`].
+    pub target: String,
+    pub external: bool,
+}
+
+impl Relation {
+    /// The part it leads to from the part `source`.
+    pub fn part(&self, source: &str) -> Result<String> {
+        if self.external {
+            return Err("malformed");
+        }
+        resolve(source, &self.target)
+    }
+}
+
+/// All that the part `source` names, in file order; with an empty name what the package itself does.
+pub(super) fn relations(zip: &mut Package<'_>, source: &str, doc: &Document) -> Result<Vec<Relation>> {
+    let (dir, file) = source
         .rsplit_once('/')
-        .map(|(dir, file)| format!("{dir}/_rels/{file}.rels"))
-        .ok_or("malformed")?;
-    let mut rels = HashMap::new();
+        .map_or((String::new(), source), |(dir, file)| (format!("{dir}/"), file));
+    let name = format!("{dir}_rels/{file}.rels");
+    let mut found = Vec::new();
     if zip.index_for_name(&name).is_none() {
-        return Ok(rels);
+        return Ok(found);
     }
     tags(&part(zip, &name, doc)?, Dialect::Office, doc, |tag, a| {
-        if tag == "Relationship"
-            && a.get("Type").is_some_and(|v| v.rsplit('/').next() == Some(kind))
-            && !a.get("TargetMode").is_some_and(|v| v.eq_ignore_ascii_case("external"))
-        {
-            let id = a.get("Id").ok_or("malformed")?;
-            let path = resolve(source, a.get("Target").ok_or("malformed")?)?;
-            if rels.insert(id.clone(), path).is_some() {
-                return Err("malformed");
-            }
+        if tag != "Relationship" {
+            return Ok(());
+        }
+        if let (Some(id), Some(kind), Some(target)) = (a.get("Id"), a.get("Type"), a.get("Target")) {
+            found.push(Relation {
+                id: id.clone(),
+                kind: kind.rsplit('/').next().unwrap_or_default().to_string(),
+                target: target.clone(),
+                external: a
+                    .get("TargetMode")
+                    .is_some_and(|mode| mode.eq_ignore_ascii_case("external")),
+            });
+        }
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+fn relationships(zip: &mut Package<'_>, source: &str, kind: &str, doc: &Document) -> Result<HashMap<String, String>> {
+    let mut rels = HashMap::new();
+    for relation in relations(zip, source, doc)? {
+        if relation.kind != kind || relation.external {
+            continue;
+        }
+        let path = relation.part(source)?;
+        if rels.insert(relation.id, path).is_some() {
+            return Err("malformed");
         }
         if rels.len() > super::MEMBERS {
             return Err("limit");
         }
-        Ok(())
-    })?;
+    }
     Ok(rels)
+}
+
+/// The part an Office file begins with, which the package names; `usual` where it does not.
+pub(super) fn main_part(zip: &mut Package<'_>, usual: &str, doc: &Document) -> Result<String> {
+    let found = match relations(zip, "", doc) {
+        Err("malformed") => Vec::new(),
+        found => found?,
+    };
+    let named = found
+        .iter()
+        .find(|relation| relation.kind == "officeDocument")
+        .and_then(|relation| relation.part("").ok())
+        .filter(|name| zip.index_for_name(name).is_some());
+    Ok(named.unwrap_or_else(|| usual.to_string()))
 }
 
 /// Whether a book's list of encrypted parts names more than fonts: the EPUB container format and Adobe's tools each have
@@ -258,10 +310,10 @@ fn ordered(zip: &mut Package<'_>, epub: bool, doc: &mut Document) -> Result<Vec<
     if epub {
         return Ok(super::markup::epub::Book::of(zip, doc)?.chapters);
     }
-    let file = "ppt/presentation.xml";
-    let paths = relationships(zip, file, "slide", doc)?;
+    let file = main_part(zip, "ppt/presentation.xml", doc)?;
+    let paths = relationships(zip, &file, "slide", doc)?;
     let mut refs = Vec::new();
-    tags(&part(zip, file, doc)?, Dialect::Office, doc, |tag, a| {
+    tags(&part(zip, &file, doc)?, Dialect::Office, doc, |tag, a| {
         if tag == "sldId" {
             refs.push(a.get("r:id").cloned().ok_or("malformed")?);
         }
@@ -281,9 +333,9 @@ pub(super) fn read(ext: &str, data: &[u8], range: &Value, doc: &mut Document) ->
     let mut stream = Text::new(ext, range);
     if matches!(ext, "docx" | "odt" | "odp") {
         let name = if ext == "docx" {
-            "word/document.xml"
+            main_part(&mut zip, "word/document.xml", doc)?
         } else {
-            "content.xml"
+            "content.xml".to_string()
         };
         if ext != "docx" && zip.index_for_name("META-INF/manifest.xml").is_some() {
             let manifest = part(&mut zip, "META-INF/manifest.xml", doc)?;
@@ -295,7 +347,7 @@ pub(super) fn read(ext: &str, data: &[u8], range: &Value, doc: &mut Document) ->
                 }
             })?;
         }
-        stream.emit(&part(&mut zip, name, doc)?, doc)?;
+        stream.emit(&part(&mut zip, &name, doc)?, doc)?;
         if doc.info && ext != "odp" {
             doc.outline
                 .insert(0, json!({"paragraphs":stream.paragraph,"tables":stream.table}));
