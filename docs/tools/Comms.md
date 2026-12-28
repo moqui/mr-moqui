@@ -810,6 +810,9 @@ The design record is [Comms-Whiteboard](../../plans/archive/Comms-Whiteboard.md)
 
 An app adds to BasicComms through four seams. None needs a copy of a BasicComms screen.
 
+A screen that shows a call in its own way uses `moqui.call`
+([Qvt-Client, Calls on a page of your own](../ui/Qvt-Client.md#calls-on-a-page-of-your-own)).
+
 **Mount the screens.** List them under the app's root:
 
 ```xml

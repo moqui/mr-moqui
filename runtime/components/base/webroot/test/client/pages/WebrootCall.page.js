@@ -1345,3 +1345,304 @@ test("a camera or microphone that opens once its call is over goes off", async (
         state.stage = { kind: null, callLegId: null, requests: [] };
     }
 });
+
+// The hooks a page takes part in a call by in its own way (docs/ui/Qvt-Client.md, "Calls on a page of your own").
+// A media server's stand-in: the other end of this page's connection, which answers its join and its offers.
+const mediaServer = () => {
+    const other = new RTCPeerConnection();
+    const server = { frames: [], heard: [], close: () => other.close() };
+    const answer = async (frame, rtc) => {
+        await other.setRemoteDescription({ type: "offer", sdp: frame.sdp });
+        await other.setLocalDescription(await other.createAnswer());
+        call.onFrame({ rtc, callSessionId: frame.callSessionId, callLegId: frame.callLegId, id: frame.id, generation: 1, sdp: other.localDescription.sdp });
+    };
+    other.ontrack = (event) => server.heard.push(event.track.kind);
+    server.take = (frame) => {
+        server.frames.push(frame);
+        if (frame.rtc === "join") answer(frame, "joined");
+        if (frame.rtc === "offer") answer(frame, "answer");
+    };
+    server.of = (rtc) => server.frames.filter((frame) => frame.rtc === rtc);
+    return server;
+};
+const until = async (what, ready) => {
+    for (let i = 0; i < 300; i++) {
+        if (ready()) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error("waited for " + what);
+};
+
+test("a call joined to listen through a screen's own transitions asks for no device and misses none, and for the microphone when it is turned on", async () => {
+    reset();
+    const media = navigator.mediaDevices, prior = { ask: media.getUserMedia, request: moqui.request, send: call.send, notify: moqui.notifyMessages };
+    const server = mediaServer(), urls = [], asked = [];
+    const sound = new AudioContext();
+    let allowed = false;
+    media.getUserMedia = async (wanted) => {
+        asked.push(JSON.stringify(wanted));
+        if (!allowed) throw new DOMException("no", "NotAllowedError");
+        return sound.createMediaStreamDestination().stream;
+    };
+    const known = view("Q1", { kind: "group" });
+    moqui.request = async (url) => { urls.push(url); return { json: url.endsWith("/callState") ? { call: known } : {} }; };
+    call.send = server.take;
+    try {
+        await call.join("Q1", "L1", { through: "/apps/hall/R1/", listenOnly: true });
+        await until("the join's answer", () => server.of("mute").length);
+        assert.deepEqual(asked, [], "no device is asked for");
+        assert.equal(state.error, "", "and none is missed");
+        assert.equal(state.muted, true);
+        assert.deepEqual(server.of("mute").map((f) => f.audioMuted), [true], "the others are told that the microphone is off");
+        assert.deepEqual(urls, ["/apps/hall/R1/callState", "/apps/hall/R1/iceServers"]);
+
+        // what is no press of the user's opens no microphone: the phone's own mute state, the talk key
+        call.setHostMute(false);
+        state.settings.pushToTalk = true;
+        const space = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+        document.body.dispatchEvent(space);
+        assert.equal(space.defaultPrevented, false, "Space is the page's while there is no microphone");
+        state.settings.pushToTalk = false;
+        assert.deepEqual(asked, []);
+        // refused by the user: said, and the call goes on as it was
+        assert.equal(await call.addAudio(), false);
+        assert.ok(state.error);
+        assert.equal(state.listenOnly, true);
+        // the call's own microphone button; pressed twice it asks once
+        allowed = true;
+        asked.length = 0;
+        call.toggleMute();
+        assert.equal(await call.addAudio(), true);
+        await until("the microphone at the media server", () => server.heard.length);
+        assert.deepEqual(asked, ['{"audio":true}'], "the microphone alone, once");
+        assert.deepEqual([state.muted, state.listenOnly, state.error], [false, false, ""]);
+        assert.equal(server.of("publish").pop().source, "microphone");
+        assert.equal(server.of("mute").pop().audioMuted, false);
+        call.toggleMute();
+        assert.equal(state.muted, true, "from here it is muted as any");
+
+        // the leave goes the same way, and once it ended nothing does
+        await call.leave();
+        assert.equal(urls.pop(), "/apps/hall/R1/leaveCall");
+        await call.request("callState", { callSessionId: "Q2" }, "GET");
+        assert.equal(urls.pop(), call.base() + "/callState", "another call goes as ever");
+        call.remember(view("Q1", { status: "ended" }));
+        await call.request("callState", { callSessionId: "Q1" }, "GET");
+        assert.equal(urls.pop(), call.base() + "/callState");
+        // a join to listen that is put on hold comes back so
+        Object.assign(state, { current: "Q3", legId: "L1", listenOnly: true, calls: { Q3: view("Q3") } });
+        assert.equal((await call.hold()).listenOnly, true);
+    } finally {
+        call.hangUp("ended");
+        server.close();
+        sound.close();
+        media.getUserMedia = prior.ask;
+        Object.assign(moqui, { request: prior.request, notifyMessages: prior.notify });
+        call.send = prior.send;
+        call.paths = {};
+        reset();
+    }
+});
+
+// The requests carry the session's token
+test("a call goes through no address of another server", async () => {
+    reset();
+    const request = moqui.request, urls = [];
+    moqui.request = async (url) => { urls.push(url); return { json: {} }; };
+    try {
+        for (const through of ["https://evil.example/apps", "//evil.example/apps", "/\\evil.example", "javascript:alert(1)", "apps/hall", "/apps/hall?x=1"]) {
+            assert.throws(() => call.join("Q1", "L1", { through, listenOnly: true }), /not a path of this server/);
+            assert.throws(() => call.watchRooms(["R1"], { through }), /not a path of this server/);
+        }
+        assert.equal(state.current, null);
+        assert.deepEqual(urls, []);
+    } finally {
+        moqui.request = request;
+        reset();
+    }
+});
+
+test("each person is heard as loud as the page says, on their next device too, for the call's length; an iPhone by a gain", () => {
+    reset();
+    const Ctx = window.AudioContext, made = [];
+    window.AudioContext = function () {
+        const node = (more) => Object.assign({ connect: (to) => to, disconnect() { this.gone = true; } }, more);
+        Object.assign(this, { state: "suspended", currentTime: 0, listeners: [], close() {}, resume: () => Promise.resolve(),
+            createMediaStreamSource: () => node({}), addEventListener(type, fn) { this.listeners.push(fn); },
+            createGain: () => { this.gain = node({ gain: { value: 1, setTargetAtTime(value) { this.value = value; } } }); return this.gain; } });
+        made.push(this);
+    };
+    const audio = moqui.qvtComponents["m-call-audio"];
+    const heard = (stream) => audio.computed.volume.call({ stream });
+    try {
+        Object.assign(state, { current: "V1", legId: "L1", phase: "connected", calls: { V1: view("V1") } });
+        call.remote("L2").stream = stream("audio");
+        call.remote("L2").screen = stream("video", "audio");
+        assert.equal(heard(state.remotes.L2.stream), 1, "in full until the page says otherwise");
+        call.setVolume("L2", 0.4);
+        assert.deepEqual([heard(state.remotes.L2.stream), heard(state.remotes.L2.screen)], [0.4, 0.4], "their voice and what they share");
+        // Bob moves the call to his phone: the same person
+        state.calls.V1.participants[1].legs.push({ callLegId: "L9", status: "answered" });
+        call.remote("L9").stream = stream("audio");
+        assert.equal(heard(state.remotes.L9.stream), 0.4);
+        call.setVolume("L9", 7);
+        assert.deepEqual([call.volumeOf("L2"), call.volumeOf("L9")], [1, 1]);
+        call.setVolume("L9", "loud");
+        assert.equal(call.volumeOf("L9"), 1, "no number, no change");
+
+        const el = document.createElement("audio"), voice = state.remotes.L2.stream;
+        call.volumeTaken = null;
+        call.hear(el, voice, 0.4);
+        assert.equal(Math.round(el.volume * 100), 40);
+        assert.equal(made.length, 0, "no audio graph where the element takes its volume");
+        call.volumeTaken = false;
+        call.hear(el, voice, 0.4);
+        assert.equal(made[0].gain.gain.value, 0.4);
+        assert.equal(el.muted, false, "heard as it is until the page may sound by itself");
+        made[0].state = "running";
+        made[0].listeners.forEach((fn) => fn());
+        assert.equal(el.muted, true, "then through the gain alone");
+        call.hear(el, voice, 0.7);
+        assert.equal(made[0].gain.gain.value, 0.7);
+        call.hear(el, voice, 0);
+        assert.deepEqual([el.muted, made[0].gain.gone], [true, true]);
+        call.hear(el, voice, 1);
+        assert.equal(el.muted, false);
+
+        call.setVolume("L2", 0.2);
+        call.hangUp("held");
+        assert.equal(state.volumes.L2, 0.2, "kept on hold");
+        call.hangUp("left");
+        assert.deepEqual(Object.keys(state.volumes), [], "and gone with the call");
+    } finally {
+        window.AudioContext = Ctx;
+        call.volumeTaken = null;
+        reset();
+    }
+});
+
+test("what is received of each person is the most that any part of the page wishes for; without a wish it is as ever", async () => {
+    reset();
+    const send = call.send, wait = call.LOWER_WAIT_MS;
+    let sent = {};
+    call.send = (frame) => { if (frame.rtc === "subscribe") sent[frame.publisher] = frame.layer; };
+    const took = () => { const out = sent; sent = {}; return out; };
+    call.LOWER_WAIT_MS = 30;
+    const wall = call.wish("wall"), seats = call.wish("seats");
+    try {
+        Object.assign(state, { current: "W1", legId: "L1", phase: "connected", speaker: "L2", calls: { W1: view("W1") } });
+        ["L2", "L3", "L4"].forEach((leg) => call.remote(leg));
+        Object.assign(call, { sentLayers: {}, offScreen: true, windowAway: false });
+        call.chooseLayers();
+        assert.deepEqual(took(), { L2: "mid", L3: "none", L4: "none" }, "the call's own window alone");
+        seats.set({ L2: { camera: "low" }, L3: { camera: "low" } });
+        assert.deepEqual(took(), { L3: "low" }, "the window's larger picture of L2 stays");
+        wall.set({ L3: { camera: "medium" }, L4: { screen: true } });
+        assert.deepEqual(took(), { L3: "mid", L4: "high" });
+        // less is asked for once it stays less
+        wall.set({});
+        assert.deepEqual(took(), {});
+        wall.set({ L4: { screen: true } });
+        await until("less", () => sent.L3);
+        assert.deepEqual(took(), { L3: "low" });
+        // the call's window put away shows nobody
+        call.setWindowAway(true);
+        await until("the window's picture gone", () => sent.L2);
+        assert.deepEqual(took(), { L2: "low" });
+        wall.end();
+        wall.set({ L2: { camera: "high" } });
+        await until("the wall gone", () => sent.L4);
+        assert.deepEqual(took(), { L4: "none" }, "an ended wish asks for nothing more");
+        seats.end();
+        assert.deepEqual(took(), { L2: "mid", L3: "none" }, "as ever");
+    } finally {
+        wall.end();
+        seats.end();
+        call.hangUp("left");
+        Object.assign(call, { send, LOWER_WAIT_MS: wait, offScreen: false, windowAway: false });
+        reset();
+    }
+});
+
+test("the calls of watched rooms: asked for once, kept by the pushes, and gone for a room the user is taken out of", async () => {
+    reset();
+    const request = moqui.request, asked = [];
+    let answer = [], hold = null;
+    moqui.request = async (url, options) => {
+        asked.push(url + " " + options.params.chatRoomIdList);
+        const json = { roomCallList: answer };
+        if (hold) await hold;
+        return { json };
+    };
+    const push = (message) => call.receive({ message: JSON.stringify(message) });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+    try {
+        answer = [{ chatRoomId: "R1", callSessionId: "C1", inCount: 2 }, { chatRoomId: "R2", callSessionId: null, inCount: 0 }];
+        const end = call.watchRooms(["R1", "R2"], { through: "/apps/hall" }), endToo = call.watchRooms(["R1", "R3"], { through: "/apps/hall" });
+        await settle();
+        assert.deepEqual(asked, ["/apps/hall/roomCalls R1,R2,R3"], "one request, each room once");
+        assert.deepEqual(state.roomCalls, { R1: { callSessionId: "C1", inCount: 2 }, R2: { callSessionId: null, inCount: 0 } }, "R3 is not told of");
+        push({ type: "roomCall", chatRoomId: "R1", callSessionId: "C1", inCount: 3 });
+        push({ type: "roomCall", chatRoomId: "R7", callSessionId: "C7", inCount: 1 });
+        assert.deepEqual([state.roomCalls.R1.inCount, state.roomCalls.R7], [3, undefined]);
+        // an answer that was on its way as a push came is older than the push
+        let go;
+        hold = new Promise((resolve) => (go = resolve));
+        push({ kind: "room", action: "changed", chatRoomId: "R1" });
+        await settle();
+        push({ type: "roomCall", chatRoomId: "R1", callSessionId: null, inCount: 0 });
+        go();
+        await settle();
+        assert.deepEqual(state.roomCalls.R1, { callSessionId: null, inCount: 0 });
+        // taken out of the room: gone at once, and asked again
+        hold = null;
+        answer = [];
+        push({ kind: "room", action: "left", chatRoomId: "R2" });
+        assert.equal(state.roomCalls.R2, undefined);
+        await settle();
+        assert.equal(asked.pop(), "/apps/hall/roomCalls R2");
+        end();
+        end();
+        assert.ok(state.roomCalls.R1, "another part of the page still watches it");
+        endToo();
+        push({ type: "roomCall", chatRoomId: "R1", callSessionId: "C2", inCount: 1 });
+        assert.deepEqual(state.roomCalls, {});
+        asked.length = 0;
+        call.watchRooms(Array.from({ length: 150 }, (_, i) => "N" + i))();
+        await settle();
+        assert.deepEqual(asked, [], "ended before it was asked");
+        const endMany = call.watchRooms(Array.from({ length: 150 }, (_, i) => "N" + i));
+        await settle();
+        assert.deepEqual(asked.map((one) => one.split(",").length), [100, 50]);
+        endMany();
+    } finally {
+        moqui.request = request;
+        call.roomWatches.clear();
+        state.roomCalls = {};
+        reset();
+    }
+});
+
+test("raised hands have the media server's order, this page's own too", () => {
+    reset();
+    const send = call.send, pc = call.pc;
+    call.send = () => {};
+    call.pc = {};
+    const hand = (from, raised, handOrder) => call.handleFrame({ rtc: "hand", callSessionId: "H1", from, callLegId: from, raised, handOrder });
+    try {
+        Object.assign(state, { current: "H1", legId: "L1", hand: false });
+        call.toggleHand();
+        hand("L2", true, 1);
+        hand("L1", true, 2);
+        assert.deepEqual([state.hand, state.handOrder, state.remotes.L2.handOrder], [true, 2, 1]);
+        hand("L2", false);
+        hand("L1", true, 1);
+        assert.deepEqual([state.handOrder, state.remotes.L2.hand, state.remotes.L2.handOrder], [1, false, 0]);
+        call.handleFrame({ rtc: "mute", callSessionId: "H1", from: "L1", audioMuted: true });
+        assert.deepEqual(Object.keys(state.remotes), ["L2"], "this page is not one of the others");
+    } finally {
+        Object.assign(call, { send, pc });
+        Object.assign(state, { hand: false, handOrder: 0 });
+        reset();
+    }
+});

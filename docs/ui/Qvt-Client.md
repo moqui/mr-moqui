@@ -2192,6 +2192,36 @@ in the shell (`openInShell`).
 no `unsafe-eval`. It loads after `WebrootCall.js` on `/qapps`, the guest page (`PublicShell.xml`) and the shell, and a
 golden test keeps it current (`UPDATE_GOLDEN=1 cargo test -p moqui-core --lib call_components_are_precompiled`).
 
+## Calls on a page of your own
+
+`moqui.call` (`WebrootCall.js`) is the page's one call: its `state` (Vue reactive) and the functions the Comms app's call
+page, the side panel, the ring bar and the call's window are drawn from. The shell's `m-call-dock` plays everyone's
+audio on every `/qapps` screen. A screen that shows a call in its own way, or lets people into one without the Comms
+app, uses these:
+
+| Member | What it does |
+|---|---|
+| `join(callSessionId, callLegId, {through, listenOnly, video, stream})` | Connects this page. `through` is the base path of the transitions that every request about this call takes until it ends (`"/apps/<app>/<screen>"`; the default is the Comms app's `Calls`), so that the screen's own access applies; a path of this server only, anything else throws. `listenOnly` asks for no device and shows no error for having none. `stream` is one already open (a preview's) |
+| `startCall(params, options)`, `joinCall(id, options)`, `moveHere(id, options)` | Ask the server for the leg, then `join` with the same options. With `through`, `startCall` and `moveHere` open no call page |
+| `addAudio()` | The microphone of one who joined to listen: the browser asks now, and the track goes into the same connection. Answers false when it was refused. The call's own microphone button does the same (`toggleMute`); `addVideo()` and `toggleVideo()` do it for the camera |
+| `setVolume(legId, 0..1)`, `volumeOf(legId)` | How loud this page hears a person, for the call's length: their voice and what they share, on another device of theirs too. An iPhone keeps an element's volume at 1, so there it is a WebAudio gain |
+| `wish(name)` | What a part of the page shows of the people: `set({[legId]: {camera: "none", "low", "medium" or "high", screen: true or false}})` with all it shows, each time that changes, and `end()` |
+| `watchRooms(chatRoomIds, {through})` | Keeps `state.roomCalls[chatRoomId]`, `{callSessionId or null, inCount}`, for the rooms whose call the user may join; a room that is missing is one they may not. Answers the function that ends it |
+
+`state.listenOnly` is true until the microphone is on, and `state.muted` with it, which the others are told. Nothing but
+the user's own press opens a device: not the talk key, a headset's or Telecom's mute, nor Resume after a hold.
+`state.hand` and `state.remotes[legId].hand` are the raised hands and `handOrder` whose turn it is, from 1, the same on
+every page.
+
+What is received of each person is the greatest that any wish asks for, the call's own window among them while it is
+open; with no wish, it is what that window shows. Less is asked for once it has stayed less for a second and a half. The
+media server takes one layer a person, so a camera and a screen of one leg come together: `screen: true` is `high` for
+both.
+
+The rooms are asked for with GET `<through>/roomCalls?chatRoomIdList=a,b` (at most 100 in one, answered with
+`roomCallList` of `{chatRoomId, callSessionId, inCount}`), again when the socket opens or the user's place in a room
+changes, and kept by the push `{type: "roomCall", chatRoomId, callSessionId, inCount}` on the user's own topic.
+
 ## Collaborative editing
 
 `m-coedit` is `m-rich-text` (its toolbar, keys, links, images, tables and image upload) with the `collab` prop: the document is
