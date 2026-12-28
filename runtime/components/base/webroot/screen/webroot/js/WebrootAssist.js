@@ -115,7 +115,9 @@
             openSource: "Open source", partialDocument: "Partial view", sourceChanged: "This document changed or is no longer available.", shareTab: "Share this tab with Assist", shareTabNote: "One picture, which you see first",
             shareTabNone: "This browser cannot share a tab", remove: "Remove", attachTooMany: "At most {n} files", attachTooBig: "{name} is larger than {size}",
             attachType: "{name}: this kind of file cannot be attached", attachFailed: "{name} was not attached", uploading: "Uploading",
-            waitUploads: "Wait for the files to upload", dictate: "Dictate", stopDictation: "Stop dictation", transcribing: "Transcribing",
+            waitUploads: "Wait for the files to upload",
+            noAgentHere: "There is no general agent for you here. An agent that a page has a button for is asked from that page.",
+            dictate: "Dictate", stopDictation: "Stop dictation", transcribing: "Transcribing",
             listen: "Listen for {name}", stopListening: "Stop listening", listeningFor: "Listening for \u201c{name}\u201d", listenGoOn: "Listening: go on",
             listenHeard: "Heard something\u2026", listenSpeaking: "Speaking\u2026", listenFailed: "The microphone could not be opened to listen",
             listenNamed: "Heard \u201c{name}\u201d: go on", listenHearing: "Hearing you\u2026",
@@ -2060,7 +2062,8 @@
             if (String(text || "").trim()) assist.send(String(text), typed);
         },
         // Open Assist at an agent, for a page's own button: a new conversation with it (the current one when nothing is in it and
-        // it is that agent's already), with `text` in the composer as a suggested prompt has it, after what the user typed.
+        // it is that agent's already), with `text` in the composer as a suggested prompt has it, after what the user typed. The files of
+        // a question not sent yet stay with it.
         // `state` ({name: text}) goes with the page's state for the first turn. Sends nothing. False, with nothing changed, when
         // Assist is off or the user is not offered the agent: never another agent in its place.
         openAt(agentId, options) {
@@ -2069,8 +2072,13 @@
             const opts = options || {};
             const convo = S().convo;
             const empty = !convo.conversationId && !convo.items.length;
-            if (!empty || S().agentId !== agentId) { S().agentId = agentId; assist.newConversation(); }
-            else S().pane = "chat";
+            const files = empty ? S().attachments : [];
+            if (!empty || S().agentId !== agentId) {
+                S().agentId = agentId;
+                assist.newConversation();
+                S().attachments = files;
+            } else S().pane = "chat";
+            S().error = "";
             assist.openedAt = opts.state && typeof opts.state === "object" ? { key: S().convo.key, state: Object.assign({}, opts.state) } : null;
             if (String(opts.text || "").trim()) assist.choosePrompt({ text: String(opts.text) });
             assist.loadPrompts(true);
@@ -2275,6 +2283,13 @@
             if (!value) return Promise.resolve(null);
             const command = assist.parseCommand(value, { admin: assist.isAdmin() });
             if (command) return Promise.resolve(assist.runCommand(Object.assign(command, { typed: !!typed })));
+            // those offered to the user are opened by their name only (openAt), and none of them is picked: the server would
+            // take the default agent, which is not theirs
+            if (S().bootstrap && !S().convo.conversationId && !S().agentId) {
+                S().error = assist.labels.noAgentHere;
+                if (!S().draft) S().draft = value;
+                return Promise.resolve(null);
+            }
             const limits = assist.limits();
             if (value.length > limits.maxMessageChars) { S().error = "At most " + limits.maxMessageChars + " characters"; return Promise.resolve(null); }
             if (S().attachments.some((file) => file.status === "uploading")) { S().error = assist.labels.waitUploads; return Promise.resolve(null); }
@@ -2292,8 +2307,6 @@
             const convo = S().convo;
             S().error = "";
             convo.followHeld = false;
-            // what openAt was given is for the first turn (a retry of it too): the page may show something else by the next
-            if (convo.conversationId) assist.openedAt = null;
             const params = assist.turnParams({ text, clientMessageId, clientId: assist.clientId, conversationId: convo.conversationId,
                 contextVersion: convo.contextVersion, state: assist.currentPageState(), agentId: S().agentId, tier: S().tier, attachments: attachmentIds, documents,
                 webContext });
@@ -2305,6 +2318,8 @@
             const key = convo.key;
             return assist.call("turn", params, "POST").then((json) => {
                 if (convo.key !== key) return json;
+                // what openAt was given is for the first turn (a retry of it too): the user may be on another page by now
+                assist.openedAt = null;
                 assist.turnAnswered(convo, clientMessageId, json, assist.ctx());
                 if (assist.modes) assist.modes.turnAnswered(convo, params, json, mode);
                 if (assist.privacy) assist.privacy.turnAnswered(convo, params);

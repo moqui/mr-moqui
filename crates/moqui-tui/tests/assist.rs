@@ -1710,3 +1710,47 @@ fn a_link_opens_the_pane_at_the_agent_it_names() {
     press(&mut view, Key::F(2));
     assert_eq!(menu(&mut view), ["Assist"]);
 }
+
+/// With only agents a link opens, nobody answers a message of the pane's own: it is said, the message stays and nothing
+/// is sent. A link to one of them opens it all the same, with that message and the document chosen for it.
+#[test]
+fn with_only_linked_agents_a_message_is_kept_and_a_link_takes_it_along() {
+    let tasks = TASKS.replace("taskId=T1\"", "taskId=T1&assistAgent=helper\"");
+    let link = FakeLink::from_json(&[&tasks, EDIT]).unwrap();
+    link.answer_json(
+        "/assist/bootstrap",
+        BTreeMap::new(),
+        json!({"agents": [{"agentId": "helper", "name": "Helper", "listed": false}], "defaultAgentId": null,
+               "features": {"enabled": true}, "limits": {"maxMessageChars": 16000}}),
+    );
+    let mut view = AppView::new(ScreenModel::from_json(&tasks).unwrap(), link.clone());
+    press(&mut view, Key::F(2));
+    typed(&mut view, "/file D report.pdf");
+    press(&mut view, Key::Enter);
+    assert_eq!(view.session().assist().documents.len(), 1);
+    typed(&mut view, "What waits?");
+    press(&mut view, Key::Enter);
+    assert!(assist_calls(&link, "turn").is_empty());
+    assert_eq!(view.session().assist().composer, "What waits?");
+    assert!(
+        view.session().message().contains("no general agent"),
+        "{}",
+        view.session().message()
+    );
+    // the keys back to the screen, and its link
+    press(&mut view, Key::Escape);
+    press(&mut view, Key::Enter);
+    let assist = view.session().assist();
+    assert_eq!(
+        (assist.agent_id.as_str(), assist.composer.as_str()),
+        ("helper", "What waits?")
+    );
+    assert_eq!(
+        assist.documents.len(),
+        1,
+        "the document chosen for the message stays with it"
+    );
+    press(&mut view, Key::Enter);
+    let turns = assist_calls(&link, "turn");
+    assert_eq!((turns.len(), turns[0]["agentId"].as_str()), (1, "helper"));
+}

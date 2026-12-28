@@ -25,7 +25,7 @@ use serde_json::Value;
 use super::{encode, shell, Intent, MenuAct, MenuEntry, Overlay, Prompt, PromptThen, Session, Timer};
 use crate::assist::settings::Settings;
 use crate::assist::state::{is_ended, Effect, Follow};
-use crate::assist::{answered_error, error_text, Act, Area, Assist, Bootstrap, Card, Thread};
+use crate::assist::{answered_error, error_text, Act, Area, Assist, Bootstrap, Card, Thread, NO_AGENT};
 use crate::assist::{plan, tool, workers};
 use crate::edit::{self, Edited, Limits};
 use crate::forms;
@@ -80,8 +80,8 @@ impl Session {
     }
 
     /// Open the pane at `agent_id`, which a link to this page named: with that agent in a new conversation, or the one
-    /// shown when nothing is in it and it is that agent's. What was typed stays, and nothing is sent. An agent the user
-    /// is not offered is left alone, as is any while Assist is not available.
+    /// shown when nothing is in it and it is that agent's. What was typed stays, with the documents chosen for it, and
+    /// nothing is sent. An agent the user is not offered is left alone, as is any while Assist is not available.
     fn open_assist_at(&mut self, agent_id: String) {
         let Some(boot) = &self.assist.bootstrap else {
             self.assist.waiting_agent = Some(agent_id);
@@ -94,7 +94,13 @@ impl Session {
         let thread = &self.assist.thread;
         let is_empty = thread.conversation_id.is_empty() && thread.items.is_empty();
         if !is_empty || self.assist.agent_id != agent_id {
+            let documents = if is_empty {
+                std::mem::take(&mut self.assist.documents)
+            } else {
+                Vec::new()
+            };
             self.run_assist_act(Act::PickAgent(agent_id));
+            self.assist.documents = documents;
         }
         self.assist.open = true;
         self.assist.focused = true;
@@ -952,6 +958,12 @@ impl Session {
         if text.chars().count() > max {
             self.assist.composer = text.to_string();
             self.set_message(format!("A message holds at most {max} characters."), true);
+            return;
+        }
+        if self.assist.has_no_agent() {
+            self.assist.composer = text.to_string();
+            self.assist.cursor = text.chars().count();
+            self.set_message(NO_AGENT.to_string(), true);
             return;
         }
         let message_id = self.assist.message_id();

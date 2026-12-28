@@ -2896,9 +2896,13 @@ Sessions tab, or `vcs` `worktree`) has its file and git tools rooted in the work
   is under (other than `/apps`), else the default. One with `isListed` `N` is in it only while it is the current one.
 - **A page's button for an agent** calls `moqui.assist.openAt(agentId, {text, state})`: the drawer opens in a new
   conversation with that agent (the current one when it is empty and that agent's), `text` goes into the composer after
-  what the user typed, and `state` (`{name: text}`) is in the page state's `state` for the first turn. It sends nothing.
+  what the user typed, and `state` (`{name: text}`) is in the page state's `state` for the first turn, and no longer once
+  that is answered. The files attached to a question not sent yet stay with it. It sends nothing.
   It returns false, with nothing changed, when Assist is off or the user is not offered the agent, so the page can
   say so or leave the button out; it never opens another agent. A `page-action` opens its agent the same way.
+- **Only agents of pages.** A user may be offered agents with `isListed` `N` alone, as where Assist is disabled or has a
+  `usePermissionId` they do not hold. The drawer is there then, so that `openAt` works, but a message written to no agent is
+  not sent: the drawer says that there is no general agent for them, and the draft stays.
 
 ## On the server
 
