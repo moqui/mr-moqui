@@ -21,6 +21,7 @@ an unchanged one kept; a file loaded later ships with the client and changes its
 | `WebrootPublic.qvt.js` | the public shell of the anonymous token routes (`/s/<token>`; `docs/data/Revision-Management.md`, Token routes): on the page `webroot/PublicShell.xml` makes, with its own settings block `moqui-public-config` (`route {name, basePath, title, renderModes}`, `context`, the locale and the theme's Quasar configuration), it mounts the route's screen (loaded as `basePath.qvt`, `.qvue` or `.qjs`) with the `m-*` components of `WebrootVue.qvt.js`, which loads before it and starts nothing there. Its page and island roots are render functions, so it mounts on the runtime build of Vue too, where a `.qvue` loads as its bundle (Bundled qvue, below). The root offers the parts of `m-qapps-root` the components call; a link under the route stays on the page, any other leaves it. |
 | `WebrootChat.js` | `moqui.chat`: the chat store and presence of the shell (below, Chat store and presence), and the account menu's status components, in `moqui.qvtComponents`, which `WebrootVue.qvt.js` registers. Loads before it. `test/client/pages/WebrootChat.page.js` runs the store. |
 | `WebrootAssist.js` | `moqui.assist`: the Assist drawer (`m-assist-button`, `m-shell-assist` and its parts, in `moqui.qvtComponents`), its store, transport and follow; the contract with the server is `docs/ai/Assist.md`. Loads after `WebrootChat.js` and before `WebrootVue.qvt.js`; `qvt.registerLate` takes components that load after it. `test/client/pages/WebrootAssist.page.js` runs the store. |
+| `WebrootVoice.js` | `moqui.voice`: hearing and speaking to who is near in a place ([Talking in a place](#talking-in-a-place)). Not a script of the shell's: the page that draws the place loads it. `test/client/pages/WebrootVoice.page.js` runs it with a made-up socket and connection. |
 | `../css/WebrootVue.qvt.css` | the styles of the shell, the div tables and the widgets |
 
 Page specs under `test/client/` (offline, `moqui test-client webroot --offline`; the regression suite) cover MoquiLib, MoquiL10n, the split and wizard, the record components, m-html-view, the form-list views, m-markdown, m-code, m-map's configuration and URL checks, its feature selection and its package mode (a package's map drawn from its files alone), the code editor, the html client's pure functions and the public shell, the suite shell (the palette, the key map, the screen context's forms and the root's shell data), and m-coedit's provider on the vendored bundle's Yjs (a fake notification client and server: the join, batching, acks, peers, read-only, errors, a join again after a reconnect, two editors converging), and the chat store (presence, typing, read markers, unread counts, a pushed event merged into a timeline, do not disturb, the status components, an agent's room cards), and Assist (the reducer, follow, safePath, commands, chips, the thread's Markdown, the shell hooks), and the Assist canvas (the library spec golden, lang-core parses, state reconciliation, and the Vue SFC frame's message validator, watchdog and submit gate), and the qvt components (every template compiles, the macros, the render goldens, loadComponent), and the server-static qvt (the script and package the server answers for `crates/moqui-core` `testdata/Static/Items` run on the real Vue runtime over a fake DOM, and `loadComponent` is checked with a stub for the request). Dev AIDE's pure parts are `runtime/components/dev/dev-aide/test/client/DevAide.spec.js`. What needs a
@@ -1879,6 +1880,63 @@ const leave = () => { stops.forEach((stop) => stop()); if (client.isOpen()) clie
   not join again by yourself, and after `full` wait. A `left` that names another place than the page's is of a join that was not
   taken: the page is still in its place.
 - `name` and `text` are other people's words: show them as text.
+
+### Talking in a place
+
+`moqui.voice` (`WebrootVoice.js`) lets the people in one place hear each other. The server says who hears whom; the page says how loud each
+one is, by where it draws them. It is off until the person turns it on, and listening and the microphone are two choices. It shows nothing
+and keeps nothing: the panel is the page's.
+
+```js
+// as the place is drawn, once `joined` has `voice: true`; never within a press, which would lose the browser's leave to play
+await moqui.loadScript("/js/WebrootVoice.js", null, () => !!moqui.voice);
+const voice = moqui.voice.open({ client });     // null: this browser cannot
+const end = voice.on((state, was) => draw(state, was));
+listenSwitch.onclick = async () => { const { ok, why } = await voice.listen(!voice.state.listen); };
+micSwitch.onclick = async () => { const { ok, why } = await voice.speak(!voice.state.mic); };
+// ten times a second while somebody's card says `speaks`: all who are to be heard, by the ids of their cards
+voice.volumes({ 7: 1, 12: 0.25 });
+```
+
+| Member | What it does |
+|---|---|
+| `moqui.voice.open({client, now})` | The page's one; opening another closes the one before (`moqui.voice.current`). `now()` is the time in milliseconds, `performance.now` without it |
+| `listen(on)` | Resolves `{ok, why}`: `ok` once voices can come. With `ok: false` the choice holds, and they come as soon as they can, unless `state.listen` is false again. Call it within a press |
+| `speak(on)` | Resolves `{ok, why}`: `ok` once the server has the microphone on. Within a press: the browser is asked for the device first, and the server is told nothing if it is refused. It is the device chosen under Calls, and no other if that is missing |
+| `volumes({[id]: 0..1})` | The whole of who is heard and how loud; who is not in it is silent. It is of this page alone, and the server is not told |
+| `hush()` | The person goes through a door or into another part of the place, which the server does not know yet: the microphone goes off, and nobody is heard until the next `volumes()`, at the earliest once the server put the page into another place's sound, or a second later where it did not |
+| `rest(on)` | All of it off for a while; listening comes back, the microphone does not |
+| `on(listener)` | `listener(state, was)` after each change; `was` is a copy of the state before. Answers the function that ends it |
+| `close()` | As the place goes from the page |
+
+`state` is Vue reactive: `{state, why, listen, mic, micWhy, isSilent, slots}`.
+
+- `state` is `off`, `wait` (it comes by itself once `why` is over), `joining` or `on`. `listen` is the person's choice, which holds in
+  `wait` too; `mic` is whether the microphone is on now. `slots` are the ids of those whose voices come now, at most eight, 0 for nobody.
+- `isSilent`: the browser does not let the page play yet. It is silent, and the next press anywhere on the page plays all.
+
+| `why` | |
+|---|---|
+| `asked`, `none` | With `off`: the person's choice; this server has no voices |
+| `notShown`, `noSound`, `crossing` | The person is not shown to the others; there is no sound where they stand; they came less than a second ago |
+| `call`, `rest` | A call rings, is entered or has its lobby open, here or on another device; `rest(true)` |
+| `later` | No line now: the space or the server is full, the connection was lost, or the socket is closed. It is tried again |
+| `refused`, `noDevice`, `moved`, `hidden`, `lost` | Of `speak` alone: the browser gives no microphone; there is none, or it went away; the person is in another place meanwhile; the page is hidden; the line was lost for more than ten seconds |
+
+**The microphone goes off by itself, and stays off** (`micWhy`): `door`, `elsewhere` (turned on in another tab), `lost` (the socket or the
+line), `call`, `rest`, `hidden` (the page), `device` (it ended, or what the voices come out of is another: a headset that is unplugged
+leaves them to the loudspeaker). The device is let go, so its lamp goes out. Only a line that was lost and is back within ten seconds in
+the same place's sound has the microphone on again; until then the device stays open and nothing of it is sent.
+
+- **One connection** goes through all doors: nine audio lines in one offer, the first for what the page says and eight for what it hears.
+  Another speaker or the microphone changes no SDP. The page sends no candidates, as the media server learns its address from its checks.
+- **A slot is silent** until the server said whose voice is on it and `volumes` how loud they are. On an iPhone, which keeps an element's
+  volume at 1, a gain in an `AudioContext` of its own does it, and while that does not run nothing is heard.
+- **A lost path** gets new ICE credentials after 1.5 seconds, 8 seconds later another line, and then one after 5, 15 and at most each 60
+  seconds. A lost socket ends the line at once; as the place is joined again the page wants to listen, not to speak.
+- Of `moqui.call` only the state, `constraints` and `withDtx` are read. A page without it has voices too.
+- Three things to say in the panel, as the code cannot see to them: everybody in the place's sound can be sent every voice, however far away they
+  stand, as a volume is no privacy; who listens can record; and headphones keep the loudspeaker out of the microphone.
 
 ## Changes made elsewhere
 
