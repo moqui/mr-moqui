@@ -133,6 +133,33 @@ fn a_column_with_a_leading_zero_or_a_long_id_is_text_and_the_others_are_not() {
     }
 }
 
+/// An amount written with all the digits of its computation is a number among the others of its column, shown in the
+/// general format, as in Excel; as a text it would be left out of a sum without a word.
+#[test]
+fn a_decimal_longer_than_a_number_keeps_is_a_number_and_so_is_its_column() {
+    let mut model = open("a.csv", "item,cost\na,0.30000000000000004\nb,2.5\nc,4");
+    model.set_user_input(0, 5, 2, "=SUM(B2:B4)".to_string()).unwrap();
+    model.evaluate();
+    assert_eq!(model.get_formatted_cell_value(0, 5, 2).unwrap(), "6.8");
+    for (text, shows) in [
+        ("0.30000000000000004", "0.3"),
+        ("-1234.5678901234567", "-1234.567890123"),
+        ("2.50000000000000000000", "2.5"),
+        ("123456789012345.67", "123456789012346"),
+        ("0.00012345678901234", "0.00012345678901234"),
+    ] {
+        let mut model = open("a.tsv", format!("amount\n{text}"));
+        assert_eq!(model.get_formatted_cell_value(0, 2, 1).unwrap(), shows, "{text}");
+        assert!(is_number(&mut model, "A2"), "{text}");
+    }
+    // with a leading zero, or more digits before the point than a number keeps, it is an id with a point in it
+    for text in ["007.5", "1234567890123456.5"] {
+        let mut model = open("a.tsv", format!("id\n{text}\n1"));
+        assert_eq!(model.get_formatted_cell_value(0, 2, 1).unwrap(), text);
+        assert!(!is_number(&mut model, "A3"), "{text}");
+    }
+}
+
 #[test]
 fn quoted_fields_blank_lines_and_uneven_records_keep_their_places() {
     for end in ["\n", "\r\n", "\r"] {

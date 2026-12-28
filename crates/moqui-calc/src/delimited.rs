@@ -30,6 +30,8 @@ const MAX_COLUMNS: usize = 16_384;
 const MAX_CELL_CHARS: usize = 32_767;
 /// The most digits a number keeps exactly, as in Excel.
 const MAX_DIGITS: usize = 15;
+/// The most decimals a number format has, as in Excel.
+const MAX_DECIMALS: usize = 30;
 /// The most digits of a whole number shown as they are without a format of its own.
 const PLAIN_DIGITS: usize = 11;
 /// The delimiters looked for, the first the one of a tie, and how many records are looked at.
@@ -163,8 +165,8 @@ fn delimiter_of(text: &str) -> u8 {
     best.0
 }
 
-/// The columns whose every cell stays a text, as one of them holds digits a number would lose some of ([`Shape::Digits`]):
-/// a column of ids is then one kind of cell, sorted and compared alike. The file is held to its limits here, before
+/// The columns whose every cell stays a text, as one of them is an id a number would lose digits of ([`Shape::Digits`]): a
+/// column of ids is then one kind of cell, sorted and compared alike. The file is held to its limits here, before
 /// anything is made of it.
 fn text_columns(text: &str, delimiter: u8) -> Result<Vec<bool>, Error> {
     let mut kept = Vec::new();
@@ -204,12 +206,14 @@ fn text_columns(text: &str, delimiter: u8) -> Result<Vec<bool>, Error> {
 
 /// What the text of a cell is.
 enum Shape {
-    /// `-?(0|[1-9]\d*)(\.\d+)?` of at most [`MAX_DIGITS`] digits: how many before and after the point.
+    /// `-?(0|[1-9]\d*)(\.\d+)?` with at most [`MAX_DIGITS`] digits before the point: how many those are, and the decimals
+    /// it is shown with. An amount written with more digits than a number keeps (0.30000000000000004) is the nearest one,
+    /// as in Excel, and shown in the general format (0 decimals here): a text would be left out of every sum.
     Number {
         whole: usize,
         decimals: usize,
     },
-    /// Digits a number would not keep: a leading zero, or more of them than it holds.
+    /// An id a number would not keep: a leading zero, or more digits before the point than it holds.
     Digits,
     Text,
 }
@@ -221,17 +225,24 @@ fn shape(field: &str) -> Shape {
     if !digits(whole) || !digits(part) {
         return Shape::Text;
     }
-    let decimals = if whole.len() == unsigned.len() { 0 } else { part.len() };
-    if (whole.len() > 1 && whole.starts_with('0')) || whole.len() + decimals > MAX_DIGITS {
+    if (whole.len() > 1 && whole.starts_with('0')) || whole.len() > MAX_DIGITS {
         return Shape::Digits;
     }
     // a zero with a sign, which a number does not keep
     if unsigned.len() < field.len() && unsigned.bytes().all(|byte| matches!(byte, b'0' | b'.')) {
         return Shape::Text;
     }
+    let decimals = if whole.len() == unsigned.len() { 0 } else { part.len() };
+    // the digits from the first that is no zero
+    let significant = if whole == "0" {
+        part.trim_start_matches('0').len()
+    } else {
+        whole.len() + decimals
+    };
+    let kept = significant <= MAX_DIGITS && decimals <= MAX_DECIMALS;
     Shape::Number {
         whole: whole.len(),
-        decimals,
+        decimals: if kept { decimals } else { 0 },
     }
 }
 
