@@ -1153,6 +1153,8 @@ module.exports = {
                     const message = json.generalizing ? t('Overlay added: it is drawn once this server has simplified it') + ' (' + json.featureCount + ' ' + t('features') + ').'
                         : t('Overlay added') + ': ' + json.featureCount + ' ' + t('features') + '.';
                     moqui.notifyMessages([{ type: left ? 'warning' : 'success', message: message + left }], null);
+                    // the parameters are another page's by now
+                    if (this.closed) return;
                     this.keepView();
                     // opened to show a file ("Show on a map"), the page goes to the file's area, which the new parameters name:
                     // they load the page again, and its view starts from them. The link's file is done with: a reload does not

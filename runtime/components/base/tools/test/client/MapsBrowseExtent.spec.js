@@ -143,7 +143,7 @@ feature("Browse is the MapsBrowse component with its map, opened on an extent ac
                     ? { mine: vm.myShares.length, watching: vm.watchId === null } : null })()`, {timeout: 10})
             // once the page has closed (its own beforeUnmount run), nothing starts the watch again: a late read that restores
             // a stored share, a share started or stopped, a watch asked for; nor says "sending here"
-            closed = page.evaluate(`(() => {
+            closed = page.evaluate(`(async () => {
                 const vm = (${browse})()
                 let watches = 0
                 Object.defineProperty(navigator, "geolocation", { configurable: true, value: {
@@ -164,7 +164,19 @@ feature("Browse is the MapsBrowse component with its map, opened on an extent ac
                 const stored = window.sessionStorage.getItem(key)
                 window.sessionStorage.removeItem(key)
                 vm.sending = []
-                return { watches, sending: vm.sending.length, pump: vm.pumpTimer === null || vm.pumpTimer === undefined,
+                // an overlay whose answer comes after the page closed leaves the parameters of the page shown by then alone
+                const root = moqui.webrootVue
+                const { setParameters, currentParameters } = root
+                const request = vm.request
+                let changed = 0
+                root.setParameters = () => { changed++ }
+                vm.request = (name) => Promise.resolve(name === "addOverlay" ? { applied: true, featureCount: 1, bounds: [1, 2, 1, 2] } : {})
+                root.currentParameters = { fileSource: "of the next page" }
+                try {
+                    vm.addOverlay()
+                    await new Promise((resolve) => setTimeout(resolve, 50))
+                } finally { root.setParameters = setParameters; root.currentParameters = currentParameters; vm.request = request }
+                return { changed, added: !vm.adding, watches, sending: vm.sending.length, pump: vm.pumpTimer === null || vm.pumpTimer === undefined,
                     hashed: !!vm.sessionHash, storedKept: stored === seeded,
                     note: (moqui.shellIndicators.state.notes || {}).locationSharing || "" }
             })()`)
@@ -204,6 +216,8 @@ feature("Browse is the MapsBrowse component with its map, opened on an extent ac
         failedRead.kept == started.shareId
         failedRead.sending == started.shareId
         failedRead.gone == 0
+        closed.added == true
+        closed.changed == 0
         closed.watches == 0
         closed.sending == 0
         closed.pump == true
