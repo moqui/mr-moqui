@@ -173,6 +173,8 @@ struct List {
 /// A table that is open: what its row and its cell repeat, and where they begin.
 #[derive(Default)]
 struct Table {
+    /// Whether it is in a story of its own, which hangs on the paragraph its frame is in.
+    is_apart: bool,
     row: (usize, (usize, usize)),
     cell: (usize, (usize, usize)),
 }
@@ -477,13 +479,7 @@ impl Reader<'_, '_> {
                 }
             }
             _ if is_shape(name) && is_within => {
-                self.end_paragraph()?;
-                let ended = self.stories.pop().unwrap_or_default();
-                let story = self.story();
-                match story.paragraph.as_mut() {
-                    Some(paragraph) => paragraph.words.after.append(ended.html)?,
-                    None => story.html.append(ended.html)?,
-                }
+                self.end_beside()?;
             }
             "svg:title" | "svg:desc" => {
                 if let Some(frame) = self.frames.last_mut() {
@@ -516,8 +512,12 @@ impl Reader<'_, '_> {
             }
             "table" => {
                 let story = self.story();
-                if story.tables.pop().is_some() {
+                let ended = story.tables.pop();
+                if ended.is_some() {
                     story.html.end_table();
+                }
+                if ended.is_some_and(|table| table.is_apart) && is_within {
+                    self.end_beside()?;
                 }
             }
             _ => {}
@@ -525,14 +525,34 @@ impl Reader<'_, '_> {
         Ok(())
     }
 
+    /// End the story of a text box, a shape or a table in a paragraph, which follows that paragraph.
+    fn end_beside(&mut self) -> Result {
+        self.end_paragraph()?;
+        let ended = self.stories.pop().unwrap_or_default();
+        let story = self.story();
+        match story.paragraph.as_mut() {
+            Some(paragraph) => paragraph.words.after.append(ended.html),
+            None => story.html.append(ended.html),
+        }
+    }
+
     fn table_start(&mut self, name: &str, a: &Attrs) -> Result {
         self.shown += 1;
-        let story = self.story();
         if name == "table" {
+            // a frame may have a table right in it, and the words after the frame are of the paragraph still
+            let is_apart = self.story().paragraph.is_some();
+            if is_apart {
+                self.stories.push(Story::default());
+            }
+            let story = self.story();
             story.html.begin_table();
-            story.tables.push(Table::default());
+            story.tables.push(Table {
+                is_apart,
+                ..Table::default()
+            });
             return Ok(());
         }
+        let story = self.story();
         let Some(table) = story.tables.last_mut() else {
             self.skip_this();
             return Ok(());
