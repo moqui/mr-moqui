@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::ci::{attest, deploy};
+use crate::server::hosting_tests::refusals;
 use moqui_vault_server::testing::OperationalVault;
 
 const TOKEN: &str = "the-target-issued-this-0123456789";
@@ -192,16 +193,6 @@ fn site(name: &str) -> (Fixture, String, Work, String) {
         member.create(&fixture.entity).unwrap();
     }
     (fixture, base, work, commit)
-}
-
-/// How many refused uses of `repository` by `user` are recorded.
-fn refusals(fixture: &Fixture, repository: &str, user: &str) -> usize {
-    rows(
-        fixture,
-        "moqui.security.ArtifactAuthzFailure",
-        &[("artifactName", repository), ("userId", user)],
-    )
-    .len()
 }
 
 fn environment(fixture: &Fixture, target: &str, token: &str, approval: bool) -> String {
@@ -739,7 +730,7 @@ fn the_deploy_step_is_claimed_once_and_resume_starts_or_ends_a_step() {
 
 /// An environment refuses a clone URL with credentials in it, an approver group that does not exist and a token
 /// shorter than 32 characters. Its approver group is named to who maintains the repository; a reader is told that one is
-/// set, and that read is no refused use.
+/// set, and that read is no refused use. A change that names no group is taken whatever the stored one is.
 #[test]
 fn an_environment_refuses_a_clone_url_with_credentials_an_unknown_group_and_a_short_token() {
     if !git_available() {
@@ -802,6 +793,18 @@ fn an_environment_refuses_a_clone_url_with_credentials_an_unknown_group_and_a_sh
     assert_eq!(shown(WRITER), ["seed, seed-initial", "true", "GIT_WRITERS"]);
     assert_eq!(shown(READER), ["seed, seed-initial", "true", ""]);
     assert_eq!(refusals(&fixture, "site", READER), 0);
+    // the stored group is gone since: another field is changed, and the group stays as it is
+    let environment = &rows(&fixture, crate::ci::CI_ENVIRONMENT, &[("name", "prod")])[0];
+    let id = text(environment, "gitCiEnvironmentId");
+    set(
+        &fixture,
+        crate::ci::CI_ENVIRONMENT,
+        "gitCiEnvironmentId",
+        &id,
+        &[("approverUserGroupId", s("GONE_GROUP"))],
+    );
+    assert_eq!(stored(&[("environmentId", s(&id)), ("dataTypes", s("seed"))]), "");
+    assert_eq!(shown(WRITER), ["seed", "true", "GONE_GROUP"]);
 }
 
 /// An environment names the vault of its target's token only for a current member of that operational vault (any

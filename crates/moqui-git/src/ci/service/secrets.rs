@@ -415,9 +415,18 @@ fn store_ci_environment(parameters: &Parameters, facade: &EntityFacade) -> Out {
     }
     // an approver group absent, empty or null on a change keeps the stored one: a caller that has no groups, or is not
     // told of them, does not clear one set elsewhere, nor clear the secrets with it (SEC-GIT-91)
-    let given_group = text(parameters, "approverGroupId");
-    if let Some(group) = &given_group {
-        row.set("approverUserGroupId", Value::string(group));
+    if let Some(group) = text(parameters, "approverGroupId") {
+        // only one the call names is looked up: a change of something else does not wait for a stored group that is gone
+        let known = facade
+            .find("moqui.security.UserGroup")?
+            .eq("userGroupId", Value::string(&group))
+            .count()?
+            > 0;
+        if !known {
+            add_error(format!("no user group {group}"));
+            return none();
+        }
+        row.set("approverUserGroupId", Value::string(&group));
     }
     // the target and the clone URL are checked when stored, and again when a deployment calls the target
     for field_name in ["targetUrl", "cloneUrl"] {
@@ -431,22 +440,6 @@ fn store_ci_environment(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 add_error(why);
                 return none();
             }
-        }
-    }
-    if let Some(group) = field(&row, "approverUserGroupId") {
-        let known = facade
-            .find("moqui.security.UserGroup")?
-            .eq("userGroupId", Value::string(&group))
-            .count()?
-            > 0;
-        if !known {
-            // the group a call names is its own word; one the environment has is not named
-            add_error(if given_group.is_some() {
-                format!("no user group {group}")
-            } else {
-                "the approver group the environment names is not there: name another (approverGroupId)".to_string()
-            });
-            return none();
         }
     }
     if parameters.contains_key("token") {

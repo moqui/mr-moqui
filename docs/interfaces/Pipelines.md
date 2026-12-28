@@ -596,7 +596,9 @@ disabled, as the groups of a [branch rule](Git-Hosting.md#branch-rules) are: `ap
 Anyone else who may view the repository gets it empty and is told by `approverGroupSet` that a group is set, so a page
 says "a member of the group the environment names". The refusal of a decision names no group, whoever is refused, nor
 the approver group of a managed instances' environment. `store#CiEnvironment` leaves the group as it is when a call does
-not name it, or passes it empty; another group takes its place.
+not name it, or passes it empty; another group takes its place. A group a call names must exist; the stored one is not
+looked up again, so an environment whose group was deleted can still be changed; its deployments have no approver until
+another group is named.
 
 **The steps.** `request#GitDeployment` (the update right; a repository the caller does not view is not found) takes a
 branch (`refName`, the default branch when empty), protected or named by `allowedRefs`, and deploys its head, or
