@@ -232,13 +232,20 @@ test("with the client level off, the page starts nothing: no listener, timer, ob
     const calls = [];
     const saved = { win: window.addEventListener, doc: document.addEventListener, interval: window.setInterval, fetch: window.fetch,
         observer: window.MutationObserver };
+    const appliers = moqui.preferenceAppliers;
+    moqui.preferenceAppliers = {};
     window.addEventListener = function (type) { calls.push("window " + type); return saved.win.apply(this, arguments); };
     document.addEventListener = function (type) { calls.push("document " + type); return saved.doc.apply(this, arguments); };
     window.setInterval = function () { calls.push("interval"); return saved.interval.apply(this, arguments); };
-    window.fetch = function (url) { calls.push("fetch " + url); return Promise.resolve({ ok: true }); };
+    const posts = [];
+    let answer = {};
+    window.fetch = function (url, init) {
+        calls.push("fetch " + url); posts.push({ url, body: String(init.body) });
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(answer) });
+    };
     window.MutationObserver = function () { calls.push("observer"); return new saved.observer(() => {}); };
     const load = (level, tag) => new Promise((resolve, reject) => {
-        config.textContent = JSON.stringify({ clientTelemetry: { level } });
+        config.textContent = JSON.stringify({ clientTelemetry: { level }, userId: "ada" });
         const script = document.createElement("script");
         script.src = "/js/WebrootRum.js?" + tag; script.onload = () => { script.remove(); resolve(); }; script.onerror = reject;
         document.head.appendChild(script);
@@ -257,9 +264,46 @@ test("with the client level off, the page starts nothing: no listener, timer, ob
         assert.equal(moqui.rum.level, "interaction");
         for (const call of ["document pointerdown", "document keydown", "observer", "window pagehide"]) assert.ok(calls.includes(call), call);
         assert.equal(calls.filter((call) => call.startsWith("fetch")).length, 0, "nothing is sent before a flush");
+
+        // turned off on the preferences page: what waits is dropped, one request to delete the browser's records is sent,
+        // with the token that was on them, and nothing after it
+        const key = "moqui.deletion.id.ada";
+        const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+        const send = async (rum) => { rum.event("moqui.search", { "moqui.search.scope": "test" }); rum.flush(); await settled(); };
+        let rum = moqui.rum;
+        await send(rum);
+        const token = localStorage.getItem(key);
+        assert.match(token, /^[0-9a-f]{32}$/);
+        assert.equal(posts.length, 1);
+        assert.ok(posts[0].body.includes(token), "each batch has the token");
+        rum.event("moqui.search", { "moqui.search.scope": "waiting" });
+        moqui.preferenceAppliers["telemetry.client.level"]("off");
+        assert.equal(posts.length, 2);
+        assert.ok(posts[1].body.includes("moqui.telemetry.deletion_request") && posts[1].body.includes(token));
+        assert.equal(localStorage.getItem(key), null, "the next token is a new one");
+        await send(rum);
+        assert.equal(posts.length, 2, "nothing more is sent");
+
+        // turned off elsewhere: the server's answer, or another tab of this browser, stops the page with no request of its own
+        await load("interaction", "level-answered");
+        rum = moqui.rum;
+        answer = { level: "off", tracing: false };
+        await send(rum);
+        assert.equal(posts.length, 3);
+        assert.notEqual(localStorage.getItem(key), token);
+        await send(rum);
+        assert.equal(rum.level, "off");
+        answer = {};
+        await load("interaction", "level-other-tab");
+        rum = moqui.rum;
+        window.dispatchEvent(new StorageEvent("storage", { key, newValue: null }));
+        await send(rum);
+        assert.equal(rum.level, "off");
+        assert.equal(posts.length, 3);
     } finally {
         window.addEventListener = saved.win; document.addEventListener = saved.doc; window.setInterval = saved.interval;
         window.fetch = saved.fetch; window.MutationObserver = saved.observer; config.textContent = before;
+        localStorage.removeItem("moqui.deletion.id.ada"); moqui.preferenceAppliers = appliers;
     }
 });
 

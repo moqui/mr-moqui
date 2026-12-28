@@ -230,7 +230,7 @@ impl Otlp {
         receiver::run_as(&self.factory, username, move |factory, ec| {
             let json =
                 to_json(&message).map_err(|error| Refusal::new(400, format!("OTLP normalization failed: {error}")))?;
-            let answer = receiver::enqueue(factory, &authorized.source, |decoder| {
+            let answer = receiver::enqueue(factory, &authorized.source, authorized.client_only, |decoder| {
                 let decoded = decoder.decode_value(signal, &json, &authorized.key, &authorized.source);
                 receiver::record_bytes(factory, &authorized.key, (decoded.documents.len() as u64) * 256);
                 Ok(decoded)

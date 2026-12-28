@@ -23,6 +23,8 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="designs" ref="story/WorkByTheClock#alcva" pin="d2adb0a1"/>
     <link type="designs" ref="story/WorkByTheClock#a4lt3" pin="31fe453f"/>
     <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.receive#BrowserTelemetry"/>
+    <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.get#ClientTelemetryChoice"/>
+    <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.set#ClientTelemetryLevel"/>
     <link type="implements" artifact="service:org.moqui.monitor.TelemetryServices.scrape#Targets"/>
     <link type="implements" artifact="service:org.moqui.monitor.TelemetryServices.run#Checks"/>
     <link type="implements" artifact="service:org.moqui.monitor.TelemetryServices.rollup#Metrics"/>
@@ -32,7 +34,8 @@ along with this software (see the LICENSE.md file). If not, see
     <trigger>A request is served, a job runs, a page is used, another program sends its figures, or a check is
         due.</trigger>
     <step id="tgo3l"><text>Take what other programs send only with a key; put the session's own identity on what a
-        page sends.</text></step>
+        page sends. Take of a page what its user chose, and delete what was taken before when they turn it
+        off.</text></step>
     <step id="toomy"><text>Read each target and try each check when it is due; one that fails is recorded and the
         others go on.</text></step>
     <step id="t53wc"><text>Sum minutes up into hours and hours into days, and delete the detail when its time is

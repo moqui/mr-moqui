@@ -221,6 +221,8 @@ pub(crate) struct Authorized {
     pub(crate) key: String,
     pub(crate) source: String,
     pub(crate) username: String,
+    /// The key sends client events and attempts, and nothing else.
+    pub(crate) client_only: bool,
 }
 
 pub(crate) fn receiver_enabled(factory: &ExecutionContextFactory) -> bool {
@@ -278,7 +280,11 @@ pub(crate) async fn authorize(
         let _suppressed = moqui_core::telemetry::suppress();
         let ec = factory.new_context();
         let _entered = ec.enter();
-        let (key, source) = moqui_report::monitor::authenticate(&ec, &token).map_err(authentication_error)?;
+        let moqui_report::monitor::IngestKey {
+            id: key,
+            source,
+            client_only,
+        } = moqui_report::monitor::authenticate(&ec, &token).map_err(authentication_error)?;
         shed.remember_hint(hash, &key);
         match shed.shedder.check(&key, declared_bytes) {
             Decision::Allow => {}
@@ -310,6 +316,7 @@ pub(crate) async fn authorize(
             key,
             source,
             username,
+            client_only,
         })
     })
     .await
@@ -424,10 +431,12 @@ pub(crate) fn refuse_claims(
 }
 
 /// Decode with `decode` and hand the documents to the telemetry queue. Answers the rejected count and its message
-/// for the partial-success response. What the key's `source` may not claim is rejected ([`refuse_claims`]).
+/// for the partial-success response. What the key's `source` may not claim is rejected ([`refuse_claims`]), and so is what
+/// is no client event when the key is for these only (`client_only`).
 pub(crate) fn enqueue(
     factory: &ExecutionContextFactory,
     source: &str,
+    client_only: bool,
     decode: impl FnOnce(&Decoder) -> Result<Decoded, Error>,
 ) -> Result<(u64, String), Refusal> {
     let telemetry = moqui_core::telemetry::for_factory(factory);
@@ -474,7 +483,11 @@ pub(crate) fn enqueue(
         &mut decoded.documents,
         &moqui_core::telemetry::client::Sender {
             level: moqui_core::telemetry::client::ceiling(factory),
-            strict: false,
+            origin: if client_only {
+                moqui_core::telemetry::client::Origin::ClientKey
+            } else {
+                moqui_core::telemetry::client::Origin::Key
+            },
             key: source,
         },
     );
@@ -631,6 +644,10 @@ async fn ingest(
         if extra_bytes > 0 {
             record_bytes(factory, &authorized.key, extra_bytes);
         }
+        if authorized.client_only && (is_recovery || is_annotation) {
+            moqui_core::telemetry::client::note_undeclared(factory);
+            return Err(Refusal::new(403, "this ingest key is for client events only"));
+        }
         if is_recovery {
             if !content_type.starts_with("application/json") {
                 return Err(Refusal::new(415, "recovery reports require JSON"));
@@ -661,7 +678,7 @@ async fn ingest(
                 .map_err(|error| Refusal::new(400, error.to_string()))?;
             return Ok((0, String::new()));
         }
-        let answer = enqueue(factory, &authorized.source, |decoder| {
+        let answer = enqueue(factory, &authorized.source, authorized.client_only, |decoder| {
             decoder.decode_scoped(signal, &content_type, &body, &authorized.key, &authorized.source)
         })?;
         touch_key(factory, ec, &authorized.key);

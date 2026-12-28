@@ -54,6 +54,45 @@ pub fn get_preference(key: &str) -> Result<Option<String>, Error> {
 ///
 /// Returns an error when the preference rows cannot be read.
 pub fn get_preference_for(key: &str, user_id: Option<&str>) -> Result<Option<String>, Error> {
+    read_preference(key, user_id, None)
+}
+
+/// [`get_preference`] through the entity cache, for a preference that is read many times more than it is written (a
+/// telemetry level, on every batch and event). A write of the row, or of a group's, takes the cached one away: at once on
+/// this server, and on the others of a cluster with the entity cache's own invalidation.
+///
+/// # Errors
+///
+/// Returns an error when the preference rows cannot be read.
+pub fn get_preference_cached(key: &str) -> Result<Option<String>, Error> {
+    let user_id = session::current_user_id()?;
+    read_preference(key, user_id.as_deref(), Some(true))
+}
+
+/// The logged-in user's own `UserPreference` of `key`, never a group's or a process property's; `None` with no row, with
+/// an empty value or with nobody logged in. Read through the entity cache as [`get_preference_cached`] is.
+///
+/// # Errors
+///
+/// Returns an error when the preference row cannot be read.
+pub fn get_own_preference(key: &str) -> Result<Option<String>, Error> {
+    let Some(user_id) = session::current_user_id()?.filter(|id| !id.is_empty()) else {
+        return Ok(None);
+    };
+    let _authz = without_authz();
+    let row = entity_facade()?
+        .find(USER_PREFERENCE)?
+        .use_cache(true)
+        .eq("userId", Value::string(user_id))
+        .eq("preferenceKey", Value::string(key))
+        .one()?;
+    Ok(row
+        .and_then(|row| text(&row, "preferenceValue"))
+        .filter(|value| !value.is_empty()))
+}
+
+/// [`get_preference_for`], with `cache` given to the finds of the preference rows (`None`: as the entities say).
+fn read_preference(key: &str, user_id: Option<&str>, cache: Option<bool>) -> Result<Option<String>, Error> {
     if key.is_empty() {
         return Ok(None);
     }
@@ -62,9 +101,14 @@ pub fn get_preference_for(key: &str, user_id: Option<&str>) -> Result<Option<Str
     }
     let _authz = without_authz();
     let facade = entity_facade()?;
+    let find = |entity: &str| {
+        facade.find(entity).map(|find| match cache {
+            Some(flag) => find.use_cache(flag),
+            None => find,
+        })
+    };
     if let Some(user_id) = user_id.filter(|id| !id.is_empty()) {
-        let row = facade
-            .find(USER_PREFERENCE)?
+        let row = find(USER_PREFERENCE)?
             .eq("userId", Value::string(user_id))
             .eq("preferenceKey", Value::string(key))
             .one()?;
@@ -73,8 +117,7 @@ pub fn get_preference_for(key: &str, user_id: Option<&str>) -> Result<Option<Str
         }
     }
     let groups = group_values(user_id)?;
-    let rows = facade
-        .find(GROUP_PREFERENCE)?
+    let rows = find(GROUP_PREFERENCE)?
         .condition(Condition::is_in("userGroupId", groups))
         .eq("preferenceKey", Value::string(key))
         .order_by("groupPriority", false)

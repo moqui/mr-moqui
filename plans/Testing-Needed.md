@@ -75,7 +75,7 @@ Guide [Monitoring](../docs/tools/Monitoring.md).
 |---|---|---|
 | Overhead | No per-milestone overhead baselines were captured; production-scale concurrency, cardinality, long retention and rollup load, storage growth and a multi-host soak are not measured. The per-batch export timing (`monitor_performance.rs`, now protobuf with gzip) has not been re-run against a live collector | [Monitoring, Overhead](archive/Monitoring.md#overhead) |
 | Export | No real collector has received a gzipped request yet (the Docker test `collector_forwards_json_and_raw_protobuf_for_every_signal` would show it) | `telemetry/otlp.rs` |
-| Client telemetry | On a server with `telemetry/client@level` `interaction` and `telemetry/browser` on: a day of real work in a browser, then the Client experience dashboard; a user who lowers their level, and one who asks for their records to be deleted; what it costs a page with much typing | [Monitoring, Client events](../docs/tools/Monitoring.md#client-events) |
+| Client telemetry | On a server with `telemetry/client@level` `interaction` and `telemetry/browser` on: a day of real work in a browser, then the Client experience dashboard; a user who lowers their level, and one who turns it off, in the browser and in an Android build with a key; what it costs a page with much typing | [Monitoring, Client events](../docs/tools/Monitoring.md#client-events) |
 
 ### Tools, git and the shop
 

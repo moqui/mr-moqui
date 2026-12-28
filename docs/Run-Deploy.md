@@ -2611,6 +2611,13 @@ all types there adds `confirmDemoData=true`. Development and test instances load
   REST) is answered to who maintains the repository (the delete right). A client of anyone else reads that a group is set:
   `approverGroupSet`. The refusal of a decision says that an environment names a group, not which
   ([Deployments](interfaces/Pipelines.md#deployments)).
+- Client telemetry (`telemetry/client`, off by default) has a setting of one's own on the preferences page, whose `off` also
+  ends browser tracing for the person and deletes what was sent before. `telemetry.client.level` is now set by the person alone, or
+  for a user group. The client datasets and `cases` leave out groups of fewer than 5 *people*, not records, so a dashboard may
+  show less, and what an app sends without a user fills no group. With `telemetry/cases` on, load
+  `runtime/components/base/framework/data/ReportSetupData.xml` and index the `cases` dataset again: until then every group of it is left
+  out. Make a new ingest key, marked for client events only, for a key that is built into an app
+  ([Client events](tools/Monitoring.md#client-events)).
 - A dataset's fields and conditions of a data document made before keep no mark that the dataset added them, so the dataset
   no longer changes or removes them: edit those in Tools › Data Document.
 

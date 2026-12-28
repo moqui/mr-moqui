@@ -17,7 +17,8 @@
 // No session token here: the page adds its own; the desktop client signs in by key and needs none.
 //
 // options: staticOnly (the runtime build of Vue, server-static templates only), localeTag, quasarLang, rumSettings,
-// clientLevel (the session's client telemetry level from get#BrowserSettings, docs/tools/Monitoring.md Client events).
+// clientLevel (the session's client telemetry level from get#BrowserSettings, docs/tools/Monitoring.md Client events) and
+// optedOut (from the same service).
 function build(ec, sri, options) {
     const staticOnly = !!options.staticOnly
     const localeTag = options.localeTag
@@ -77,7 +78,8 @@ function build(ec, sri, options) {
     const density = (ec.user.userId && !lockedKeys.includes('SHELL_DENSITY') && ec.user.getPreference('SHELL_DENSITY')) === 'compact' ? 'compact' : 'comfortable'
     return {
         pageTraceId: ec.context.sharedMap.telemetryPageTraceId || '', rum: rumSettings,
-        clientTelemetry: { level: clientLevel, attemptTimeoutSeconds: Number(ec.factory.getConfValue('telemetry/client@attempt-timeout-seconds')) || 600 },
+        // optedOut: the user chose off themselves, on which an app has its earlier records deleted
+        clientTelemetry: { level: clientLevel, optedOut: !!options.optedOut, attemptTimeoutSeconds: Number(ec.factory.getConfValue('telemetry/client@attempt-timeout-seconds')) || 600 },
         appHost: ec.web.getHostName(true), appRootPath: '', basePath: '/apps', linkBasePath: '/qapps',
         userId: ec.user.userId, username: ec.user.username, userFullName: (ec.user.userAccount && ec.user.userAccount.userFullName) || '',
         locale: localeTag, timeZone: ec.user.timeZone, quasarLang: quasarLang.replace(/-([a-zA-Z])/g, (m, ch) => ch.toUpperCase()),

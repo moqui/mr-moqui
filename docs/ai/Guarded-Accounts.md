@@ -63,6 +63,8 @@ An account locked for a while after failed sign-ins is still open. A server that
 - A person can still give a model what they know or have: their own words about someone, a text they copy, a sound file they
   picked from their files.
 - What it wrote in a room it has left since is read there like any other message.
+- Reports of errors and use ([Client events](../tools/Monitoring.md#client-events), off by default) measure a guarded account as
+  anyone's, and it turns them off for itself as anyone does.
 - Speech to text by the person's own device, in its keyboard or browser, is the device's.
 - A business job that runs as an account of its own (a trigger, an email classification) works on the records it is for.
 - An account that becomes guarded while it is in a call: captions that are on go on until the next person joins, though no

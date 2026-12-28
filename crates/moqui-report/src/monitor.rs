@@ -56,6 +56,7 @@ fn list_keys(ec: &ExecutionContext, _: &ServiceInfo<'_>, _: &Parameters) -> Resu
                     "expireDate",
                     "lastSeen",
                     "revoked",
+                    "clientOnly",
                 ]
                 .into_iter()
                 // keyId is the answer's name of the stored ingestKeyId (K3)
@@ -106,6 +107,14 @@ fn create_key(ec: &ExecutionContext, _: &ServiceInfo<'_>, parameters: &Parameter
             Value::I64(moqui_core::user::now_millis().saturating_add((days * 86_400_000.0) as i64)),
         ),
         ("revoked", Value::string("N")),
+        (
+            "clientOnly",
+            Value::string(if text(parameters, "clientOnly") == "Y" {
+                "Y"
+            } else {
+                "N"
+            }),
+        ),
     ] {
         row.set(key, value);
     }
@@ -213,8 +222,16 @@ fn source_status(ec: &ExecutionContext, _: &ServiceInfo<'_>, _: &Parameters) -> 
     out.insert("sources".into(), Value::List(sources));
     Ok(out)
 }
+/// An ingest key that was checked.
+pub struct IngestKey {
+    pub id: String,
+    pub source: String,
+    /// It sends client events and attempts, and nothing else (`IngestKey.clientOnly`).
+    pub client_only: bool,
+}
+
 /// Called in a fresh entered context, before decoding any untrusted records.
-pub fn authenticate(ec: &ExecutionContext, token: &str) -> Result<(String, String), Error> {
+pub fn authenticate(ec: &ExecutionContext, token: &str) -> Result<IngestKey, Error> {
     if !token.starts_with("mqi_") || token.len() != 47 {
         return Err(Error::new("ingest key is invalid or revoked"));
     }
@@ -257,10 +274,15 @@ pub fn authenticate(ec: &ExecutionContext, token: &str) -> Result<(String, Strin
         .and_then(Value::as_str)
         .ok_or_else(|| Error::new("ingest source is missing"))?
         .to_owned();
+    let client_only = row.get("clientOnly").and_then(Value::as_str) == Some("Y");
     drop(_authz);
     moqui_core::user::internal_login_user(&username)?;
     require_ingest()?;
-    Ok((key, source))
+    Ok(IngestKey {
+        id: key,
+        source,
+        client_only,
+    })
 }
 
 fn key_hash(token: &str) -> String {

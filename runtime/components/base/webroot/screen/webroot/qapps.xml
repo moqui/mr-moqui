@@ -106,7 +106,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const rumSettings = browserSettings.settings || null
                 // the client telemetry level an app reads here, as a page reads it from its config (docs/tools/Monitoring.md, Client events)
                 const config = qvtLib.build(ec, sri, { staticOnly: true, localeTag: localeTag, quasarLang: qvtLib.quasarLangOf(localeTag), rumSettings: rumSettings,
-                    clientLevel: browserSettings.level || 'off' })
+                    clientLevel: browserSettings.level || 'off', optedOut: browserSettings.optedOut })
                 config.pageTraceId = ''
                 config.server = { name: config.shell.title || ec.web.getHostName(false), moquiVersion: config.moquiVersion, clientApi: 4 }
                 const push = ec.service.sync().name('org.moqui.ui.NotificationServices.get#PushDeviceStatus').disableAuthz().call() || {}

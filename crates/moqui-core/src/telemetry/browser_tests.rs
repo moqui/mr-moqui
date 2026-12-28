@@ -17,6 +17,7 @@ fn a_page_cannot_pose_as_a_server_another_user_or_another_service() {
         {"key":"service.name","value":{"stringValue":"billing"}},
         {"key":"user.id","value":{"stringValue":"ADMIN"}},
         {"key":"service.version","value":{"stringValue":"9.9"}},
+        {"key":"moqui.deletion.id","value":{"stringValue":"0123456789abcdef0123456789abcdef"}},
         {"key":"browser.platform","value":{"stringValue":"Linux"}}
     ]},"scopeSpans":[{"spans":[
         {"traceId":"6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a","spanId":"1111111111111111","name":"documentLoad","kind":1,
@@ -37,6 +38,11 @@ fn a_page_cannot_pose_as_a_server_another_user_or_another_service() {
         assert_eq!(document.get("user.id"), Some(&Value::string("EX_JOHN_DOE")));
         assert_eq!(document.get("moqui.visit.id"), Some(&Value::string("VISIT_1")));
         assert_ne!(document.get("kind"), Some(&Value::string("SERVER")));
+        assert_eq!(
+            document.get("moqui.deletion.id"),
+            Some(&Value::string("0123456789abcdef0123456789abcdef")),
+            "the page's own token"
+        );
     }
     let resource = format!("{:?}", decoded.documents[0].get("resource"));
     assert!(resource.contains("browser.platform"), "{resource}");

@@ -5,17 +5,36 @@
     <service verb="get" noun="SourceStatus" type="rust" location="moqui_core::monitor::source_status"><out-parameters><parameter name="counters" type="Map"/><parameter name="sources" type="List"/><parameter name="exporters" type="Map"/></out-parameters></service>
     <service verb="list" noun="IngestKeys" authz-action="view" type="rust" location="moqui_core::monitor::list_keys"><out-parameters><parameter name="keys" type="List"/></out-parameters></service>
     <!-- hemp: framework:interface/TelemetryIngest framework:process/CollectTelemetry -->
-    <service verb="create" noun="IngestKey" type="rust" location="moqui_core::monitor::create_key"><in-parameters><parameter name="source" required="true"/><parameter name="expireDays" type="Double"/></in-parameters><out-parameters><parameter name="keyId"/><parameter name="accessToken"/></out-parameters></service>
+    <service verb="create" noun="IngestKey" type="rust" location="moqui_core::monitor::create_key"><in-parameters><parameter name="source" required="true"/><parameter name="expireDays" type="Double"/>
+            <parameter name="clientOnly" default-value="N"><description>Y: a key built into an app. The server takes the client events that telemetry/client
+                declares and attempts with it, and no other log record, span, metric, annotation or report.</description></parameter></in-parameters>
+        <out-parameters><parameter name="keyId"/><parameter name="accessToken"/></out-parameters></service>
     <service verb="get" noun="BrowserSettings" type="rust" location="moqui_core::monitor::browser_settings">
         <description>What a signed-in qvt page sends (telemetry/browser): its sample ratios and the replay settings; empty settings when RUM is off or no one is signed in.
-            level is the session's client telemetry level (telemetry/client): the conf's ceiling, lowered by the user's telemetry.client.level preference, off with no one signed in.</description>
-        <out-parameters><parameter name="settings" type="Map"/><parameter name="level"/></out-parameters></service>
+            level is the session's client telemetry level (telemetry/client): the conf's ceiling, lowered by the user's telemetry.client.level preference, off with no one signed in.
+            A user whose preference is off is given no settings either. optedOut: the user chose off themselves, so an app asks for its earlier records to be
+            deleted.</description>
+        <out-parameters><parameter name="settings" type="Map"/><parameter name="level"/><parameter name="optedOut" type="Boolean"/></out-parameters></service>
+    <!-- hemp: framework:process/CollectTelemetry -->
+    <service verb="get" noun="ClientTelemetryChoice" type="rust" location="moqui_core::monitor::client_choice">
+        <description>For the signed-in user's preferences page: their client telemetry level and the levels they may choose, the server's ceiling
+            first, each with a sentence. levelList is empty when the server collects nothing or user-may-lower is false: the page leaves the setting
+            out. tracing: the server traces browsers too, at every level but off.</description>
+        <out-parameters><parameter name="level"/><parameter name="levelList" type="List"/><parameter name="tracing" type="Boolean"/></out-parameters></service>
+    <!-- hemp: framework:process/CollectTelemetry -->
+    <service verb="set" noun="ClientTelemetryLevel" outside-effect="remote-call" type="rust" location="moqui_core::monitor::set_client_level">
+        <description>The signed-in user's own client telemetry level, one that get#ClientTelemetryChoice offers. off also deletes what their pages sent
+            before, in every browser, with the server's client events of their work and their session replays; the groups of errors and the
+            totals, which name nobody, stay. Only the user sets it: no agent of theirs, and nobody signed in as them.</description>
+        <in-parameters><parameter name="level" required="true"/></in-parameters>
+        <out-parameters><parameter name="deletedCount" type="Long"/></out-parameters></service>
     <!-- hemp: framework:interface/TelemetryIngest framework:process/CollectTelemetry -->
     <service verb="receive" noun="BrowserTelemetry" type="rust" location="moqui_core::monitor::receive_browser">
         <description>A signed-in page's OTLP/JSON spans or logs, from /rum/traces and /rum/logs (webroot rum.xml). The page's
-            identity is replaced with the session's, and only CLIENT and INTERNAL spans are kept.</description>
+            identity is replaced with the session's, and only CLIENT and INTERNAL spans are kept. Answers the level and whether tracing
+            holds for the user now, by which an open page goes on; of a user who turned it off only a deletion request is taken.</description>
         <in-parameters><parameter name="signal" required="true"/><parameter name="bodyText" required="true" allow-html="any"/></in-parameters>
-        <out-parameters><parameter name="rejected" type="Long"/></out-parameters></service>
+        <out-parameters><parameter name="rejected" type="Long"/><parameter name="level"/><parameter name="tracing" type="Boolean"/></out-parameters></service>
     <service verb="receive" noun="BrowserReplay" type="rust" location="moqui_core::monitor::receive_replay">
         <description>One chunk of masked rrweb events of a signed-in page (replay-enabled), held to the replay's time and size caps.</description>
         <in-parameters><parameter name="bodyText" required="true" allow-html="any"/></in-parameters></service>

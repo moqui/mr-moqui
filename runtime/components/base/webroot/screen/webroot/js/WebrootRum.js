@@ -22,6 +22,12 @@
  * answer), clicks (browser.user_action.click), frustration (moqui.user_action.frustration: rage, dead, error) and
  * abandoned forms (moqui.form.abandon). What is read of an input is its type, the names of its form and field, and a
  * pointer's position: never a value, a key or a text.
+ *
+ * The level only falls while a page is open: by the user's own choice on their preferences page (moqui.preferenceAppliers),
+ * by the answer to each post, or by another tab of this browser. At off everything stops, tracing and replay included, what
+ * was not sent is dropped, and the records of this browser's deletion token are asked to be deleted. The token is
+ * random, kept in localStorage for the user who is signed in, and sent with each batch (moqui.deletion.id); the next one that is
+ * collected with is a new one.
  */
 (function (root) {
     "use strict";
@@ -177,6 +183,7 @@
         const timeoutMs = options.timeoutMs || 600000;
         let attempt = null, open = 0, settle = null, lastClick = null, clickWait = null, taps = [];
         const dirty = new Map();
+        const listening = [];
         const screen = () => { try { return options.path() || undefined; } catch (_) { return undefined; } };
         const frustration = (type, control) => options.emit("moqui.user_action.frustration",
             { "moqui.frustration.type": type, "moqui.ui.control": control || undefined, "moqui.screen.path": screen() });
@@ -304,10 +311,18 @@
                 if (attempt) end(open > 0 ? "cancelled" : attempt.steps ? (attempt.failed ? "failed" : "ok") : "abandoned");
                 abandon();
             },
+            // nothing more is measured: the open attempt is dropped and the listeners are taken off
+            stop() {
+                drop();
+                dirty.clear();
+                for (const off of listening.splice(0)) off();
+            },
             listen(target) {
-                const on = (type, handle) => target.addEventListener(type, (event) => {
-                    try { handle(event); } catch (_) { /* never in the page's way */ }
-                }, true);
+                const on = (type, handle) => {
+                    const listener = (event) => { try { handle(event); } catch (_) { /* never in the page's way */ } };
+                    target.addEventListener(type, listener, true);
+                    listening.push(() => target.removeEventListener(type, listener, true));
+                };
                 on("input", (event) => api.input("input", event.target));
                 on("change", (event) => api.input("change", event.target));
                 on("keydown", (event) => api.input("keydown", event.target));
@@ -363,12 +378,13 @@
     };
     const rum = moqui.rum = { otlp };
 
-    let settings = null, client = null;
+    let settings = null, client = null, userId = "";
     try {
         const block = root.document && root.document.getElementById("moqui-config");
         const config = block ? JSON.parse(block.textContent || "{}") : {};
         settings = config.rum || null;
         client = config.clientTelemetry || null;
+        userId = String(config.userId || "");
     } catch (_) { settings = null; client = null; }
     if (taskLevel) {
         client = {level: taskLevel};
@@ -376,10 +392,11 @@
         moqui.sessionToken = root.document.querySelector('meta[name="moquiSessionToken"]')?.content;
     }
     // the session's client level; the page has no crash events of its own, so its events start at error
-    const level = levelOf(client && client.level);
-    rum.level = Object.keys(LEVELS).find((name) => LEVELS[name] === level);
+    let level = levelOf(client && client.level);
+    const nameLevel = () => { rum.level = Object.keys(LEVELS).find((name) => LEVELS[name] === level); };
+    nameLevel();
     if ((!settings && level < LEVELS.error) || !root.fetch || !root.performance) return;
-    const rumOn = !!settings;
+    let rumOn = !!settings;
     settings = settings || {};
 
     // the tab session's id, for RUM only: client events alone carry none
@@ -391,25 +408,43 @@
             try { root.sessionStorage.setItem("moqui.rum.session", sessionId); } catch (_) { /* storage blocked */ }
         }
     }
-    const traced = rumOn && sampled(sessionId, Number(settings.sampleRatio));
-    const errorsKept = rumOn ? sampled(sessionId.slice(8), Number(settings.errorSampleRatio)) : level >= LEVELS.error;
+    let traced = rumOn && sampled(sessionId, Number(settings.sampleRatio));
+    const errorsKept = () => rumOn ? sampled(sessionId.slice(8), Number(settings.errorSampleRatio)) : level >= LEVELS.error;
     const nav = taskLevel ? {} : root.navigator || {};
     const resource = { "session.id": sessionId || undefined, "user_agent.original": nav.userAgent, "browser.language": nav.language,
         "browser.platform": nav.userAgentData ? nav.userAgentData.platform : nav.platform, "telemetry.sdk.name": "moqui-rum" };
     const now = () => root.performance.timeOrigin + root.performance.now();
+    // The token the records of this browser are deleted by, the user's own in a browser that several sign in with. A page that
+    // does not know its user (data-attempts) sends none: the server deletes what a user sent by the user too.
+    const DELETION_ID = "moqui.deletion.id";
+    const tokenKey = userId ? DELETION_ID + "." + userId : "";
+    const deletionToken = (create) => {
+        if (!tokenKey) return undefined;
+        try {
+            let token = root.localStorage.getItem(tokenKey) || "";
+            if (!/^[0-9a-f]{32}$/.test(token)) {
+                if (!create) return undefined;
+                token = randomHex(32);
+                root.localStorage.setItem(tokenKey, token);
+            }
+            return token;
+        } catch (_) { return undefined; }
+    };
+    // read for each batch: another tab may have had the token's records deleted
+    const described = () => Object.assign({ [DELETION_ID]: deletionToken(true) }, resource);
     const spans = [];
     const logs = [];
-    // the sampled tab session's replay recorder, set below
-    let replay = null;
+    // the sampled tab session's replay recorder, set below, and the in-app navigation that is open
+    let replay = null, current = null;
     const MAX_QUEUE = 500;
-    const queue = (list, item) => { if (list.length < MAX_QUEUE) list.push(item); };
+    const queue = (list, item) => { if (list.length < MAX_QUEUE && (rumOn || level >= LEVELS.error)) list.push(item); };
     rum.sessionId = sessionId;
 
     // ---- client events and attempts ----
     // each event's level, as the conf's registry declares it (MoquiDefaultConf.xml <telemetry><client>)
     const EVENT_LEVELS = { "browser.user_action.click": LEVELS.interaction, "moqui.user_action.frustration": LEVELS.interaction,
         "moqui.form.abandon": LEVELS.interaction };
-    let eventCount = 0, measured = null;
+    let eventCount = 0, measured = null, observer = null;
     rum.event = (name, attributesOf) => {
         try {
             if (level < (EVENT_LEVELS[name] || LEVELS.interaction) || eventCount >= 1000) return false;
@@ -439,7 +474,7 @@
                 if (!running.delete(finish)) return;
                 root.clearTimeout(timer);
                 if (!["ok", "failed", "cancelled", "abandoned", "timeout", "unknown"].includes(outcome)) return;
-                if (level < LEVELS.interaction && outcome !== "failed" && outcome !== "timeout") return;
+                if (level < LEVELS.error || (level < LEVELS.interaction && outcome !== "failed" && outcome !== "timeout")) return;
                 ready();
                 const end = now(), elapsed = Math.max(0, Math.round(end - start));
                 const blocked = Math.min(elapsed, Math.round(wait));
@@ -472,11 +507,11 @@
         rum.measure = measured;
         measured.listen(root.document);
         try {
-            new root.MutationObserver(() => measured.mutation()).observe(root.document.documentElement,
-                { subtree: true, childList: true, attributes: true, characterData: true });
+            observer = new root.MutationObserver(() => { if (measured) measured.mutation(); });
+            observer.observe(root.document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
         } catch (_) { /* no observer: dead clicks are not told */ }
-        root.addEventListener("pagehide", () => { measured.leave("pagehide"); flush(); });
-        root.addEventListener("popstate", () => measured.leave("back"));
+        root.addEventListener("pagehide", () => { if (measured) measured.leave("pagehide"); flush(); });
+        root.addEventListener("popstate", () => { if (measured) measured.leave("back"); });
     }
 
     // ---- posting ----
@@ -485,9 +520,51 @@
         if (!token) return Promise.resolve(details ? { ok: false, status: 0 } : false);
         return root.fetch(path, { method: "POST", keepalive: utf8Length(body) < 60000, credentials: "same-origin",
             headers: { "Content-Type": "application/json", "X-CSRF-Token": token }, body })
-            .then((response) => details ? { ok: response.ok, status: response.status } : response.ok,
-                () => details ? { ok: false, status: 0 } : false);
+            .then((response) => {
+                if (!details && response.ok) heard(response);
+                return details ? { ok: response.ok, status: response.status } : response.ok;
+            }, () => details ? { ok: false, status: 0 } : false);
     };
+    // The answer to a batch says what holds for the user now: turned down in another browser, or by an administrator.
+    const heard = (response) => {
+        if (typeof response.json !== "function") return;
+        response.json().then((answer) => {
+            if (answer && typeof answer.level === "string") lower(answer.level, answer.tracing !== false);
+        }).catch(() => { /* no answer to read */ });
+    };
+    // Collect at `name` from now on, when that is less than before; tracing false ends RUM and its replay. Never more: a
+    // higher level holds from the next page on.
+    const lower = (name, tracing) => {
+        const wanted = LEVELS[name];
+        if (wanted === undefined) return;
+        if (!tracing && rumOn) {
+            rumOn = traced = false;
+            if (current) { root.clearTimeout(current.timer); current = null; }
+            if (replay) { replay.stop("turned off"); replay = null; }
+            spans.splice(0, spans.length, ...spans.filter((span) => span.name === "moqui.attempt"));
+        }
+        if (wanted < level) { level = wanted; nameLevel(); }
+        if (level >= LEVELS.error) return;
+        if (measured) { measured.stop(); measured = null; }
+        if (observer) { observer.disconnect(); observer = null; }
+        if (rumOn) return;
+        // the page has nothing left to send
+        spans.length = logs.length = 0;
+        root.clearInterval(flushing);
+    };
+    // The user's own choice of a level. off has the records of the token deleted; its removal tells the other tabs.
+    rum.choose = (name) => {
+        const off = LEVELS[name] === LEVELS.off;
+        const token = off ? deletionToken(false) : undefined;
+        lower(name, !off);
+        if (!token) return;
+        try { root.localStorage.removeItem(tokenKey); } catch (_) { /* storage blocked */ }
+        const request = otlp.event({ time: now(), name: "moqui.telemetry.deletion_request", attributes: { [DELETION_ID]: token } });
+        post("/rum/logs", JSON.stringify(otlp.logs([request], { "telemetry.sdk.name": "moqui-rum" })));
+    };
+    root.addEventListener("storage", (event) => {
+        if (event && tokenKey && event.key === tokenKey && event.newValue === null) lower("off", false);
+    });
     // Batches small enough for a keepalive post.
     const batches = (items, build) => {
         const out = [];
@@ -504,13 +581,19 @@
     const flush = () => {
         try {
             if (!moqui.sessionToken) return;
-            if (spans.length) for (const body of batches(spans.splice(0), (part) => otlp.traces(part, resource))) post("/rum/traces", body);
-            if (logs.length) for (const body of batches(logs.splice(0), (part) => otlp.logs(part, resource))) post("/rum/logs", body);
+            if (spans.length) for (const body of batches(spans.splice(0), (part) => otlp.traces(part, described()))) post("/rum/traces", body);
+            if (logs.length) for (const body of batches(logs.splice(0), (part) => otlp.logs(part, described()))) post("/rum/logs", body);
             if (replay) replay.flush();
         } catch (error) { console.info("RUM flush failed", error); }
     };
     rum.flush = flush;
-    root.setInterval(flush, 10000);
+    const flushing = root.setInterval(flush, 10000);
+    // the shell applies the preferences that a request set (moqui.applyPreference), once it is there
+    const attach = () => {
+        if (moqui.preferenceAppliers) moqui.preferenceAppliers["telemetry.client.level"] = (value) => { if (value) rum.choose(value); };
+    };
+    if (root.document.readyState === "loading") root.document.addEventListener("DOMContentLoaded", attach);
+    else attach();
     if (taskLevel) {
         root.addEventListener("visibilitychange", () => { if (root.document.visibilityState === "hidden") flush(); });
         root.addEventListener("pagehide", flush);
@@ -553,7 +636,6 @@
     root.addEventListener("load", () => root.setTimeout(finishLoad, 5000));
 
     // ---- in-app navigation ----
-    let current = null;
     const endNavigation = (navigation) => {
         if (current !== navigation || navigation.pending > 0) return;
         current = null;
@@ -602,7 +684,7 @@
                 step = false;
                 try { measured.requestEnd(status, !!error || Number(status) >= 400); } catch (_) { /* never in the page's way */ }
             }
-            if (!item) return;
+            if (!item || !traced) return;
             try {
                 queue(spans, otlp.span({ traceId: item.traceId, spanId: item.spanId, parentSpanId: item.parentSpanId, name: item.method, kind: "client",
                     start: item.start, end: now(), error, attributes: { "http.request.method": item.method, "url.path": item.path, "http.response.status_code": status || undefined } }));
@@ -618,7 +700,7 @@
     const seen = new Set();
     rum.error = (error, where) => {
         try {
-            if (!errorsKept || errorCount >= 50) return;
+            if (!errorsKept() || errorCount >= 50) return;
             const message = (error && error.message) || String(error);
             const stack = (error && error.stack) ? String(error.stack).slice(0, 8000) : "";
             const key = message + "\n" + stack.slice(0, 500);

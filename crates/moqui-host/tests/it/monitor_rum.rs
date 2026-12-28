@@ -1,7 +1,8 @@
 //! Browser RUM and session replay on a real seeded PostgreSQL server: the qvt shell loads the RUM script only for a
 //! signed-in user, /rum/traces and /rum/logs take a session's OTLP/JSON under its CSRF token with the session's
 //! identity forced on, and /rum/replay holds a replay to its size cap, readable only with MONITOR_REPLAY
-//! (plans/archive/Monitoring.md, Later: Browser RUM).
+//! (plans/archive/Monitoring.md, Later: Browser RUM). A user who turns it off has what they sent deleted and sends nothing
+//! more, and an ingest key for client events only sends nothing else.
 #![cfg(all(unix, feature = "embedded-postgres", feature = "axum", feature = "telemetry"))]
 use crate::common::{self, exchange, http_request, merge_cookies, session_token, sign_in};
 use moqui_lib::object::Value;
@@ -54,7 +55,7 @@ fn signed_in_pages_send_rum_under_their_own_identity_and_replays_keep_to_their_c
         Some(
             r#"<entity-facade-xml type="seed"><moqui.security.UserAccount userId="RUM_VIEWER" username="rum.viewer" disabled="N"/></entity-facade-xml>"#,
         ),
-        r#"<telemetry sample-ratio="0"><browser enabled="true" replay-enabled="true" replay-max-bytes="700000"/></telemetry>"#,
+        r#"<telemetry sample-ratio="0"><client level="interaction"/><browser enabled="true" replay-enabled="true" replay-max-bytes="700000"/></telemetry>"#,
         &[],
     );
     let address = gate.server.address();
@@ -207,6 +208,78 @@ fn signed_in_pages_send_rum_under_their_own_identity_and_replays_keep_to_their_c
         .is_some_and(|list| matches!(list, Value::List(items) if !items.is_empty()));
     assert!(!leaked, "{searched:?}");
     context.message().clear_errors();
+    // Turned off by the user: what the page sent is deleted, and from then on nothing is taken of it, tracing included.
+    let call = |name: &str, parameters: &[(&str, &str)]| {
+        let parameters = parameters
+            .iter()
+            .map(|(name, value)| (name.to_string(), Value::string(*value)))
+            .collect();
+        let out = moqui_core::service::sync(&format!("org.moqui.monitor.MonitorServices.{name}"), &parameters).unwrap();
+        assert_eq!(context.message().errors().to_vec(), Vec::<String>::new(), "{name}");
+        moqui_lib::json::to_json(&Value::Map(out.into_iter().collect()))
+    };
+    let choice = call("get#ClientTelemetryChoice", &[]);
+    assert_eq!(choice["level"], "interaction");
+    assert_eq!(choice["levelList"].as_array().map(Vec::len), Some(4), "{choice}");
+    let settings = call("get#BrowserSettings", &[]);
+    assert_eq!(settings["optedOut"], false);
+    let deleted = call("set#ClientTelemetryLevel", &[("level", "off")]);
+    assert!(
+        deleted["deletedCount"].as_u64() >= Some(4),
+        "a span, a log record and two parts of a replay: {deleted}"
+    );
+    let left = |index: &str, field: &str, value: &str| {
+        let query = moqui_core::search::Query::eq(field, Value::string(value));
+        search
+            .search(
+                &moqui_core::search::Target::Index(index.into()),
+                &moqui_core::search::SearchRequest::new(query),
+            )
+            .unwrap()
+            .hits
+            .len()
+    };
+    let (status, text) = post(address, "/rum/traces", &cookie, Some(&token), &spans(trace, now));
+    let answer: Json = serde_json::from_str(&text).unwrap();
+    assert_eq!(status, 200, "{text}");
+    assert_eq!((&answer["level"], &answer["tracing"]), (&json!("off"), &json!(false)));
+    assert!(post(address, "/rum/replay", &cookie, Some(&token), &chunk(0)).0 >= 400);
+    moqui_core::telemetry::for_factory(factory).flush();
+    assert_eq!(left("otel_spans", "trace_id", trace), 0);
+    assert_eq!(left("otel_logs", "trace_id", trace), 0);
+    assert_eq!(left("browser_replays", "user.id", "EX_JOHN_DOE"), 0);
+    let settings = call("get#BrowserSettings", &[]);
+    assert_eq!(
+        (&settings["level"], &settings["optedOut"]),
+        (&json!("off"), &json!(true))
+    );
+    let (_, _, page) = browser(address, "john.doe");
+    assert!(
+        !page.contains("/js/WebrootRum.js"),
+        "and a page is not given the script"
+    );
+
+    // A key for client events only: a declared event is taken, a plain log record is not, and it writes no annotation.
+    let key = call("create#IngestKey", &[("source", "app-fixture"), ("clientOnly", "Y")]);
+    let bearer = format!("Bearer {}", key["accessToken"].as_str().unwrap());
+    let send = |path: &str, body: &Json| {
+        let headers = [("Authorization", bearer.as_str()), ("Content-Type", "application/json")];
+        let (status, _, text) = exchange(address, &http_request("POST", path, &headers, &body.to_string()));
+        (status, serde_json::from_str::<Json>(&text).unwrap_or_default())
+    };
+    let record =
+        |event: &str| json!({"timeUnixNano":(now * 1_000_000).to_string(),"severityNumber":9,"eventName":event});
+    let logs = json!({"resourceLogs":[{"scopeLogs":[{"logRecords":[record("app.crash"), record("")]}]}]});
+    let (status, answer) = send("/v1/logs", &logs);
+    assert_eq!(
+        (status, &answer["partialSuccess"]["rejectedLogRecords"]),
+        (200, &json!("1")),
+        "{answer}"
+    );
+    let annotation = json!({"title":"deployed","source":"deploy"});
+    assert_eq!(send("/v1/annotations", &annotation).0, 403);
+    moqui_core::telemetry::for_factory(factory).flush();
+    assert_eq!(left("otel_logs", "source.name", "app-fixture"), 1);
     // An anonymous page is not given RUM.
     let (_, _, anonymous) = exchange(address, &http_request("GET", "/Login", &[("Accept", "text/html")], ""));
     assert!(!anonymous.contains("/js/WebrootRum.js"));

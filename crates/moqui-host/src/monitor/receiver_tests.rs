@@ -135,7 +135,7 @@ fn a_receiver_with_no_store_answers_503() {
             message: String::new(),
         })
     };
-    let refused = super::enqueue(factory, "test", |_| decoded()).unwrap_err();
+    let refused = super::enqueue(factory, "test", false, |_| decoded()).unwrap_err();
     assert_eq!(refused.status, 503);
     assert!(
         refused.message.contains("search is not installed"),
@@ -143,7 +143,7 @@ fn a_receiver_with_no_store_answers_503() {
         refused.message
     );
     moqui_core::telemetry::for_factory(factory).set_exporter(std::sync::Arc::new(Kept));
-    assert!(super::enqueue(factory, "test", |_| decoded()).is_ok());
+    assert!(super::enqueue(factory, "test", false, |_| decoded()).is_ok());
 }
 
 /// A key in the active shed set is rejected immediately before taking a concurrency permit or calling the database,

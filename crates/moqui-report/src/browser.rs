@@ -4,7 +4,9 @@
 //! on, within its body limit and its session's rate; the page's identity is replaced with the session's
 //! (`moqui_core::telemetry::browser::scrub`); a token route's token is left out of every string, records and replay
 //! events alike (`token_route::redact_json`); and a replay is held to its time and byte caps. Replays are read back
-//! only by a user with `MONITOR_REPLAY`, and each read is logged.
+//! only by a user with `MONITOR_REPLAY`, and each read is logged. A user who turned collection off
+//! (`telemetry.client.level` `off`, which `set#ClientTelemetryLevel` sets) sends nothing: their posts are answered with that,
+//! so an open page stops, and only a deletion request is taken.
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::Mutex;
@@ -14,8 +16,8 @@ use moqui_core::context::ExecutionContext;
 use moqui_core::entity::document::Document;
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_core::search::{self, telemetry::REPLAYS, Query, SearchRequest, SortField, Target};
-use moqui_core::telemetry::browser::{scrub, BrowserIdentity};
-use moqui_core::telemetry::client::{Level, ATTEMPT};
+use moqui_core::telemetry::browser::{scrub, BrowserIdentity, SOURCE};
+use moqui_core::telemetry::client::{Level, Origin, ATTEMPT, DELETION_REQUEST, PREFERENCE};
 use moqui_core::telemetry::ingest::{Decoder, Signal};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -46,6 +48,8 @@ pub fn register(registry: &mut NativeRegistry) -> Result<(), moqui_core::context
         ("list_replays", list_replays),
         ("get_replay", get_replay),
         ("browser_settings", browser_settings),
+        ("client_choice", client_choice),
+        ("set_client_level", set_client_level),
     ] {
         registry.service_function(&format!("moqui_core::monitor::{name}"), function)?;
     }
@@ -65,7 +69,7 @@ fn setting(ec: &ExecutionContext, name: &str) -> String {
     ec.factory().conf_setting(BROWSER, name)
 }
 
-/// The settings a page reads to decide what to send: none unless RUM is on and someone is signed in.
+/// The settings a page reads to decide what to send: none unless RUM is on for the user who is signed in.
 pub fn page_settings(ec: &ExecutionContext) -> Option<Json> {
     if !rum_on(ec) || signed_in().is_err() {
         return None;
@@ -101,13 +105,114 @@ pub fn client_level(ec: &ExecutionContext) -> &'static str {
 }
 
 /// [`page_settings`] as a service, for the qvt shell: `settings` is empty when the page sends nothing. `level` is the
-/// session's client telemetry level ([`client_level`]), which the page and the app shells collect at.
+/// session's client telemetry level ([`client_level`]), which the page and the app shells collect at; `optedOut` that the
+/// user chose `off` themselves, on which an app has its earlier records deleted.
 fn browser_settings(ec: &ExecutionContext, _: &ServiceInfo<'_>, _: &Parameters) -> Result<Parameters, Error> {
     let settings = page_settings(ec).map_or(Value::Null, |json| moqui_lib::json::from_json(&json));
     Ok(Parameters::from_iter([
         ("settings".to_string(), settings),
         ("level".to_string(), Value::string(client_level(ec))),
+        (
+            "optedOut".to_string(),
+            Value::Bool(signed_in().is_ok() && moqui_core::telemetry::client::chose_off(ec.factory())),
+        ),
     ]))
+}
+
+/// The levels a user may choose, the ceiling first and `off` last, each with its sentence, where `{0}` is for the days
+/// the groups of errors are kept; none where they may not.
+fn choices(ceiling: Level, may_lower: bool) -> Vec<(Level, &'static str)> {
+    if !may_lower || ceiling == Level::Off {
+        return Vec::new();
+    }
+    [
+        (
+            Level::Interaction,
+            "Errors, and how screens, forms and searches are used. Never what you type.",
+        ),
+        (Level::Error, "Errors, crashes and tasks that failed."),
+        (Level::Crash, "Only crashes of the mobile app."),
+        (
+            Level::Off,
+            "Nothing, and what was sent before is deleted. Groups of errors (up to {0} days) and totals stay; they do not say who.",
+        ),
+    ]
+    .into_iter()
+    .filter(|(level, _)| *level <= ceiling)
+    .collect()
+}
+
+/// `get#ClientTelemetryChoice`: the signed-in user's level and the levels they may choose, for a preferences page. An
+/// empty `levelList` says to leave the setting out: this server collects nothing, or lets nobody lower it.
+fn client_choice(ec: &ExecutionContext, _: &ServiceInfo<'_>, _: &Parameters) -> Result<Parameters, Error> {
+    use moqui_core::telemetry::client;
+    let levels = match signed_in() {
+        Ok(_) => choices(client::ceiling(ec.factory()), client::user_may_lower(ec.factory())),
+        Err(_) => Vec::new(),
+    };
+    let days = ec.factory().conf_setting("telemetry", "error-retention-days");
+    let levels = levels
+        .into_iter()
+        .map(|(level, sentence)| {
+            let description = moqui_core::l10n::localize(sentence)
+                .unwrap_or_else(|_| sentence.to_string())
+                .replace("{0}", &days);
+            Value::Map(moqui_lib::object::ValueMap::from_iter([
+                ("level".to_string(), Value::string(level.as_str())),
+                ("description".to_string(), Value::String(description)),
+            ]))
+        })
+        .collect();
+    Ok(Parameters::from_iter([
+        ("level".to_string(), Value::string(client_level(ec))),
+        ("levelList".to_string(), Value::List(levels)),
+        ("tracing".to_string(), Value::Bool(rum_enabled(ec))),
+    ]))
+}
+
+/// `set#ClientTelemetryLevel`: the signed-in user's own `level`, at most the ceiling. `off` also deletes what their pages
+/// sent, in every browser, once the choice holds for each request ([`moqui_core::telemetry::client::delete_person_now`]).
+/// Only the user sets it (`own-preference` of the conf): no agent of theirs, and nobody in their name.
+fn set_client_level(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result<Parameters, Error> {
+    use moqui_core::telemetry::client;
+    let user = signed_in()?;
+    let level = Level::parse(text(p, "level"))
+        .filter(|level| {
+            choices(client::ceiling(ec.factory()), client::user_may_lower(ec.factory()))
+                .iter()
+                .any(|(offered, _)| offered == level)
+        })
+        .ok_or_else(|| Error::new("This server does not offer that choice."))?;
+    let facade = ec
+        .factory()
+        .entity()
+        .ok_or_else(|| Error::new("entity facade is unavailable"))?;
+    // in a transaction of its own: a page's post after the deletion has to find the choice made
+    let transactions = facade.transactions_for("moqui.security.UserPreference")?;
+    transactions.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
+        moqui_core::user::set_preference(PREFERENCE, Some(level.as_str()))
+            .map_err(|error| Error::new(error.to_string()))
+    })?;
+    // a preference that was not written is only logged there
+    if moqui_core::user::get_own_preference(PREFERENCE)?.as_deref() != Some(level.as_str()) {
+        return Err(Error::new("The choice could not be saved."));
+    }
+    let mut deleted = 0;
+    if level == Level::Off {
+        deleted = client::delete_person_now(ec.factory(), &user).map_err(|error| {
+            tracing::error!(
+                user,
+                "client telemetry of a user who turned it off was not all deleted: {error}"
+            );
+            Error::new(
+                "Reporting is off, but what was sent before could not all be deleted. Save it again to try once more.",
+            )
+        })?;
+    }
+    Ok(Parameters::from_iter([(
+        "deletedCount".to_string(),
+        Value::I64(i64::try_from(deleted).unwrap_or(i64::MAX)),
+    )]))
 }
 
 fn signed_in() -> Result<String, Error> {
@@ -116,13 +221,16 @@ fn signed_in() -> Result<String, Error> {
         .ok_or_else(|| Error::new("browser telemetry requires a signed-in session"))
 }
 
-/// The session's user and visit, a body within the limit, and a request within the session's rate.
-fn admit(ec: &ExecutionContext, body: &str, replay: bool) -> Result<(String, String), Error> {
-    if !takes(
-        rum_on(ec),
-        replay,
+/// The session's user and visit and what is taken of the post, for a body within the limit and a request within the
+/// session's rate.
+fn admit(ec: &ExecutionContext, body: &str, replay: bool) -> Result<(String, String, Taken), Error> {
+    let taken = taken(
+        rum_enabled(ec),
+        moqui_core::telemetry::client::turned_off(ec.factory()),
         moqui_core::telemetry::client::user_level(ec.factory()),
-    ) {
+        moqui_core::telemetry::client::ceiling(ec.factory()),
+    );
+    if taken == Taken::Nothing || (replay && taken != Taken::All) {
         return Err(Error::new("browser telemetry is off"));
     }
     let user = signed_in()?;
@@ -143,26 +251,58 @@ fn admit(ec: &ExecutionContext, body: &str, replay: bool) -> Result<(String, Str
     {
         return Err(Error::new("browser telemetry rate limit exceeded"));
     }
-    Ok((user, visit))
+    Ok((user, visit, taken))
 }
 
-fn rum_on(ec: &ExecutionContext) -> bool {
+/// Whether this server traces browsers (RUM).
+fn rum_enabled(ec: &ExecutionContext) -> bool {
     setting(ec, "enabled") == "true"
 }
 
-/// Whether a page's post is taken: with RUM on any, and with it off the errors and client events of a user whose client
-/// level has a page send them (`error` and above, telemetry/client.rs), never a replay.
-fn takes(rum: bool, replay: bool, level: Level) -> bool {
-    rum || (!replay && level >= Level::Error)
+/// [`rum_enabled`] for the signed-in user: not for one who turned collection off.
+fn rum_on(ec: &ExecutionContext) -> bool {
+    rum_enabled(ec) && !moqui_core::telemetry::client::turned_off(ec.factory())
 }
 
-/// With RUM off, the attempts are the only spans a page sends: the others are taken out. Answers how many.
-fn attempts_only(index: &str, documents: &mut Vec<Document>) -> u64 {
-    if index != moqui_core::search::telemetry::SPANS {
-        return 0;
+/// What is taken of a page's post.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Taken {
+    /// RUM: every span, log record and replay, and the client events of the user's level.
+    All,
+    /// The errors, client events and attempts of the user's level.
+    Events,
+    /// The requests to delete what a token was sent with, of a user whose pages send nothing else any more.
+    Deletions,
+    /// This server collects nothing.
+    Nothing,
+}
+
+/// With RUM on for the user all is taken, and else the errors and client events of one whose client level has a page
+/// send them (`error` and above, telemetry/client.rs).
+fn taken(rum: bool, turned_off: bool, level: Level, ceiling: Level) -> Taken {
+    if rum && !turned_off {
+        Taken::All
+    } else if level >= Level::Error {
+        Taken::Events
+    } else if rum || ceiling != Level::Off {
+        Taken::Deletions
+    } else {
+        Taken::Nothing
     }
+}
+
+/// Take out of `documents` what [`Taken`] does not have: with RUM off the attempts are the only spans a page sends, and
+/// a user whose pages send nothing asks for deletions alone. Answers how many.
+fn keep_taken(taken: Taken, index: &str, documents: &mut Vec<Document>) -> u64 {
+    let spans = index == moqui_core::search::telemetry::SPANS;
+    let is = |document: &Document, key: &str, value: &str| document.get(key).and_then(Value::as_str) == Some(value);
     let before = documents.len();
-    documents.retain(|document| document.get("name").and_then(Value::as_str) == Some(ATTEMPT));
+    documents.retain(|document| match taken {
+        Taken::All => true,
+        Taken::Events => !spans || is(document, "name", ATTEMPT),
+        Taken::Deletions => !spans && is(document, "event_name", DELETION_REQUEST),
+        Taken::Nothing => false,
+    });
     (before - documents.len()) as u64
 }
 
@@ -305,10 +445,11 @@ fn service_name(ec: &ExecutionContext) -> String {
     }
 }
 
-/// `signal` (traces or logs) and the page's OTLP/JSON `bodyText`. Answers the records refused.
+/// `signal` (traces or logs) and the page's OTLP/JSON `bodyText`. Answers the records refused, and the `level` and
+/// `tracing` that hold for the user now, by which an open page collects from then on.
 fn receive_browser(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result<Parameters, Error> {
     let body = text(p, "bodyText");
-    let (user, visit) = admit(ec, body, false)?;
+    let (user, visit, taken) = admit(ec, body, false)?;
     let signal = match text(p, "signal") {
         "traces" => Signal::Traces,
         "logs" => Signal::Logs,
@@ -341,12 +482,8 @@ fn receive_browser(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
     let mut decoded = ec
         .factory()
         .extension(|_| Decoder::default())
-        .decode_value(signal, &json, "browser", "browser");
-    let rum_only = if rum_on(ec) {
-        0
-    } else {
-        attempts_only(decoded.index, &mut decoded.documents)
-    };
+        .decode_value(signal, &json, SOURCE, SOURCE);
+    let not_taken = keep_taken(taken, decoded.index, &mut decoded.documents);
     // client events and attempts are held to the registry and to this user's level (telemetry/client.rs)
     let sender_key = format!("{user}/{visit}");
     let client_refused = moqui_core::telemetry::client::admit(
@@ -355,7 +492,7 @@ fn receive_browser(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
         &mut decoded.documents,
         &moqui_core::telemetry::client::Sender {
             level: moqui_core::telemetry::client::user_level(ec.factory()),
-            strict: true,
+            origin: Origin::Browser,
             key: &sender_key,
         },
     );
@@ -365,13 +502,17 @@ fn receive_browser(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
             document.insert("moqui.visit.id".into(), Value::string(&visit));
         }
     }
-    let rejected = decoded.rejected + refused + rum_only + client_refused;
+    let rejected = decoded.rejected + refused + not_taken + client_refused;
     telemetry.note_dropped(rejected);
     telemetry.try_ingest(decoded.index, decoded.documents)?;
-    Ok(Parameters::from_iter([(
-        "rejected".to_string(),
-        Value::I64(i64::try_from(rejected).unwrap_or(i64::MAX)),
-    )]))
+    Ok(Parameters::from_iter([
+        (
+            "rejected".to_string(),
+            Value::I64(i64::try_from(rejected).unwrap_or(i64::MAX)),
+        ),
+        ("level".to_string(), Value::string(client_level(ec))),
+        ("tracing".to_string(), Value::Bool(taken == Taken::All)),
+    ]))
 }
 
 /// The time and bytes each replay has used, and whose it is.
@@ -431,7 +572,7 @@ fn page_path(url: &str) -> String {
 /// events the page recorded, already masked there.
 fn receive_replay(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result<Parameters, Error> {
     let body = text(p, "bodyText");
-    let (user, visit) = admit(ec, body, true)?;
+    let (user, visit, _) = admit(ec, body, true)?;
     if setting(ec, "replay-enabled") != "true" {
         return Err(Error::new("session replay is off"));
     }

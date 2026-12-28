@@ -119,10 +119,23 @@ attempt at a task is a span named `moqui.attempt` (`moqui.attempt.task`, `.outco
 | `error` | Errors, failed and timed-out attempts, `app.jank` |
 | `interaction` | Attempts, form, search, frustration, undo and demand events |
 
-A user lowers their own level with the preference `telemetry.client.level` (unless `user-may-lower="false"`). A
-preference cannot raise the level above the ceiling. `get#BrowserSettings` answers the session's level as `level`.
-A page or an app reads it there and cannot raise it. The server holds a browser's records to that level, and an
-ingest key's to the ceiling.
+A user chooses their own level, up to the ceiling, under Reports of errors and use on their preferences page
+(`get#ClientTelemetryChoice`, `set#ClientTelemetryLevel`). The setting is not there while the server collects nothing or with
+`user-may-lower="false"`. It is kept as the preference `telemetry.client.level`, which only the person sets
+(`own-preference` of the conf); one given to a user group holds for its members who chose nothing. A choice stays as it
+was made when the ceiling is raised later. The account of a child ([guarded](../ai/Guarded-Accounts.md)) is measured as
+anyone's, and has the same setting.
+
+`off` also ends browser tracing (`telemetry/browser`: page loads, requests, navigation, script errors, replay) for that
+person, in the page and at the server. The server's own spans and logs of their requests go on.
+
+`get#BrowserSettings` answers the session's level as `level`. A page or an app reads it there and cannot raise it. The
+server holds a browser's records to that level, and an ingest key's to the ceiling. It reads the preference through the entity
+cache, not from the database for each batch: a cached value has no time limit and is dropped when the preference is
+written, at once on this server and on the others of a cluster by the cache's own messages. A page that is open stops when
+the user turns it off in it or in another tab of that browser. In another browser it stops with its next batch, whose
+answer has the level that holds now; the server takes nothing of that batch. A higher level holds from the next page
+load.
 
 **Registry.** Each `<event name level attributes enums max-per-minute>` declares one event. The framework declares
 its own in `MoquiDefaultConf.xml`. A component declares its events in its `MoquiConf.xml`, in its own namespace.
@@ -142,7 +155,8 @@ its own in `MoquiDefaultConf.xml`. A component declares its events in its `Moqui
 | The event is not declared (a browser's event, or an ingest key's event in the namespace of a declared one) | Record refused | `client_events_refused{reason="undeclared"}` |
 | The event's level is above the sender's level | Record refused | `reason="level"` |
 | More than `max-per-minute` from one sender | Record refused | `reason="rate"` |
-| The record carries a deleted token | Record refused | `reason="deleted"` |
+| The record carries a deleted token, its own or on its resource | Record refused | `reason="deleted"` |
+| Anything but a declared event or an attempt, with an ingest key for client events only | Record refused; an annotation or a recovery report is answered with 403 | `reason="undeclared"` |
 | More than 4 deletion requests a minute from one session, or 60 with one ingest key | Request refused | `reason="rate"` |
 | A declared event with a body, an attempt with events or an `exception.*` attribute | The body, events and attributes dropped, the record kept | `client_attributes_dropped` |
 | An attribute that the event does not declare | Attribute dropped | `client_attributes_dropped` |
@@ -158,20 +172,34 @@ name: letters, digits and `_ $ # . : / -`, from a letter or `_`, with fewer than
 **What names the sender.** The server writes `user.id` and the visit on a browser's records, as on its spans, and
 its own version as their `service.version`: a page's word for these is left out. An ingest key's records keep the resource
 attributes they are sent with; the key says which source they are of. A key built into an app can be read by whoever has the
-app, so take its records as any client's word: give each app a source of its own, with no other right.
+app, so take its records as any client's word: give each app a key of its own, marked **Client events only** (Monitor ›
+Sources, `IngestKey.clientOnly`). The server then takes the declared events and attempts with it, and no other log record,
+span, metric, annotation or report. Any other key works as before.
 
-**Deletion.** A client sends a random `moqui.deletion.id` (16 to 64 letters, digits and dashes) with each record
-while it collects. When the user turns collection off, it sends one `moqui.telemetry.deletion_request` event with
-that token, at any level. The server deletes the logs and spans with the token from the last 7 days, and it refuses
-later records with the token for 7 days (`client_deletion_requests` counts the requests). A record still in the
-export queue when the request comes is stored after it. No shipped client sends a token yet, neither the page nor the
-Android shell: with collection turned off they send nothing more, and what they sent goes with its retention, the log
-records and spans after 7 days. What is made of them stays longer and names no user: the errors' groups (90 days, with a
-sample of the error), the hour rollups (90 days) and the monitor's baselines and regressions.
+**Deletion.** A user who turns collection off has what was sent before deleted, in two ways:
+
+- **By the user.** `set#ClientTelemetryLevel` with `off` deletes, before it answers, what every browser the user was signed in
+  with sent: their client events and attempts, browser tracing and session replays, and the server's client events of
+  their work. If that fails or takes too long, the setting is off all the same and the page says to save it again.
+- **By a token.** A client sends a random `moqui.deletion.id` (16 to 64 letters, digits and dashes) with its records, on each or on
+  their resource. One `moqui.telemetry.deletion_request` event with that token, at any level, has the server delete the
+  logs and spans with it from the last 7 days and refuse later ones for 7 days (`client_deletion_requests` counts the
+  requests). A record still in the export queue when the request comes is stored after it. A page keeps its token in the browser's
+  `localStorage`, one for each user who signs in there; the Android shell keeps one for each account. Each sends the request
+  when the user chose `off`, and collects with a new token if it is turned on again.
+
+The Android shell's records name no user, so only their token deletes them: that happens when the app next comes to the front
+and sees the choice, and again until the server took it. A level that an administrator lowers, or a preference of a
+user group, stops the records and deletes none. What is made of the records stays and names no user: the errors' groups
+(90 days, with a sample of the error), the hourly totals (90 days) and the daily ones made of them (`day-retention-days`, 730), and
+the monitor's baselines and regressions. The server's own spans and logs of the user's requests stay for their retention.
 
 **Rollups.** `rollup_TelemetryMetrics_hourly` writes hour metrics that outlive the events: `moqui.client.events` by
 `service.name`, `service.version` and `event_name`, and `moqui.attempt.count`, `moqui.attempt.cost_ms` (a histogram of
-the attempt's time) and `moqui.attempt.inputs` (of `moqui.input.count`) by service, version, task, outcome and reason.
+the attempt's time) and `moqui.attempt.inputs` (of `moqui.input.count`) by service, version, task, outcome and reason. Each
+has `moqui.people` in its `attributes`: the distinct users its records are of, counted then because the records are gone
+later. A record with no user counts as nobody. A day has the highest number of its hours, so the least it can be. No shipped
+dataset leaves out small groups of these totals.
 
 **What each emitter sends.** No emitter reads a field's value, a key or a label. A control is named by its form and
 field names, or by a link's last path step where that is a screen's name under `/apps` or `/qapps` (any
@@ -186,7 +214,7 @@ other link has no name). In a page, nothing is counted in a password or one-time
 | | `error` | `app.jank` (slow frames) |
 | | `interaction` | Rage taps (4 in 1 s within 50 dp) and dead taps (no draw past the press, window change or request in 3 s) on native views. Text fields, sliders, lists, the WebView (its page measures itself) and `FLAG_SECURE` windows are not measured. `Measure` can send attempts and `moqui.undo` too; no native screen does yet |
 
-A page's level is `clientTelemetry.level` of its config. With the level below `error` and RUM off, `qapps.xml` does
+A page's level is `clientTelemetry.level` of its config (`optedOut` there: the user chose `off` themselves). With the level below `error` and RUM off, `qapps.xml` does
 not load `WebrootRum.js`, so the page creates nothing and sends nothing. With RUM off and the level `error` or above
 the server takes the page's errors, events and attempts, within the body and rate limits of `<telemetry><browser>`, and
 no other span and no replay. The server writes its events only for a
@@ -325,7 +353,7 @@ The dedicated port uses TLS when the HTTPS listener has certificates, otherwise 
 - Each sender needs an ingest key: Monitor › Sources › Create key, which shows the token once. Send it as
   `Authorization: Bearer <token>` or an `api_key` header (gRPC metadata of the same names). A key names its source, which is recorded on everything it
   sends, and belongs to a user who must keep the `MONITOR_INGEST` permission. Keys expire (90 days by default) and
-  can be revoked. They cannot sign in.
+  can be revoked. They cannot sign in. Give a key that is built into an app **Client events only** ([Client events](#client-events)).
 - Limits per `telemetry/receiver`: body size (4 MiB), requests per minute per key (600) and concurrent requests (8).
   Optional per-key adaptive load shedding (`shed-mode="off|shadow|enforce"`, `shed-cpu-trip`, `shed-cpu-release`,
   `shed-queue-trip`, `shed-queue-release`, `shed-step-seconds`, `shed-retry-after`) protects CPU and the telemetry
@@ -1022,18 +1050,22 @@ is `framework/test/ReportDrill.spec.js`.
 
 ### Small groups
 
-A dataset definition with `minGroupCount` (a whole number of records, or `telemetry/client@small-group` for that
-setting's) shows groups of at least that many records only (PR-8). It is read in `resolve_dataset` (`crates/moqui-report/src/lib.rs`) and holds for every caller of a query:
+A dataset definition with `minGroupCount` (a whole number of people, or `telemetry/client@small-group` for that
+setting's) shows groups of the records of at least that many people only (PR-8). The people are the distinct values of its
+`minGroupField` (`user.id` when it names none); a record with no value there is of nobody and does not fill a group. It is read in `resolve_dataset` (`crates/moqui-report/src/lib.rs`) and holds for every caller of a query:
 
-- A bucket of a terms, date, histogram, range or filters aggregation, or a filter aggregation's one group, with fewer
-  records is returned with its key, `doc_count` null and `suppressed: true`; nothing under it is returned. The result
+- A bucket of a terms, date, histogram, range or filters aggregation, or a filter aggregation's one group, of fewer
+  people is returned with its key, `doc_count` null and `suppressed: true`; nothing under it is returned. The result
   has a `small_groups_suppressed` notice with the number of groups.
-- When fewer records than that match the whole query, it returns no frame, only the notice.
+- When the records of fewer people match the whole query, it returns no frame, only the notice.
+- A terms aggregation by the user, the visit, the session or the deletion token is refused: its keys would say who.
 - Its records are not listed: a `documents` query, `query#Documents`, a top-hits aggregation, a graph and a drill's
   records are refused.
 
-The shipped experience datasets take `telemetry/client@small-group` (5), and `cases` sets 5. It is a number of records, not
-of people: five records may be one person's. It also hides one answer's small groups and not what two answers tell
+The shipped experience datasets take `telemetry/client@small-group` (5), and `cases` sets 5, by its `actorKey`. What the
+Android shell and other senders with an ingest key send without a `user.id` counts as nobody's, so a group of only their records is
+always left out there; read these in Explore, or by the regressions. The number of people is the search store's distinct count, which
+OpenSearch gives exactly for numbers this small. It hides one answer's small groups and not what two answers tell
 together: whoever may ask the dataset freely can compare a total with and without a filter. So who may query these
 datasets (`SYSTEM_APP`) is what keeps them, and the small groups keep a dashboard from showing one person's day by accident.
 
@@ -1064,11 +1096,12 @@ Changes of other entities are dropped.
 | `allowed` | a `StatusFlowTransition` from the old status to the new one has it; a first status is allowed |
 | `loop` | the case was in `toStatusId` before |
 | `actorRole` | the primary user group of `changedByUserId`: of the user's memberships in force, the earliest, by group id between equals, not `ALL_USERS`. The user id is never indexed |
+| `actorKey` | a digest of `changedByUserId` with a key of the server, to count the people of a group with; empty for a change of nobody. After a rotation of the server's keys index the dataset again |
 
 Its readers are the business dataset's: it is read once admitted, or by its steward. The shipped definition scopes rows by
 `ReportUserGroups` on `actorRole`, so a reader sees the changes made by the groups they are in. An application that wants
-another scope ships its own business dataset over the document with its own policy. Groups of fewer than 5 changes are
-suppressed. The rule tests are `cases_tests.rs`; the host test is `tests/it/report_cases.rs`.
+another scope ships its own business dataset over the document with its own policy. Groups of the changes of fewer than 5
+people are suppressed. The rule tests are `cases_tests.rs`; the host test is `tests/it/report_cases.rs`.
 
 ### Drill
 
@@ -1411,8 +1444,8 @@ The defaults are written in `MoquiDefaultConf.xml`.
 
 ### Client regressions
 
-The same pass compares each client version that sent attempts or client events
-([Client events](#client-events)) in the last `client-window-hours` (`crates/moqui-report/src/regression/client.rs`).
+While client events are collected (`telemetry/client@level` not `off`; else nothing is searched for), the same pass compares
+each client version that sent attempts or client events ([Client events](#client-events)) in the last `client-window-hours` (`crates/moqui-report/src/regression/client.rs`).
 A client metric is kept per **subject**, the signature key a regression is of. `MonitorRegression.subject` and
 `MonitorBaseline.subject` hold it; a server metric has none. Baselines and regressions are kept by service, metric and
 subject.
@@ -1428,8 +1461,8 @@ subject.
 - **Samples.** Each metric has its `min-samples`: attempts (`completion-min-samples` 50), ok attempts
   (`cost-min-samples` 50), active sender-days (`crash-min-samples`, `frustration-min-samples` 20) and searches
   (`zero-result-min-samples` 20). Fewer on a side gives no verdict. The p-value is under `alpha` in every case.
-- **Senders.** A sender is a record's `moqui.deletion.id`, else its `user.id`, else its `service.instance.id`. An
-  active sender-day is a sender with records on a day.
+- **Senders.** A sender is a record's `user.id`, else its `moqui.deletion.id`, else its `service.instance.id`, so a person
+  with two browsers is one. An active sender-day is a sender with records on a day.
 - **Baseline.** A client version's release is its release marker, else the time its records were first seen in the last
   week. While the version is under `client-watch-hours` (168) old, the baseline is the version before, read over the
   `client-window-hours` (24) before the release and kept as one `MonitorBaseline` per subject. After that it is the same

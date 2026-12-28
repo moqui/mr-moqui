@@ -697,7 +697,9 @@
              hour, whatever replay ids the page picks. -->
         <browser replay-user-bytes-per-hour="52428800"/>
         <!-- Client telemetry (docs/tools/Monitoring.md, Client events), off by default: the events clients may send
-             and the attributes each keeps. A component declares its own events here in its MoquiConf.xml. -->
+             and the attributes each keeps. A component declares its own events here in its MoquiConf.xml. While level is not
+             off and user-may-lower is true a user lowers their own on their preferences page, and off there deletes what
+             was sent before. small-group: the people, not records, that a group of the client datasets has at least. -->
         <client level="off" user-may-lower="true" session-id="false" attempt-timeout-seconds="600" small-group="5"
                 max-string="64" semconv-version="1.40.0">
             <event name="app.crash" level="crash" attributes="exception.type"/>
@@ -1137,7 +1139,10 @@
             own-preference child names a user preference that only the person sets: no agent of theirs, no token or app
             password, and nobody signed in as them; others-may-set has the values that these may set all the same. -->
         <authz queued-context-service="" privileged-groups="ADMIN,ADMIN_ADV,SYSMSG_RECEIVE"
-                sealed-permissions="GROOVY_SHELL_WEB,SQL_RUNNER_WEB,SSH_SHELL,TERMINAL_HOST,LOAD_RUNNER,INSTANCE_ADMIN,ADMIN_LOGIN_AS,ADMIN_PASSWORD,SearchRemote,DashboardRemote,REST_SCHEMA,LlmGatewayUse,COMPONENT_DEPLOY,CONF_EDIT,LISTENER_CONTROL,DATABASE_ADMIN,DATABASE_EXTERNAL,ADMIN_CONSTITUTION_GLOBAL,ADMIN_IDENTITY_GLOBAL,ADMIN_ACCESS_MANAGE,ADMIN_BACKUP_DOWNLOAD,GIT_CI_ADMIN,GIT_REPOSITORY_ADMIN,REPORT_SAVE_LOCATION,ENCRYPTION_REWRAP,KEY_ROTATE,VAULT_ADMIN,VAULT_RECOVERY,AgentCodeHost,AgentCodeAdmin,MESH_ADMIN,MESH_ADMIN_TRUST,MESH_RADIO_KEY,ML_MODEL_ADMIN,WIKI_ANY_HTML"/>
+                sealed-permissions="GROOVY_SHELL_WEB,SQL_RUNNER_WEB,SSH_SHELL,TERMINAL_HOST,LOAD_RUNNER,INSTANCE_ADMIN,ADMIN_LOGIN_AS,ADMIN_PASSWORD,SearchRemote,DashboardRemote,REST_SCHEMA,LlmGatewayUse,COMPONENT_DEPLOY,CONF_EDIT,LISTENER_CONTROL,DATABASE_ADMIN,DATABASE_EXTERNAL,ADMIN_CONSTITUTION_GLOBAL,ADMIN_IDENTITY_GLOBAL,ADMIN_ACCESS_MANAGE,ADMIN_BACKUP_DOWNLOAD,GIT_CI_ADMIN,GIT_REPOSITORY_ADMIN,REPORT_SAVE_LOCATION,ENCRYPTION_REWRAP,KEY_ROTATE,VAULT_ADMIN,VAULT_RECOVERY,AgentCodeHost,AgentCodeAdmin,MESH_ADMIN,MESH_ADMIN_TRUST,MESH_RADIO_KEY,ML_MODEL_ADMIN,WIKI_ANY_HTML">
+            <!-- what one's pages report of their use (telemetry/client): only the person turns it up, or off with its deletion -->
+            <own-preference name="telemetry.client.level"/>
+        </authz>
     </user-facade>
 
     <!-- use-transaction-cache: the transaction cache (services marked transaction="cache" or "force-cache" hold their
