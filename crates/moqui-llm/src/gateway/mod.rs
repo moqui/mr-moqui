@@ -1074,6 +1074,15 @@ fn call(
             "this user may not make images",
         )));
     }
+    if matches!(kind, Kind::Embeddings) && super::embed::refused_outside(facade, &target) {
+        return Err(Answer::Reply(error(
+            403,
+            "invalid_request_error",
+            Some("model_not_allowed"),
+            Some("model"),
+            super::embed::REFUSED_OUTSIDE,
+        )));
+    }
     if let Some(refused) = pictures::refusal(&prepared, &target, &alias.name) {
         return Err(Answer::Reply(refused));
     }

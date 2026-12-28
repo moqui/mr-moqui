@@ -23,8 +23,8 @@ provider, the full run → stream → decide → resume flow, and the audit log)
 - **Where.** Each call is `/assist/<call>` under the webapp root (`appRootPath + "/assist/" + call`). The reads are
   `GET` with query parameters; the writes are `POST`. A call with the other method is 405.
 - **Who.** The browser session's cookie. Every call acts for the current user only and needs the `AgentUse`
-  permission. A user with the framework permission `EXTERNAL_USER` (an app's outside users, such as client contacts)
-  never holds `AgentUse` or the other agent permissions, starts no run and gets no model call (`ec.llm` included). A conversation, run, approval, question, hand-off or message of anyone else is **not found** (404),
+  permission. A user with the framework permission `EXTERNAL_USER` (an app's outside users, such as client contacts) or
+  `GUARDED_ACCOUNT` (a [guarded account](Guarded-Accounts.md), such as a child's) never holds `AgentUse` or the other agent permissions, starts no run and gets no model call (`ec.llm` included). A conversation, run, approval, question, hand-off or message of anyone else is **not found** (404),
   never named. A call made from inside an agent's own run is refused (403): nobody, the agent included, drives a
   conversation that is not theirs.
 - **The session token.** Every `POST` presents the session token, as every transition that runs actions does: the
@@ -153,7 +153,7 @@ A user may turn off, for agents, any tool, any permission they hold and any arti
 the drawer's Settings dialog and the terminal's Settings overlay, over `GET/POST settings`. A row of
 `moqui.agent.AgentUserWithhold` (`userId`, `withholdTypeEnumId` `AWT_TOOL|AWT_PERMISSION|AWT_ARTIFACT_GROUP`,
 `withholdId`) is one item turned off, for every agent, until the user turns it back on. `AgentUse` cannot be turned off
-(Assist would end), `EXTERNAL_USER` is never listed (it restricts), and a group the user's groups are only denied is shown
+(Assist would end), `EXTERNAL_USER` and `GUARDED_ACCOUNT` are never listed (they restrict), and a group the user's groups are only denied is shown
 read-only: a deny is never turned off.
 
 - **Where it applies.** Runs on the drawer and the terminal (`run::narrow`), and work started from them: their parallel

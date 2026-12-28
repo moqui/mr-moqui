@@ -1,0 +1,167 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+use super::super::session;
+use super::*;
+use crate::context::{ExecutionContext, ExecutionContextFactory};
+use crate::user::{stamp_value, user_has_permission, EXTERNAL_USER};
+
+const ACCOUNT: &str = "moqui.security.UserAccount";
+
+fn open_ctx() -> (ExecutionContext, EntityFacade) {
+    session::reset_session();
+    let ctx = ExecutionContextFactory::test_context();
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    (ctx, facade)
+}
+
+fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, Value)]) {
+    let mut value = facade.make_value(entity).unwrap();
+    for (name, field) in fields {
+        value.set(*name, field.clone());
+    }
+    value.create(facade).unwrap();
+}
+
+fn update(facade: &EntityFacade, entity: &str, key: &[(&str, &str)], fields: &[(&str, Value)]) {
+    let mut find = facade.find(entity).unwrap();
+    for (name, value) in key {
+        find = find.eq(name, Value::string(*value));
+    }
+    let mut value = find.one().unwrap().expect("the row");
+    for (name, field) in fields {
+        value.set(*name, field.clone());
+    }
+    value.update(facade).unwrap();
+}
+
+fn account(facade: &EntityFacade, user_id: &str) {
+    row(
+        facade,
+        ACCOUNT,
+        &[("userId", Value::string(user_id)), ("username", Value::string(user_id))],
+    );
+}
+
+fn join(facade: &EntityFacade, user_id: &str, group: &str) {
+    row(
+        facade,
+        GROUP_MEMBER,
+        &[
+            ("userGroupId", Value::string(group)),
+            ("userId", Value::string(user_id)),
+            ("fromDate", stamp_value(0)),
+        ],
+    );
+}
+
+fn grant(facade: &EntityFacade, group: &str, permission: &str) {
+    row(
+        facade,
+        GROUP_PERMISSION,
+        &[
+            ("userGroupId", Value::string(group)),
+            ("userPermissionId", Value::string(permission)),
+            ("fromDate", stamp_value(0)),
+        ],
+    );
+}
+
+/// A guarded account has nothing of the models and no agent around it, whatever another group grants; another member of that
+/// group has both, and an external user is told apart from it.
+#[test]
+fn the_models_are_refused_to_a_guarded_account_and_kept_from_around_it() {
+    let (ctx, facade) = open_ctx();
+    let _entered = ctx.enter();
+    for user in ["sam", "carol", "guest"] {
+        account(&facade, user);
+        join(&facade, user, "FAMILY");
+    }
+    join(&facade, "sam", "CHILDREN");
+    join(&facade, "guest", "GUESTS");
+    grant(&facade, "FAMILY", "AgentUse");
+    grant(&facade, "FAMILY", "OTHER_VIEW");
+    grant(&facade, "CHILDREN", GUARDED_ACCOUNT);
+    grant(&facade, "GUESTS", EXTERNAL_USER);
+
+    for asked in [
+        ModelUse::Agent,
+        ModelUse::Text,
+        ModelUse::Embedding,
+        ModelUse::SpeechToText,
+        ModelUse::ReadAloud,
+        ModelUse::Picture,
+    ] {
+        assert!(models_refused("sam", asked), "{asked:?}");
+        assert!(models_refused("guest", asked), "{asked:?}");
+        assert!(!models_refused("carol", asked), "{asked:?}");
+    }
+    assert!(!user_has_permission("sam", "AgentUse").unwrap());
+    assert!(user_has_permission("carol", "AgentUse").unwrap());
+    assert!(user_has_permission("sam", "OTHER_VIEW").unwrap());
+    assert!(user_has_permission("sam", GUARDED_ACCOUNT).unwrap());
+
+    // a guarded account is one of the organization's own people
+    assert!(is_guarded_user("sam") && !is_external_user("sam"));
+    assert!(!is_guarded_user("guest") && !is_guarded_user("carol") && !is_guarded_user(""));
+    assert_eq!(agents_kept_from("sam"), Some(KeptFrom::Guarded));
+    assert_eq!(agents_kept_from("guest"), Some(KeptFrom::Outside));
+    assert_eq!(agents_kept_from("carol"), None);
+    assert!(no_models_around("sam") && !no_models_around("guest") && !no_models_around("carol"));
+
+    // on the clock, as EXTERNAL_USER is, whatever time the code of a request has set
+    ctx.set_effective_time(Some(-1000));
+    assert!(is_guarded_user("sam"));
+    ctx.set_effective_time(None);
+    session::reset_session();
+}
+
+/// No text goes to an outside embedding model while an open account is guarded; each change of a grant, a membership or the
+/// account counts from the next question.
+#[test]
+fn outside_embedding_is_refused_while_an_open_account_is_guarded() {
+    let (ctx, facade) = open_ctx();
+    let _entered = ctx.enter();
+    account(&facade, "sam");
+    account(&facade, "carol");
+    join(&facade, "carol", "FAMILY");
+    assert!(!outside_embedding_refused(&facade), "no grant");
+    grant(&facade, "CHILDREN", GUARDED_ACCOUNT);
+    assert!(
+        !outside_embedding_refused(&facade),
+        "a grant to a group with nobody in it"
+    );
+    join(&facade, "sam", "CHILDREN");
+    assert!(outside_embedding_refused(&facade));
+
+    let sam = [("userId", "sam")];
+    // locked for a while after failed sign-ins: still an account in use
+    update(
+        &facade,
+        ACCOUNT,
+        &sam,
+        &[("disabled", Value::string("Y")), ("disabledDateTime", now_value())],
+    );
+    assert!(outside_embedding_refused(&facade), "a lock that expires");
+    update(&facade, ACCOUNT, &sam, &[("disabledDateTime", Value::Null)]);
+    assert!(!outside_embedding_refused(&facade), "closed for good");
+    update(&facade, ACCOUNT, &sam, &[("disabled", Value::string("N"))]);
+    assert!(outside_embedding_refused(&facade), "open again");
+
+    let membership = [("userGroupId", "CHILDREN"), ("userId", "sam")];
+    update(&facade, GROUP_MEMBER, &membership, &[("thruDate", stamp_value(1))]);
+    assert!(!outside_embedding_refused(&facade), "no longer in the group");
+    session::reset_session();
+}

@@ -251,7 +251,8 @@ impl LlmFacade {
     ///
     /// # Errors
     ///
-    /// Returns an error when the facade is off, the current user is external (`EXTERNAL_USER`), no model can take the
+    /// Returns an error when the facade is off, the models are refused to the current user
+    /// ([`moqui_core::user::models_refused`]), no model can take the
     /// call, the quota is used up, or the call ends without an answer (an error, a refusal, a filter, an overflow, an
     /// empty reply, a reply that does not fit the schema).
     pub fn complete(&self, facade: &EntityFacade, ask: &CompleteRequest) -> Result<Completion, Error> {
@@ -352,11 +353,14 @@ impl LlmFacade {
     ///
     /// # Errors
     ///
-    /// The user is an external one or over their quota, or nothing asked for can take a call.
+    /// The models are refused to the user, or they are over their quota, or nothing asked for can take a call.
     pub(crate) fn admitted(&self, facade: &EntityFacade, want: &Want<'_>) -> Result<(Target, Option<String>), Error> {
         let user_id = moqui_core::user::current_user_id().ok().flatten();
-        // an external user (EXTERNAL_USER: a client contact) gets nothing from a model, by any app's call either
-        if user_id.as_deref().is_some_and(moqui_core::user::is_external_user) {
+        // an external user (a client contact) or a guarded account gets nothing from a model, by any app's call either
+        if user_id
+            .as_deref()
+            .is_some_and(|id| moqui_core::user::models_refused(id, moqui_core::user::ModelUse::Text))
+        {
             return Err(Error::new(
                 "the LLM call is refused: the models are not available to this user",
             ));

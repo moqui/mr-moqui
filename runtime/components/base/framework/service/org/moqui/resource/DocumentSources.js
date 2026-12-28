@@ -195,7 +195,8 @@ function statement(source) {
 }
 
 function eligible() {
-    if (!ec.user.userId || !ec.user.hasPermission("AgentUse") || ec.user.hasPermission("EXTERNAL_USER")) return false
+    if (!ec.user.userId || !ec.user.hasPermission("AgentUse") || ec.user.hasPermission("EXTERNAL_USER")
+            || ec.user.hasPermission("GUARDED_ACCOUNT")) return false
     // A remote chat member can have AgentUse through AGENT_MCP_USERS. Its reads stay in the
     // existing MCP and chat adapters, even when its remote endpoint is no longer active.
     if (!ec.factory.hasFeature("llm")) return true

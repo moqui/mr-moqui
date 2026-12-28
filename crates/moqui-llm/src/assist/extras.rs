@@ -117,6 +117,14 @@ pub(super) fn queued(caller: &Caller, params: &Params) -> Answer {
 /// OpenAI-compatible endpoint (`/v1/audio/transcriptions`). 501 when no model is bound: the drawer then offers the
 /// browser's speech API only when the admin allows it.
 pub(super) fn transcribe(caller: &Caller, params: &Params) -> Answer {
+    // the drawer asked for AgentUse already, which they never hold; the model is asked for here, not through speech::transcribe
+    if moqui_core::user::models_refused(&caller.user_id, moqui_core::user::ModelUse::SpeechToText) {
+        return Err(DrawerError::new(
+            403,
+            "forbidden",
+            "the models are not available to this user",
+        ));
+    }
     let llm = crate::facade(&caller.factory);
     let registry = quietly(|| llm.registry(&caller.facade));
     if !registry.bindings.contains_key("transcribe") {

@@ -127,7 +127,7 @@ fn gather(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, asked: 
     let mut notes: Vec<String> = Vec::new();
     let mut found: Vec<Source> = Vec::new();
     let documents = eligible_request
-        && !crate::chat::external_members(facade, room_id)?
+        && crate::chat::kept_from(facade, room_id)?.is_none()
         && agent_in_room(facade, room_id, asked.agent_id)?;
     for (row, quoted) in sources {
         let mut files = pictures_of(facade, room_id, &row)?;
@@ -298,7 +298,7 @@ pub(crate) fn resolve_document(
             || text_of(&conversation, "userId").as_deref() != Some(user)
             || crate::chat::member_role(facade, room_id, user).ok()?? == "CmrAgent"
             || !agent_in_room(facade, room_id, agent).ok()?
-            || crate::chat::external_members(facade, room_id).ok()?
+            || crate::chat::kept_from(facade, room_id).ok()?.is_some()
         {
             return None;
         }

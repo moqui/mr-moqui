@@ -401,14 +401,18 @@ impl LlmFacade {
                 target.model.id
             )));
         }
+        if refused_outside(facade, target) {
+            return Err(Error::new(REFUSED_OUTSIDE));
+        }
         let user_id = moqui_core::user::current_user_id()
             .ok()
             .flatten()
             .filter(|id| !id.is_empty());
-        // a user's texts go to the model as any model call of theirs does: an external user's not at all, and within
+        // a user's texts go to the model as any model call of theirs does: an external user's or a guarded account's not at
+        // all, and within
         // the user's api quota; work with no user (the embedding worker, a job) as before (SEC-AI-07)
         if let Some(user_id) = &user_id {
-            if moqui_core::user::is_external_user(user_id) {
+            if moqui_core::user::models_refused(user_id, moqui_core::user::ModelUse::Embedding) {
                 return Err(Error::new(
                     "the embedding call is refused: the models are not available to this user",
                 ));
@@ -842,8 +846,9 @@ impl Embedder for LlmEmbedder {
         self.local
     }
 
+    /// Nor when the model may have no text any more: the texts wait, and none counts as failed.
     fn retries_each(&self, _error: &Error) -> bool {
-        breaker_open(&self.name).is_none()
+        breaker_open(&self.name).is_none() && (self.local || !moqui_core::user::outside_embedding_refused(&self.facade))
     }
 }
 
@@ -856,6 +861,16 @@ fn stays_local(target: &Target) -> bool {
     crate::local::is_local(target) || target.endpoint.local
 }
 
+/// Whether no text may go to `target` to be embedded, whoever asks: it is outside this server, and there is a guarded account
+/// ([`moqui_core::user::outside_embedding_refused`]).
+pub(crate) fn refused_outside(facade: &EntityFacade, target: &Target) -> bool {
+    !stays_local(target) && moqui_core::user::outside_embedding_refused(facade)
+}
+
+/// Why [`refused_outside`] refuses.
+pub(crate) const REFUSED_OUTSIDE: &str =
+    "the embedding call is refused: its model is outside this server, and an account here is kept from such models";
+
 /// The LLM embedder of the `embed` feature, when the `llm-facade` is on and binds `embed` (in the conf or a
 /// `LlmFeatureBinding` row): the semantic branch of the skill retrieval when the search facade has no embedder. One
 /// embedder is kept per factory and binding, so what it embedded is kept between queries.
@@ -867,6 +882,9 @@ pub fn bound_embedder(factory: &ExecutionContextFactory) -> Option<Arc<LlmEmbedd
     let facade = factory.entity()?;
     // for a run that keeps to local models, none when the binding is elsewhere
     let target = llm.resolve_feature(&facade, "embed").ok()?;
+    if refused_outside(&facade, &target) {
+        return None;
+    }
     let slot = factory.extension(|_| BoundEmbedder::default());
     let mut held = lock(&slot.0);
     let name = name_of(&target);

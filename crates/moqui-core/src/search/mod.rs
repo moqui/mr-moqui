@@ -577,7 +577,17 @@ impl SearchFacade {
         *write(&self.embedder) = embedder;
     }
 
+    /// The embedder, when a text may go to it now: one outside this server only where the conf allows it, and never while
+    /// there is a guarded account ([`crate::user::outside_embedding_refused`]). With none a search goes by words, and the
+    /// embedding worker leaves the documents waiting.
     pub fn embedder(&self) -> Option<semantic::SharedEmbedder> {
+        self.installed_embedder()
+            .filter(|model| model.is_local() || !crate::user::outside_embedding_refused(&self.entity))
+    }
+
+    /// The embedder the conf installed, for a caller that keeps it and asks at each use whether it may have a text, as the
+    /// vector fields of the entities do.
+    pub fn installed_embedder(&self) -> Option<semantic::SharedEmbedder> {
         let model = read(&self.embedder).clone()?;
         (model.is_local() || read(&self.semantic).allow_remote).then_some(model)
     }

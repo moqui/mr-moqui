@@ -2600,6 +2600,10 @@
             return call.request("captionState", { callSessionId }, "GET").then((json) => {
                 if (state.current !== callSessionId) return json;
                 const c = json.captions || {};
+                // they went off because somebody joined whose account has no AI (docs/ai/Guarded-Accounts.md)
+                if (state.captions.on && !c.on && json.reasonCode === "guardedInCall") {
+                    moqui.notifyMessages([{ type: "info", message: t("Captions are off: someone in this call has an account without AI") }]);
+                }
                 Object.assign(state.captions, { allowed: !!c.allowed, on: !!c.on, provider: c.providerLabel || state.captions.provider, local: !!c.local,
                     assist: !!c.assist, assistAllowed: !!c.assistAllowed, assistLook: !!c.assistLook, transcript: c.transcript || null, transcriptAllowed: !!c.transcriptAllowed,
                     myTranscript: json.myTranscriptConsent || null });

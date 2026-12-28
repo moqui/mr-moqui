@@ -740,6 +740,32 @@ test("another's snapshot asks the presenter first, and the one taken over is tol
     }
 });
 
+test("captions that stopped for somebody's account without AI say so once; turned off by a person they say nothing", async () => {
+    const prior = { request: call.request, notify: moqui.notifyMessages };
+    const told = [];
+    let reasonCode = "guardedInCall";
+    moqui.notifyMessages = (list) => told.push(...list.map((one) => one.message));
+    call.request = () => Promise.resolve({ reasonCode, captions: { allowed: false, on: false } });
+    try {
+        reset();
+        Object.assign(state, { current: "C1", legId: "L1", phase: "connected" });
+        state.captions.on = true;
+        await call.loadCaptions("C1");
+        assert.deepEqual([state.captions.on, state.captions.allowed, told.length], [false, false, 1]);
+        assert.ok(told[0].includes("account without AI"));
+        await call.loadCaptions("C1");
+        assert.equal(told.length, 1);
+        reasonCode = null;
+        state.captions.on = true;
+        await call.loadCaptions("C1");
+        assert.equal(told.length, 1);
+    } finally {
+        call.request = prior.request;
+        moqui.notifyMessages = prior.notify;
+        reset();
+    }
+});
+
 test("a stage change moves the call's revision with no new view: the call's actions send the revision it moved to", async () => {
     reset();
     try {

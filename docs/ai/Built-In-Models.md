@@ -459,7 +459,8 @@ Z-Image follows the prompt more closely. In a small comparison (six prompts, two
 without a mistake where klein misspelled some in both, and drew the five apples asked for once in two where klein drew three
 both times. klein takes less than half the time and is the only one of the two that changes images.
 
-- **Who may.** A signed-in user with the `ImageGenerate` permission, which ADMIN has, and never an external user. Each image
+- **Who may.** A signed-in user with the `ImageGenerate` permission, which ADMIN has, and never an external user or a
+  [guarded account](Guarded-Accounts.md). Each image
   counts against the user's `api` quota as a token for each 16 by 16 pixels, and is kept as an `LlmCall`; one stopped
   part way counts the share of its steps. In a conversation kept to one endpoint, an agent's image is made there or on
   the built-in engine, whether its tool, a service or a script asks.
@@ -533,7 +534,8 @@ smears and an object that turns may change its shape, so do not use it to show a
   after a quarter of an hour with no progress when the server went without a word (the job `expire_Videos`, every ten
   minutes). Cut off again, or while it was being saved, it is marked failed.
 - **From Assist** a person cancels a video of their own by asking (`cancel_video`).
-- **Who may.** A signed-in user with the `VideoGenerate` permission, which ADMIN has, and never an external user. A video
+- **Who may.** A signed-in user with the `VideoGenerate` permission, which ADMIN has, and never an external user or a
+  [guarded account](Guarded-Accounts.md). A video
   counts against the user's `api` quota as a token for each 32 by 32 pixels of four frames (27,280 for five seconds of 1280 by
   704) and is kept as an `LlmCall`; one stopped part way counts its share.
 - **The size** is 832 by 480 or 1280 by 704, either way up, within what the model makes; **the length** 1 to 5 seconds at 24

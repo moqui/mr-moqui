@@ -393,7 +393,7 @@ fn speak_text_encodes_the_bound_model_s_speech_and_keeps_the_call() {
 }
 
 #[test]
-fn speak_refuses_with_no_binding_a_model_not_built_in_an_external_user_and_a_spent_quota() {
+fn speak_refuses_with_no_binding_a_model_not_built_in_a_refused_user_and_a_spent_quota() {
     let (context, facade) = test_factory("");
     let _entered = context.enter();
     let error = speak_text(context.factory(), &request("Hi", SpeechFormat::Wav, None)).unwrap_err();
@@ -410,8 +410,11 @@ fn speak_refuses_with_no_binding_a_model_not_built_in_an_external_user_and_a_spe
         test_factory(r#"<bind feature="speak" model="tts"/><bind feature="transcribe" model="stt"/>"#);
     let _entered = context.enter();
     external_user(&facade, "SPK_EXT");
-    let error = speak_text(context.factory(), &request("Hi", SpeechFormat::Wav, Some("SPK_EXT"))).unwrap_err();
-    assert_eq!(error.code, "refused", "{error}");
+    crate::run::test_support::grant(&facade, "SPK_SAM", moqui_core::user::GUARDED_ACCOUNT);
+    for user in ["SPK_EXT", "SPK_SAM"] {
+        let error = speak_text(context.factory(), &request("Hi", SpeechFormat::Wav, Some(user))).unwrap_err();
+        assert_eq!(error.code, "refused", "{user}: {error}");
+    }
     // nor has that user a recording as text, whole or stretch by stretch
     let wav = moqui_audio::wav::write(&[4_000_i16; 16_000], 16_000);
     let asked = |user_id: Option<&'static str>| moqui_core::llm_hooks::SpeechRequest {
@@ -428,8 +431,10 @@ fn speak_refuses_with_no_binding_a_model_not_built_in_an_external_user_and_a_spe
     };
     let heard = crate::speech::transcribe(context.factory(), &asked(None)).unwrap();
     assert!(heard.starts_with("Fake transcript"), "{heard}");
-    let error = crate::speech::transcribe(context.factory(), &asked(Some("SPK_EXT"))).unwrap_err();
-    assert_eq!(error.code, "refused", "{error}");
+    for user in ["SPK_EXT", "SPK_SAM"] {
+        let error = crate::speech::transcribe(context.factory(), &asked(Some(user))).unwrap_err();
+        assert_eq!(error.code, "refused", "{user}: {error}");
+    }
 
     // a user whose day's tokens are spent (the conf's 50)
     let registry = crate::facade(context.factory()).registry(&facade);

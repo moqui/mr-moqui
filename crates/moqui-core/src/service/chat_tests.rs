@@ -3328,6 +3328,60 @@ fn the_counts_of_one_query_equal_the_counts_per_room() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Agents keep out of a room a guarded account is in and of one with people from outside, each told apart; a room without
+/// either is none of these, and nor is one the guarded account has left.
+#[test]
+fn agents_keep_out_of_a_room_with_a_guarded_account() {
+    let (ctx, facade, dir) = setup("guarded", crate::service::ServicePools::idle());
+    let _entered = ctx.enter();
+    install(&dir);
+    users(&facade, &["gdcarol", "gdbob", "gdsam", "gdout"]);
+    for (group, member, permission) in [
+        ("GD_CHILDREN", "gdsam", crate::user::GUARDED_ACCOUNT),
+        ("GD_OUTSIDE", "gdout", crate::user::EXTERNAL_USER),
+    ] {
+        row(
+            &facade,
+            "moqui.security.UserGroupMember",
+            &[
+                ("userGroupId", text(group)),
+                ("userId", text(member)),
+                ("fromDate", int(0)),
+            ],
+        );
+        row(
+            &facade,
+            "moqui.security.UserGroupPermission",
+            &[
+                ("userGroupId", text(group)),
+                ("userPermissionId", text(permission)),
+                ("fromDate", int(0)),
+            ],
+        );
+    }
+    login("gdcarol");
+    let family = room("private", "Family", &["gdbob", "gdsam"]);
+    let parents = room("private", "Parents", &["gdbob"]);
+    let everyone = room("private", "Everyone", &["gdsam", "gdout"]);
+    let rooms = [family.clone(), parents.clone(), everyone.clone()];
+    assert_eq!(
+        super::chat::rooms_without_agents(&facade, &rooms).unwrap(),
+        BTreeMap::from([
+            (family.clone(), crate::user::KeptFrom::Guarded),
+            (everyone.clone(), crate::user::KeptFrom::Outside),
+        ])
+    );
+    ok(
+        "remove#Member",
+        &[("chatRoomId", text(&family)), ("userId", text("gdsam"))],
+    );
+    assert!(super::chat::rooms_without_agents(&facade, &[family])
+        .unwrap()
+        .is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// An external user (the permission EXTERNAL_USER, which an app grants its client contacts) reaches no record room, not
 /// as a member either, nor a public room they are not in, is never added to or mentioned into a record room, hears none
 /// of its pushes, sees no other user's presence, and never holds the agent permissions; an internal user keeps all of it.

@@ -66,6 +66,7 @@ const LINK_HOURS = 24 * 7
 const LINK_MAX_HOURS = 24 * 90
 
 const {find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const guardedCalls = ec.resource.script('component://framework/service/org/moqui/call/CallGuarded.js')
 /** A desk or soft phone's leg (V4), which the SIP engine rings and answers; a user's own legs in the browser are the others. */
 const isDeviceLeg = (leg) => leg.legTypeEnumId === 'CltSipDevice'
 /** A user's own leg in a browser: not a phone's (V4) nor a number dialed for them (V3), nor a native screen share's. */
@@ -523,6 +524,50 @@ function recordingChange(callSessionId, change, callLegId) {
     .parameters({ callSessionId, change, callLegId: callLegId || null }).disableAuthz().call()
 }
 
+/**
+ * A leg joins the call (a browser's bound, a phone answered), and somebody in it is now a guarded account
+ * (docs/ai/Guarded-Accounts.md): its voice agents and presenters leave, and its captions stop with their transcript and Assist,
+ * in this transaction, before the leg has media. Asked only when there is one of these. `session` is the caller's, locked. A
+ * fault is logged and the rest goes on; the media node is told of the captions first.
+ */
+function guardedJoined(session) {
+  const callSessionId = session.callSessionId
+  const agents = rows(LEG, { callSessionId, statusId: 'ClsAnswered' }).filter((leg) => isAgentLeg(leg) || isBrowserLeg(leg))
+  const captioned = find('moqui.call.CallCaptions').condition({ callSessionId, captionsOn: 'Y' }).count() > 0
+  if ((!agents.length && !captioned) || !guardedCalls.inCall(callSessionId).length) return
+  ec.message.pushErrors()
+  const tolerant = (label, act) => {
+    try {
+      act()
+      if (ec.message.hasError()) ec.logger.error(`Call ${callSessionId}, a guarded account in it: ${label}: ${ec.message.errorsString}`)
+    } catch (err) {
+      ec.logger.error(`Call ${callSessionId}, a guarded account in it: ${label}: ${err && err.message ? err.message : err}`)
+    } finally {
+      ec.message.clearErrors()
+    }
+  }
+  try {
+    if (captioned) {
+      tolerant('its captions were not stopped', () => ec.service.sync()
+        .name('org.moqui.call.CallCaptionServices.stop#GuardedCaptions').parameter('callSessionId', callSessionId).disableAuthz().call())
+    }
+    for (const leg of agents) {
+      tolerant(`the agent leg ${leg.callLegId} did not leave`, () => {
+        if (isAgentLeg(leg)) mediaControl(session, { action: 'stopAgent', callLegId: leg.callLegId })
+        leaveLeg(session, leg, 'CerHangup', one(PARTICIPANT, { callParticipantId: leg.callParticipantId })?.userId || null)
+      })
+    }
+  } finally {
+    ec.message.popErrors()
+  }
+}
+
+/** The refusal of an agent's leg while a guarded account is in the call or its room, or null. */
+function guardedAgentRefusal(session) {
+  return guardedCalls.around(session).length
+    ? refuse('guardedInCall', 'Someone in this call or its room has an account without AI, so no agent can join it') : null
+}
+
 /** Sets UserStatus.inCall from the user's answered legs of calls that have not ended, publishing a change. */
 function updatePresence(userIds) {
   for (const userId of new Set(userIds.filter((id) => id))) {
@@ -832,6 +877,8 @@ function joinAgent(p) {
   if (!session) return refuse('notFound', 'Call not found')
   if (session.statusId === 'CssEnded') return refuse('callEnded', 'The call has ended')
   if (isE2ee(session)) return refuse('encrypted', 'This call is end-to-end encrypted, so an agent cannot hear it')
+  const guarded = guardedAgentRefusal(session)
+  if (guarded) return guarded
   if (p.eventService && !isEventService(p.eventService)) {
     ec.logger.warn(`The event service ${p.eventService} of join#AgentLeg is not in calls/agent@event-services: the agent does not join call ${session.callSessionId}`)
     return refuse('eventServiceRefused', 'This service cannot take an agent\'s events: it is not in calls/agent@event-services')
@@ -876,6 +923,8 @@ function joinBrowser(p) {
   if (!session) return refuse('notFound', 'Call not found')
   if (session.statusId === 'CssEnded') return refuse('callEnded', 'The call has ended')
   if (isE2ee(session)) return refuse('encrypted', 'This call is end-to-end encrypted, so the presenter cannot join it')
+  const guarded = guardedAgentRefusal(session)
+  if (guarded) return guarded
   if (!session.mediaNodeId) return refuse('mediaUnavailable', 'The call has no media server')
   const member = session.chatRoomId && p.agentUserId ? Array.from(find('moqui.chat.ChatRoomMember')
     .condition({ chatRoomId: session.chatRoomId, userId: p.agentUserId }).list())[0] : null
@@ -1778,6 +1827,7 @@ function bindLeg(session, leg, participant, signalingNodeId, forUserId, direct) 
     lastHeartbeatDate: now, statusId: 'CcsActive',
   }, true, null, null)
   conn.create()
+  guardedJoined(session)
   recordingChange(session.callSessionId, 'legBound', leg.callLegId)
   // the presenter's call tab connected again: it presents again once this commits (plans/archive/Assist-Presenter.md §2.4)
   if (replaced && isBrowserLeg(leg)) {
@@ -2712,6 +2762,7 @@ function phoneControl(session, action, extra) {
  * (note#CallChange) and, while captions are on, the captions' (note#CaptionsLeg), each logged per leg.
  */
 function phoneJoined(session, leg) {
+  guardedJoined(session)
   recordingChange(session.callSessionId, 'legBound', leg.callLegId)
 }
 
@@ -3341,6 +3392,8 @@ function mergeInto(p) {
   target.setFields({ kindEnumId: 'CskMeeting', statusId: 'CssActive', answeredDate: target.answeredDate || now }, true, null, null)
   bump(target)
   target.update()
+  // an agent of one call and a guarded account of the other
+  guardedJoined(target)
   const movedUsers = new Set()
   for (const { leg, userId } of moved) {
     if (leg.legTypeEnumId === 'CltPstn' || isDeviceLeg(leg)) {

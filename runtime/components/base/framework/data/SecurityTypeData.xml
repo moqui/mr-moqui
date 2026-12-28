@@ -100,6 +100,12 @@ along with this software (see the LICENSE.md file). If not, see
         grants; check#RecordVisible shows them no record whatever the app's hook says (crates/moqui-core user::EXTERNAL_USER,
         ChatServices, FileServices.get#DriveAccess). Granted to no group here: an app grants it to its outside users' group. -->
     <moqui.security.UserPermission userPermissionId="EXTERNAL_USER" description="External user (no record rooms, records drive, others' presence or agents)"/>
+    <!-- An account others look after, such as a child's: never the agent permissions, whatever else a group grants; no model
+        works for it (text, embeddings, speech, pictures), no agent acts in a room it is in, a call it is in has no captions,
+        transcript or voice agent, and while any open account holds it no text is embedded by a model outside this server
+        (crates/moqui-core user::GUARDED_ACCOUNT; docs/ai/Guarded-Accounts.md). Unlike EXTERNAL_USER it keeps nothing of the
+        organization from its holder. Granted to no group here: an app grants it to its group of such accounts. -->
+    <moqui.security.UserPermission userPermissionId="GUARDED_ACCOUNT" description="Guarded account (no AI for it or around it)"/>
     <moqui.security.UserPermission userPermissionId="ADMIN_PASSWORD" description="Admin Password Update"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0020" userGroupId="ADMIN" userPermissionId="ADMIN_PASSWORD" fromDate="0"/>
     <!-- The custom fields of every record (moqui.entity.CustomField): made and changed on any screen, and the ones shared by

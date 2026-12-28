@@ -519,6 +519,42 @@ fn a_vector_field_is_filled_found_by_nearest_and_follows_its_profile() {
         for err in [clear.unwrap_err(), fill.unwrap_err(), read.unwrap_err()] {
             assert!(err.message().contains("simulation"), "{err}");
         }
+        // While an account is guarded no text goes to a model outside this server, though the field may have one.
+        assert!(entity.vector_status(ENTITY, "custom").embeds_text);
+        let guarded = |entity_name: &str, fields: &[(&str, &str)]| {
+            let mut row = entity.make_value(entity_name).unwrap();
+            for (field, text) in fields {
+                row.set(*field, Value::string(*text));
+            }
+            if !entity_name.ends_with("UserGroup") {
+                row.set("fromDate", moqui_core::user::stamp_value(0));
+            }
+            row.create(&entity).unwrap();
+            row
+        };
+        guarded("moqui.security.UserGroup", &[("userGroupId", "VEC_GUARDED")]);
+        let group = guarded(
+            "moqui.security.UserGroupPermission",
+            &[
+                ("userGroupPermissionId", "VEC_GUARDED"),
+                ("userGroupId", "VEC_GUARDED"),
+                ("userPermissionId", moqui_core::user::GUARDED_ACCOUNT),
+            ],
+        );
+        let member = guarded(
+            "moqui.security.UserGroupMember",
+            &[
+                ("userGroupMemberId", "VEC_GUARDED"),
+                ("userGroupId", "VEC_GUARDED"),
+                ("userId", "EX_JOHN_DOE"),
+            ],
+        );
+        assert!(!entity.vector_status(ENTITY, "custom").embeds_text);
+        assert!(write().unwrap_err().message().contains("outside this server"));
+        assert_eq!(restricted.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+        member.delete(&entity).unwrap();
+        group.delete(&entity).unwrap();
+        assert!(entity.vector_status(ENTITY, "custom").embeds_text);
 
         // What is refused: a vector of another length, and setting the field the framework fills.
         let wrong = entity.set_vector(

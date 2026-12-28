@@ -165,6 +165,7 @@ fn a_video_is_refused_without_a_permission_a_user_or_a_built_in_model() {
         user(&facade, "VID_FREE", &[PERMISSION]);
         user(&facade, "VID_NONE", &[crate::imagine::PERMISSION]);
         user(&facade, "VID_EXT", &[PERMISSION, "EXTERNAL_USER"]);
+        user(&facade, "VID_SAM", &[PERMISSION, moqui_core::user::GUARDED_ACCOUNT]);
         admit(context.factory(), &asked(user_id, size, None), true)
             .map(|(_, _, plan)| plan.width)
             .map_err(|error| error.code)
@@ -172,7 +173,7 @@ fn a_video_is_refused_without_a_permission_a_user_or_a_built_in_model() {
     assert_eq!(code("small", "VID_FREE", None), Ok(832));
     assert_eq!(code("large", "VID_FREE", None), Ok(1280));
     assert_eq!(code("small", "VID_FREE", Some((1280, 704))), Err("invalid"));
-    for user_id in ["", "VID_NONE", "VID_EXT"] {
+    for user_id in ["", "VID_NONE", "VID_EXT", "VID_SAM"] {
         assert_eq!(code("small", user_id, None), Err("refused"), "{user_id}");
     }
     assert_eq!(code("", "VID_FREE", None), Err("notConfigured"));

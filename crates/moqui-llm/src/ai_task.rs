@@ -602,7 +602,7 @@ fn classify_local(
         .flatten()
         .filter(|id| !id.is_empty());
     if let Some(user_id) = &user_id {
-        if moqui_core::user::is_external_user(user_id) {
+        if moqui_core::user::models_refused(user_id, moqui_core::user::ModelUse::Text) {
             return Err(Error::new(
                 "the LLM call is refused: the models are not available to this user",
             ));

@@ -597,7 +597,7 @@ pub(crate) fn start(
     }
     // the call hears the answer, whoever is in it (the module's notes, Audience); the room's chat does not when it has
     // members from outside, whom the post would reach on their network though they are not in the call
-    let posted = !quietly(|| chat::external_members(facade, &request.room))?;
+    let posted = quietly(|| chat::kept_from(facade, &request.room))?.is_none();
     let conversation_id = if posted {
         quietly(|| chat::conversation_of(facade, &request.room, None, &request.user, name::AGENT_ID))?
     } else {

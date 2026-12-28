@@ -202,14 +202,15 @@ pub fn provider_of(target: &Target) -> SpeechProvider {
     }
 }
 
-/// One transcription for a server job: the audio checked, the binding resolved, refused to an external user (whoever
-/// asks, not whose voice it is: a staff member may have an outside person's note as text), the user's `api` quota checked,
+/// One transcription for a server job: the audio checked, the binding resolved, refused to a user the models
+/// are refused to (who asks: a staff member may have an outside person's note as text; a caller that knows whose voice it is
+/// says so to `transcribe#Audio`, which keeps a guarded account's from the model whoever asks), the user's `api` quota checked,
 /// the call made with the caller's timeout and kept as an `LlmCall` (`source` api, `clientId` the request's purpose).
 ///
 /// # Errors
 ///
 /// A [`SpeechError`]: `invalid` audio, `notConfigured`, `notBuiltIn` (a model on the built-in engine with no engine
-/// here), `refused` (an external user), `quota`, `timeout` or `failed`.
+/// here), `refused` (the user), `quota`, `timeout` or `failed`.
 pub fn transcribe(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>) -> Result<String, SpeechError> {
     speech_feature(request.feature)?;
     if request.audio.is_empty() {
@@ -229,7 +230,7 @@ pub fn transcribe(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>
     let target = target(factory, request.feature)?;
     let facade = run::facade_of(factory).map_err(|error| SpeechError::new("notConfigured", error.message()))?;
     if let Some(user_id) = request.user_id.filter(|id| !id.is_empty()) {
-        if moqui_core::user::is_external_user(user_id) {
+        if moqui_core::user::models_refused(user_id, moqui_core::user::ModelUse::SpeechToText) {
             return Err(SpeechError::new(
                 "refused",
                 "the audio was not transcribed: the models are not available to this user",

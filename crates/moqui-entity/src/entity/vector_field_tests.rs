@@ -194,10 +194,17 @@ fn source_order_and_revision_invalidate_derived_vectors() {
         },
         profile: EmbeddingProfile::named("default"),
         embedder: Some(std::sync::Arc::new(Revision("one"))),
+        outside_refused: false,
         version: (1, 0, 0),
     };
     let original = target.stamp().unwrap();
     assert_ne!(original, target.source_stamp(&Revision("two")));
     target.field.embed_from.reverse();
     assert_ne!(original, target.stamp().unwrap());
+    // with its embedder held back, a text is refused for that reason and not for a missing one
+    target.embedder = None;
+    let why = |target: &super::VectorTarget| target.embedder().err().unwrap().to_string();
+    assert!(why(&target).contains("no embedder"), "{}", why(&target));
+    target.outside_refused = true;
+    assert!(why(&target).contains("outside this server"), "{}", why(&target));
 }

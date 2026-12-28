@@ -134,6 +134,9 @@ pub struct EntityHooks {
     pub has_permission: fn(&str) -> Result<bool, Error>,
     /// The user acts by a credential made for one purpose (an app password, an access token, a key for one service).
     pub narrow_credential: fn() -> bool,
+    /// No text goes to an embedding model outside this server now, whatever a profile allows (an account whose words are
+    /// kept from such models).
+    pub outside_embedding_refused: fn(&EntityFacade) -> bool,
     /// The user's locale (`ec.user.locale`).
     pub locale: fn() -> String,
     /// The user's time zone, else the server's.
@@ -244,6 +247,7 @@ impl EntityHooks {
         in_group: |_| Ok(false),
         has_permission: |_| Ok(false),
         narrow_credential: || false,
+        outside_embedding_refused: |_| false,
         locale: || "en_US".to_string(),
         time_zone: moqui_lib::object::text_time_zone,
         entity_eca_disabled: || false,

@@ -19,14 +19,15 @@ along with this software (see the LICENSE.md file). If not, see
 
     Refusals carry reasonCode: captionsOff (calls/captions@enabled is not true), notSignedIn, notFound (not in the call: the
     same answer as for a call that does not exist), callEnded, encrypted (the call's media is end-to-end encrypted, which
-    captions never downgrade), mediaUnavailable (no media node), noProvider (no speech to text set up). Like the call
+    captions never downgrade), guardedInCall (somebody in the call is a guarded account,
+    docs/ai/Guarded-Accounts.md: no captions, Assist or transcript), mediaUnavailable (no media node), noProvider (no speech to text set up). Like the call
     services, these check the signed-in user's part in the call themselves; the Calls screen's transitions call them with
     authorization off, each in its own transaction. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
     <!-- hemp: framework:process/RecordCall -->
     <service verb="start" noun="Captions">
-        <description>Turn on a call's captions, as someone in it who is no outside person (EXTERNAL_USER: notAllowed; they
+        <description>Turn on a call's captions, as someone in it who is no outside person or guarded account (notAllowed; they
             read them, and may turn them off). Every leg is told they are on and who transcribes. When
             they are on already, the notice goes out again (repeated).</description>
         <in-parameters>
@@ -285,6 +286,15 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('assistLeft', context))</script></actions>
     </service>
+    <service verb="stop" noun="GuardedCaptions" authenticate="false" allow-remote="false">
+        <description>Internal (Calls.js, in its transaction): a guarded account (docs/ai/Guarded-Accounts.md) joined a call: its
+            captions go off, with Assist and the transcript, and every view is told why (stoppedReason guardedInCall). Nothing
+            when they are off.</description>
+        <in-parameters><parameter name="callSessionId" required="true"/></in-parameters>
+        <out-parameters><parameter name="stopped" type="Boolean"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('guardedJoined', context))</script></actions>
+    </service>
+
     <service verb="tell" noun="CaptionsNode" authenticate="false" allow-remote="false">
         <description>Internal (after a commit, note#AssistLeft): the call's media node is told the captions' state again
             (startCaptions: the notice, and whether Assist listens) when the call goes on with captions on.</description>

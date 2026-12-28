@@ -112,7 +112,8 @@ comes back ([below](#admin-over-a-mesh)).
 
 - **The agent** is the user's choice among the agents that serve chat (the preference `CHAT_ASSIST_AGENT`, an agent id),
   else `assist`, else the first agent that serves chat.
-- **The run** is the user's, with the user's own authorization and no more (`AgentUse`, not an external user), on the
+- **The run** is the user's, with the user's own authorization and no more (`AgentUse`, which an external user
+  and a [guarded account](../ai/Guarded-Accounts.md) never hold), on the
   chat surface, in the user's conversation of the room (`AgentServices.start#ChatCommandAssist`). The same line again
   starts no second run.
 - **The answer** is the node's message in the room, cut as any answer. A run that takes more than 15 seconds says once

@@ -751,7 +751,8 @@ pub fn speak_feature(asked: &str) -> Result<&'static str, SpeechError> {
 }
 
 /// One text spoken for the server (`speak#Text`, a screen's stream, a phone prompt), through
-/// [`moqui_core::llm_hooks::speak`]: the request checked, the `speak` binding resolved, refused to an external user and
+/// [`moqui_core::llm_hooks::speak`]: the request checked, the `speak` binding resolved, refused to a
+/// user the models are refused to and
 /// with a transaction open unless the caller opts in (made then with it suspended, ending when it would), the user's
 /// `api` quota checked, the audio spoken by [`speak_with`] within the request's timeout and encoded ([`Encoder`]) into
 /// `on_chunk` as it is made, and the call kept as an `LlmCall` (`source` api, `clientId` the request's purpose; the
@@ -759,7 +760,7 @@ pub fn speak_feature(asked: &str) -> Result<&'static str, SpeechError> {
 ///
 /// # Errors
 ///
-/// A [`SpeechError`]: `invalid`, `notConfigured`, `notBuiltIn`, `refused` (an external user, a transaction open),
+/// A [`SpeechError`]: `invalid`, `notConfigured`, `notBuiltIn`, `refused` (the user, a transaction open),
 /// `quota`, `timeout` or `failed`.
 pub fn speak(
     factory: &ExecutionContextFactory,
@@ -782,7 +783,7 @@ pub fn speak(
     }
     let user_id = request.user_id.filter(|id| !id.is_empty());
     if let Some(user_id) = user_id {
-        if moqui_core::user::is_external_user(user_id) {
+        if moqui_core::user::models_refused(user_id, moqui_core::user::ModelUse::ReadAloud) {
             return Err(SpeechError::new(
                 "refused",
                 "the text was not spoken: the models are not available to this user",

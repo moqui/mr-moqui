@@ -2023,13 +2023,102 @@ fn an_agent_does_not_act_in_a_room_with_an_external_member() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A model call made for an external user (EXTERNAL_USER), by any app's code, is refused; an internal user's goes
-/// through.
+/// Nor in a room with a guarded account (GUARDED_ACCOUNT, such as a child's), whoever asks: the agent was there before, and says
+/// why it does nothing; once the account has left the room it acts again.
 #[test]
-fn a_model_call_for_an_external_user_is_refused() {
+fn an_agent_does_not_act_in_a_room_with_a_guarded_account() {
+    let bed = bed("guarded", "");
+    let _entered = bed.ctx.enter();
+    let dir = install("guarded");
+    users(&bed.facade, &["erin", "sam"]);
+    crate::run::test_support::grant(&bed.facade, "sam", moqui_core::user::GUARDED_ACCOUNT);
+    row(
+        &bed.facade,
+        "moqui.security.UserAccount",
+        &[
+            ("userId", AGENT_USER),
+            ("username", "_agent_assist_"),
+            ("userFullName", "Assist"),
+        ],
+    );
+    row(
+        &bed.facade,
+        "moqui.agent.AgentDefinition",
+        &[
+            ("agentId", "assist"),
+            ("agentName", "Assist"),
+            ("featureId", "assist"),
+            ("surfaces", "drawer,chat"),
+            ("chatUserId", AGENT_USER),
+        ],
+    );
+    login("erin");
+    let room = field(
+        &call(
+            "org.moqui.chat.ChatServices.create#Room",
+            &[("roomTypeEnumId", text("private")), ("roomName", text("Family"))],
+        ),
+        "chatRoomId",
+    );
+    call(
+        "org.moqui.chat.ChatServices.add#Member",
+        &[
+            ("chatRoomId", text(&room)),
+            ("userId", text(AGENT_USER)),
+            ("roleEnumId", text("agent")),
+            ("agentRef", text("org.moqui.agent.AgentServices.handle#ChatMessage")),
+        ],
+    );
+    call(
+        "org.moqui.chat.ChatServices.add#Member",
+        &[("chatRoomId", text(&room)), ("userId", text("sam"))],
+    );
+    let ask = || {
+        call(
+            "org.moqui.chat.ChatServices.send#Message",
+            &[
+                ("chatRoomId", text(&room)),
+                (
+                    "body",
+                    text(&format!(
+                        "<p><span data-mention-id=\"{AGENT_USER}\">@Assist</span> what is for dinner?</p>"
+                    )),
+                ),
+            ],
+        );
+        drain(&bed);
+    };
+    fake::script(&bed.endpoint, vec![fake::Reply::text("Soup.")]);
+    ask();
+    let said = |line: &str| {
+        agent_messages(&bed.facade, &room)
+            .iter()
+            .any(|(_, _, content)| content["body"].as_str().unwrap_or_default().contains(line))
+    };
+    assert!(said("an account without AI"));
+    assert!(fake::requests(&bed.endpoint).is_empty(), "the model was not called");
+    call(
+        "org.moqui.chat.ChatServices.remove#Member",
+        &[("chatRoomId", text(&room)), ("userId", text("sam"))],
+    );
+    ask();
+    let ends = std::time::Instant::now() + WAIT;
+    while !said("Soup.") && std::time::Instant::now() < ends {
+        std::thread::sleep(Duration::from_millis(20));
+        drain(&bed);
+    }
+    assert!(said("Soup."), "{:?}", agent_messages(&bed.facade, &room));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A model call made for an external user (EXTERNAL_USER) or a guarded account (GUARDED_ACCOUNT), by any app's code, is
+/// refused; another user's goes through.
+#[test]
+fn a_model_call_for_an_external_user_or_a_guarded_account_is_refused() {
     let bed = bed("external-call", "");
     let _entered = bed.ctx.enter();
-    users(&bed.facade, &["xtpeer", "xtout"]);
+    users(&bed.facade, &["xtpeer", "xtout", "xtsam"]);
+    crate::run::test_support::grant(&bed.facade, "xtsam", moqui_core::user::GUARDED_ACCOUNT);
     row(
         &bed.facade,
         "moqui.security.UserPermission",
@@ -2065,6 +2154,12 @@ fn a_model_call_for_an_external_user_is_refused() {
         ..crate::CompleteRequest::default()
     };
     login("xtout");
+    let refused_call = llm.complete(&bed.facade, &ask).unwrap_err();
+    assert!(
+        refused_call.to_string().contains("not available to this user"),
+        "{refused_call}"
+    );
+    login("xtsam");
     let refused_call = llm.complete(&bed.facade, &ask).unwrap_err();
     assert!(
         refused_call.to_string().contains("not available to this user"),
@@ -2209,4 +2304,47 @@ fn an_embedding_call_for_an_external_or_over_quota_user_is_refused() {
     login("empeer");
     let let_through = embed().unwrap();
     assert!(let_through.vectors.is_empty() && let_through.error.is_some());
+}
+
+/// While an open account is guarded (GUARDED_ACCOUNT), no text goes to an embedding model outside this server, whoever's it is:
+/// a user's call and the server's own work are refused before a request is made, and there is no embedder for the skills. A
+/// model on the local network goes on, and so does an outside one when no such account is left.
+#[test]
+fn no_text_is_embedded_outside_while_an_account_is_guarded() {
+    let bed = bed(
+        "embed-guarded",
+        r#"<endpoint id="embed-away" protocol="chat-completions" url="http://127.0.0.1:9/" allow-private-network="true"/>
+           <endpoint id="embed-near" protocol="chat-completions" url="http://127.0.0.1:9/" local="true" allow-private-network="true"/>
+           <model id="embed-away-model" endpoint="embed-away" name="embed-1"/>
+           <model id="embed-near-model" endpoint="embed-near" name="embed-1"/>
+           <bind feature="embed" model="embed-away-model" reasoning="none"/>"#,
+    );
+    let _entered = bed.ctx.enter();
+    users(&bed.facade, &["emerin", "emsam"]);
+    let llm = crate::facade(&bed.factory);
+    let texts = vec!["a page's sentence".to_string()];
+    // nothing listens there: a call that is let through fails after the checks, with no error of its own
+    let embed = |model: &str| {
+        let want = crate::registry::Want {
+            model: Some(model),
+            ..crate::registry::Want::default()
+        };
+        let target = llm.resolve(&bed.facade, &want).unwrap();
+        llm.embed_batches(&bed.facade, &target, &texts, Duration::from_secs(2), None)
+    };
+    login("emerin");
+    assert!(embed("embed-away-model").unwrap().error.is_some());
+    assert!(crate::embed::bound_embedder(&bed.factory).is_some());
+
+    crate::run::test_support::grant(&bed.facade, "emsam", moqui_core::user::GUARDED_ACCOUNT);
+    let refused = embed("embed-away-model").unwrap_err();
+    assert!(refused.to_string().contains("outside this server"), "{refused}");
+    assert!(crate::embed::bound_embedder(&bed.factory).is_none());
+    assert!(
+        embed("embed-near-model").unwrap().error.is_some(),
+        "a local model goes on"
+    );
+    moqui_core::user::logout().unwrap();
+    let refused = embed("embed-away-model").unwrap_err();
+    assert!(refused.to_string().contains("outside this server"), "{refused}");
 }

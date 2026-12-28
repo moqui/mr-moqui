@@ -20,8 +20,8 @@
 //! posted it), and answers a message that mentions the agent, any message of a direct room with it, and a sender's next
 //! message in a thread where the agent already works for them. It maps `(chatRoomId, thread root, sender)` to a
 //! conversation and starts a run of the agent **as the sender** on the chat surface (a sender without `AgentUse` gets a
-//! short reply instead, and so does a message in a room an external user, `EXTERNAL_USER`, is in; nor does an external
-//! user decide a card); the thread's earlier messages go with the first message, as untrusted text. Messages of other
+//! short reply instead, and so does a message in a room an external user or a guarded account is in; nor does either
+//! decide a card); the thread's earlier messages go with the first message, as untrusted text. Messages of other
 //! agent members never start a run, so two agents do not talk to each other, nor does one that came through a bridge
 //! ([`through_bridge`]). The message's pictures go with it ([`crate::chat_pictures`]).
 //!
@@ -65,6 +65,7 @@ use moqui_core::entity::EntityFacade;
 use moqui_core::llm_hooks::RustServiceFn;
 use moqui_core::rust_service;
 use moqui_core::service::chat_command::NODE_USER_ID;
+use moqui_core::user::KeptFrom;
 
 const CHAT: &str = "org.moqui.chat.ChatServices";
 const EVENT: &str = "moqui.chat.ChatEvent";
@@ -321,13 +322,18 @@ pub(crate) fn member_role(facade: &EntityFacade, room_id: &str, user_id: &str) -
 }
 
 /// What an agent says where it does not act.
-const OUTSIDERS: &str = "This room has members from outside the organization, so I do not act here.";
+pub(crate) fn why_silent(why: KeptFrom) -> &'static str {
+    match why {
+        KeptFrom::Outside => "This room has members from outside the organization, so I do not act here.",
+        KeptFrom::Guarded => "Someone in this room has an account without AI, so I do not act here.",
+    }
+}
 
-/// Whether people from outside the organization are in the room or get what is said in it, whom the agent's replies would
-/// reach: an outside user or actor is a member, or the room is linked to a group of another network
-/// ([`moqui_core::service::chat_outside_rooms`], the one rule).
-pub(crate) fn external_members(facade: &EntityFacade, room_id: &str) -> Result<bool, Error> {
-    Ok(!moqui_core::service::chat_outside_rooms(facade, &[room_id.to_string()])?.is_empty())
+/// Why agents keep out of the room, `None` when they need not ([`moqui_core::service::chat_rooms_without_agents`], the one
+/// rule): people from outside the organization are in it or get what is said there, whom the agent's replies would reach, or a
+/// guarded account is in it, whose words would reach the agent's model.
+pub(crate) fn kept_from(facade: &EntityFacade, room_id: &str) -> Result<Option<KeptFrom>, Error> {
+    Ok(moqui_core::service::chat_rooms_without_agents(facade, &[room_id.to_string()])?.remove(room_id))
 }
 
 /// Whether `user_id` is the chat user of an agent (a member of rooms, a remote member's MCP caller too): it never
@@ -622,9 +628,30 @@ fn handle_chat_message(parameters: &Parameters, facade: &EntityFacade) -> Out {
         );
         return Ok(BTreeMap::new());
     }
+    // nor does an agent act in a room it keeps out of: one with an external user (a client contact), whom its replies, cards
+    // and the data its tools read with the sender's authority would reach, or one with a guarded account
+    let kept = match quietly(|| kept_from(facade, &room_id)) {
+        Ok(kept) => kept,
+        Err(error) => {
+            tracing::error!(
+                "agent {agent_user_id} did not answer in room {room_id}: its members could not be read: {error}"
+            );
+            return Ok(BTreeMap::new());
+        }
+    };
+    if kept == Some(KeptFrom::Guarded) {
+        post_reply(
+            &room_id,
+            &agent_user_id,
+            prepared.thread_root,
+            why_silent(KeptFrom::Guarded),
+            None,
+        );
+        return Ok(BTreeMap::new());
+    }
     // a mention of a presenter's chat user in its call's room is a request to the presenter
     // (plans/archive/Assist-Presenter.md §2.6): queued as its sender's, or answered with why not; its run holds only
-    // the request and the session's state, never the room's history, so the external-member rule below is not its
+    // the request and the session's state, never the room's history, so the rule of outside members below is not its
     let room_request = crate::presenter::RoomRequest {
         room_id: room_id.clone(),
         agent_user_id: agent_user_id.clone(),
@@ -641,19 +668,8 @@ fn handle_chat_message(parameters: &Parameters, facade: &EntityFacade) -> Out {
             return Ok(BTreeMap::new());
         }
     }
-    // nor does an agent act in a room an external user (EXTERNAL_USER: a client contact) is in: its replies, cards and
-    // the data its tools read with the sender's authority would reach them
-    let outsiders = match quietly(|| external_members(facade, &room_id)) {
-        Ok(outsiders) => outsiders,
-        Err(error) => {
-            tracing::error!(
-                "agent {agent_user_id} did not answer in room {room_id}: its members could not be read: {error}"
-            );
-            return Ok(BTreeMap::new());
-        }
-    };
-    if outsiders {
-        post_reply(&room_id, &agent_user_id, prepared.thread_root, OUTSIDERS, None);
+    if let Some(why) = kept {
+        post_reply(&room_id, &agent_user_id, prepared.thread_root, why_silent(why), None);
         return Ok(BTreeMap::new());
     }
     // its pictures, under the room's rules ([`crate::chat_pictures`])
@@ -1393,15 +1409,15 @@ fn show_waiting(
     Ok(())
 }
 
-/// Whether people from outside the organization are in the room by now: a run may have waited for hours since it was asked
-/// ([`external_members`]). So when that cannot be told.
-fn outsiders_now(facade: &EntityFacade, room: &Room) -> bool {
-    quietly(|| external_members(facade, &room.room_id)).unwrap_or_else(|error| {
+/// Why agents keep out of the room by now ([`kept_from`]): a run may have waited for hours since it was asked. As one with
+/// outside members when that cannot be told.
+fn kept_now(facade: &EntityFacade, room: &Room) -> Option<KeptFrom> {
+    quietly(|| kept_from(facade, &room.room_id)).unwrap_or_else(|error| {
         tracing::error!(
             "the members of room {} could not be read, so an agent's answer is not posted: {error}",
             room.room_id
         );
-        true
+        Some(KeptFrom::Outside)
     })
 }
 
@@ -1431,7 +1447,7 @@ fn post_said(facade: &EntityFacade, run: &RunRow, room: &Room) -> Result<(), Err
         .filter_map(|part| text_of(part, "textValue"))
         .collect();
     let text = text.join("\n\n");
-    if text.trim().is_empty() || card_of(facade, room, &message_id)?.is_some() || outsiders_now(facade, room) {
+    if text.trim().is_empty() || card_of(facade, room, &message_id)?.is_some() || kept_now(facade, room).is_some() {
         return Ok(());
     }
     let assist = json!({"kind": "reply", "runId": run.run_id, "conversationId": run.conversation_id,
@@ -1635,10 +1651,12 @@ fn post_answer(facade: &EntityFacade, run: &RunRow, room: &Room, payload: &Json)
             format!("I could not finish that: {}", crate::tools::format::cut(&why, 300))
         }
     };
-    let text = match text.trim().is_empty() || !outsiders_now(facade, room) {
-        true => text,
-        false => OUTSIDERS.to_string(),
+    let kept = if text.trim().is_empty() {
+        None
+    } else {
+        kept_now(facade, room)
     };
+    let text = kept.map_or(text, |why| why_silent(why).to_string());
     let message_id = payload["result"]["messageId"].as_str();
     // posted already, as the run paused with it
     let posted = message_id.is_some_and(|id| quietly(|| card_of(facade, room, id)).is_ok_and(|seq| seq.is_some()));
@@ -1666,7 +1684,7 @@ fn post_answer(facade: &EntityFacade, run: &RunRow, room: &Room, payload: &Json)
 /// The approval `approval_id` when `user_id` may decide it from its chat room (answered question 12): the approval's
 /// run is a chat run, or a remote member's MCP call in its turn (any other MCP run's card in a room is its requester's
 /// alone), the user may post in its room, and the user is no agent (no agent member of the room, nor the chat or
-/// run-as user of any agent, so never the remote member itself) and not external (`EXTERNAL_USER`). A remote member's
+/// run-as user of any agent, so never the remote member itself) and one the agents are not refused to (an external user, a guarded account). A remote member's
 /// write, an outside agent's, is decided by a moderator or owner of the room only. `None` otherwise, so the caller
 /// answers as for none.
 ///
@@ -1696,8 +1714,8 @@ pub(crate) fn room_approval(
     if is_agent_user(facade, user_id)? || member_role(facade, &room.room_id, user_id)?.as_deref() == Some("CmrAgent") {
         return Ok(None);
     }
-    // an external user (EXTERNAL_USER: a client contact) decides no agent's approval, as they use no agent
-    if moqui_core::user::is_external_user(user_id) {
+    // an external user (a client contact) or a guarded account decides no agent's approval, as they use no agent
+    if moqui_core::user::models_refused(user_id, moqui_core::user::ModelUse::Agent) {
         return Ok(None);
     }
     let access = chat_call(

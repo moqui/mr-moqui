@@ -191,7 +191,7 @@ pub fn attach_vector_embedders(factory: &ExecutionContextFactory, entity: &Entit
         let whose = format!("entity-facade embedding-profile {}", profile.name);
         let embedder = match profile.embedder.as_deref() {
             Some(name) => build_embedder(factory, &whose, name, profile.dimensions, profile.shorten),
-            None => moqui_core::search::installed(factory).and_then(|search| search.embedder()),
+            None => moqui_core::search::installed(factory).and_then(|search| search.installed_embedder()),
         };
         let Some(embedder) = embedder else {
             tracing::warn!(

@@ -419,9 +419,11 @@ fn an_image_is_refused_without_a_user_a_permission_a_model_or_a_free_thread() {
     user(&facade, "IMG_FREE", &[PERMISSION]);
     user(&facade, "IMG_NONE", &[]);
     user(&facade, "IMG_EXT", &[PERMISSION, "EXTERNAL_USER"]);
+    user(&facade, "IMG_SAM", &[PERMISSION, moqui_core::user::GUARDED_ACCOUNT]);
     assert_eq!(code(&ask("")), "refused");
     assert_eq!(code(&ask("IMG_NONE")), "refused");
     assert_eq!(code(&ask("IMG_EXT")), "refused");
+    assert_eq!(code(&ask("IMG_SAM")), "refused");
     let wide = Ask {
         making: Making {
             width: Some(4096),
