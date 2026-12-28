@@ -815,8 +815,9 @@ The design record is [Comms-Whiteboard](../../plans/archive/Comms-Whiteboard.md)
 - **A drawing from a file** is made anew from the fields a board has, each held to its type and bounds, with new ids
   (`moqui.whiteboard.sceneParts`). It is refused when the board would have over 4,000 shapes or 2,000,000 characters with it, which is what
   saving a version reads in the script heap (`resource-facade@script-heap-cap-mib`), or when drawing its shapes would take
-  a browser too long, counted from the points of a line and not the sides it states. Hatching and dashes past what is drawn in about two
-  seconds become plain.
+  a browser too long, counted from the points of a line and not the sides it states, with the margin a wide pen or a large font gets and
+  the corners of a stroke that turns back. Hatching and dashes past what is drawn in about two seconds become plain, and labels of long
+  arrows past the limit stay in their place but no longer move with the arrow.
   A `.excalidraw` downloaded from a board names its pictures and does not hold them, so they are left out and counted.
 - **A room's space.** `ChatRoom.wikiSpaceId`, made on first use (`org.moqui.chat.RoomBoardServices.ensure#ChatRoomSpace`):
   `get#WikiPageAccess` answers for it by the room (members edit, readers view, an archived room is read only), with no

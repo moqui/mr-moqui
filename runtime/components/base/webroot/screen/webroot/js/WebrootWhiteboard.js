@@ -158,9 +158,9 @@
         /^(https?:\/\/|mailto:|\/(?![/\\]))/i.test(link) ? link : null;
     // elements and sceneChars: what a board may hold with the drawing added. The server reads the whole board in one script to save a
     // version, whose memory (resource-facade@script-heap-cap-mib) a board of about twice that fills. drawnPixels and fillLines: what a
-    // browser draws in about two seconds each (sceneCost). Excalidraw draws each shape on a canvas of its own, as large as the shape up
-    // to 16 million pixels, and hatching line by line.
-    board.sceneLimits = {elements: 4000, elementChars: 200000, sceneChars: 2000000, fillLines: 100000, drawnPixels: 300e6,
+    // browser draws in about two seconds each (sceneCost). Excalidraw draws each shape on a canvas of its own, as large as the shape and
+    // its margin up to 16 million pixels, and hatching line by line. labelPixels: of the squares it turns arrows with a label in.
+    board.sceneLimits = {elements: 4000, elementChars: 200000, sceneChars: 2000000, fillLines: 100000, drawnPixels: 300e6, labelPixels: 300e6,
         pictures: 200, pixels: 64e6, allPixels: 300e6};
     // What an element made of a file takes to draw: {pixels, fill, dashes}, the last two in lines of hatching. Of a line all grow with its
     // points: each is an edge of the outline, and hatching goes through the edges for every step over the shape and is cut where it meets
@@ -169,7 +169,17 @@
         const points = made.points || [], count = points.length, sides = Math.abs(made.width) + Math.abs(made.height);
         const edges = made.roundness ? 2 * count : count, hatched = made.fillStyle !== "solid" && made.backgroundColor !== "transparent";
         const long = count ? points.reduce((sum, p, i) => i ? sum + Math.hypot(p[0] - points[i - 1][0], p[1] - points[i - 1][1]) : 0, 0) : 2 * sides;
-        return {pixels: Math.min(16e6, Math.abs(made.width * made.height)) * (1 + count / 1000),
+        // the margin (getCanvasPadding of Excalidraw) is of a tiny stroke of a wide pen, or a letter of a large font, nearly all there is
+        const margin = made.type === "freedraw" ? 12 * made.strokeWidth : made.type === "text" ? made.fontSize / 2 : 20;
+        // and a line drawn by hand bows out to its sides, the more the longer it is
+        const bow = count ? 0.015 * made.roughness : 0;
+        const wide = Math.abs(made.width) + bow * Math.abs(made.height) + 2 * margin, high = Math.abs(made.height) + bow * Math.abs(made.width) + 2 * margin;
+        const fit = Math.min(1, 32767 / wide, 32767 / high);
+        // where a freehand stroke turns back it gets a round end, and an elbow arrow a round corner at each point, each for the time of about
+        // 5,000 pixels, and more in a shape of thousands
+        const turnsBack = (p, i) => i > 1 && (p[0] - points[i - 1][0]) * (points[i - 1][0] - points[i - 2][0]) + (p[1] - points[i - 1][1]) * (points[i - 1][1] - points[i - 2][1]) < 0;
+        const corners = made.elbowed ? count : made.type === "freedraw" ? points.reduce((sum, p, i) => sum + (turnsBack(p, i) ? 1 : 0), 0) : 0;
+        return {pixels: Math.min(16e6, wide * high * fit * fit) * (1 + count / 1000) + 5000 * corners * (1 + corners / 4000),
             fill: hatched ? (made.fillStyle === "hachure" ? 1 : 2) * sides * Math.max(Math.max(1, edges / 10) / (4 * made.strokeWidth), edges / 1000) : 0,
             dashes: made.strokeStyle === "solid" ? 0 : Math.min(1e6, long / (8 + made.strokeWidth)) / 60};
     }
@@ -312,6 +322,22 @@
             ties -= made.boundElements.length;
             if (made.type === "text") made.containerId = refersTo(own(e, "containerId"), [...shapes, "arrow"]);
             if (made.type === "arrow") Object.assign(made, {startBinding: binding(own(e, "startBinding")), endBinding: binding(own(e, "endBinding"))});
+        }
+        // An arrow with a label is drawn once more in a square of its longest side, to be turned, however flat it is. Past the limit a
+        // label stays where it is and is no more the arrow's.
+        const byId = new Map(kept.map(([made]) => [made.id, made])), counted = new Set(), loose = new Set();
+        let turned = 0;
+        for (const [made] of kept) {
+            const arrow = made.type === "text" ? byId.get(made.containerId) : made.boundElements.some(one => one.type === "text") ? made : null;
+            if (!arrow || arrow.type !== "arrow" || counted.has(arrow.id)) continue;
+            counted.add(arrow.id);
+            const square = Math.min(32767, Math.max(arrow.width, arrow.height) + 200) ** 2;
+            if (turned + square > limits.labelPixels) loose.add(arrow.id);
+            else turned += square;
+        }
+        if (loose.size) for (const [made] of kept) {
+            if (loose.has(made.id)) made.boundElements = made.boundElements.filter(one => one.type !== "text");
+            else if (loose.has(made.containerId)) made.containerId = null;
         }
         return {elements: kept.map(([made]) => made), files, leftOut};
     };

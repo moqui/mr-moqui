@@ -145,12 +145,19 @@ feature("a mounted board merges local and remote edits and reconciles compacted 
             }
             const costly = [styles(4, {points: corners}), styles(1, {points: teeth, fillStyle: "hachure", strokeWidth: 2}), styles(300, {points: corners}),
                 styles(1, {points: teeth.map(([x, y]) => [x / 50, y / 50]), fillStyle: "hachure", strokeWidth: 2, strokeStyle: "dotted"}),
-                styles(3000, {type: "rectangle", width: 90000, height: 1, strokeStyle: "dotted", backgroundColor: "transparent"})]
+                styles(8, {points: Array.from({length: 8000}, (_, i) => [i % 2 * 3000, i % 300]), strokeStyle: "dotted", backgroundColor: "transparent"}),
+                // a point of a wide pen, a letter of a large font, a stroke that turns back at every point
+                styles(400, {type: "freedraw", points: [[0, 0]], strokeWidth: 100}), styles(400, {type: "text", text: "a", fontSize: 2000}),
+                styles(100, {type: "freedraw", points: Array.from({length: 1000}, (_, i) => [i % 2 * 300, 0]), backgroundColor: "transparent"})]
+            // a flat arrow with a label takes a square of its length: the label of the second is let go
+            const labelled = moqui.whiteboard.sceneParts({type: "excalidraw", elements: [0, 1].flatMap(i => [
+                {...line({type: "arrow", points: [[0, 0], [16000, 0]], boundElements: [{id: "t" + i, type: "text"}]}), id: "a" + i},
+                {...at, id: "t" + i, type: "text", text: "Yes", containerId: "a" + i}])}).elements.map(e => e.type === "text" ? !!e.containerId : e.boundElements.length)
             const refusals = []
             for (const bad of [{type: "excalidraw", elements: Array(9000).fill(at)}, {elements: []}, "x", {type: "excalidraw", elements: [null]}])
                 refusals.push(await board.addScene(bad).then(() => "added", e => e.message))
             await new Promise(done => setTimeout(done, 120))
-            return {refused, crowded, stopped, kept, costly, steps, frame: [frame.name, pages.length, pages.every(e => e.frameId === frame.id && e.width === 800)], held,
+            return {refused, crowded, stopped, kept, costly, labelled, steps, frame: [frame.name, pages.length, pages.every(e => e.frameId === frame.id && e.width === 800)], held,
                 left: JSON.stringify(left), fresh: fresh.length, apart: new Set(fresh.map(e => e.id)).size === 16 && new Set(fresh.flatMap(e => e.groupIds)).size === 2,
                 links: [...new Set(fresh.map(e => e.link))].join(), tied, uploaded: uploads.length - files, hacked: {}.hacked || "", refusals,
                 sent: updates.length - sizes > 2 && Math.max(...updates) < 1048576, there: [...pages, ...fresh].every(e => synced().some(o => o.id === e.id)),
@@ -168,7 +175,9 @@ feature("a mounted board merges local and remote edits and reconciles compacted 
         const none = "This drawing has nothing a board can take", unread = "This is not a drawing the board can read"
         assert.deepEqual(added, {refused: "Board has reached its image limit",
             crowded: "The board has no room for these pictures. Add them to a new board", stopped: false, kept: true,
-            costly: ["solid solid 90000", "solid solid 20000", "This drawing is too large to add to a board", "hachure dotted 400", "cross-hatch solid 90000"], steps: ["1/2", "2/2"],
+            costly: ["solid solid 90000", "solid solid 20000", "This drawing is too large to add to a board", "hachure dotted 400", "cross-hatch solid 3000",
+                "This drawing is too large to add to a board", "This drawing is too large to add to a board", "This drawing is too large to add to a board"],
+            labelled: [1, true, 0, false], steps: ["1/2", "2/2"],
             frame: ["Report.pdf", 2, true], held: true, left: JSON.stringify([1, 2].map(() => ({pages: 3, links: 1, pictures: 2, others: 4}))),
             fresh: 16, apart: true, links: ",https://example.com/", tied: true, uploaded: 2, hacked: "",
             refusals: ["This drawing has too many shapes to add to a board", unread, unread, none], sent: true, there: true, pages: "1+2+3+5|2||||"})
