@@ -34,6 +34,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use str0m::change::SdpOffer;
+use str0m::ice::StunMessage;
 use str0m::media::{Direction, Frequency, MediaData, MediaKind, MediaTime, Mid};
 use str0m::net::{Receive, TcpType};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
@@ -60,6 +61,12 @@ const TALKS_ABOVE: i8 = -50;
 const TALKS_FOR: Duration = Duration::from_secs(1);
 /// How long a slot is quiet between two speakers, so that the page knows whose voice it plays.
 const QUIET: Duration = Duration::from_millis(200);
+/// An address is the line's whose check came from it first, until none came for this long: a page checks each few seconds.
+const HELD_FOR: Duration = Duration::from_secs(30);
+/// The addresses kept of one line, those it was checked from last.
+const ADDRESSES: usize = 8;
+/// The checks of one line from addresses that are not its own, past which it is closed: the connection keeps each of them.
+const MAX_STRANGE: usize = 512;
 /// Samples of a frame of 20 ms.
 const FRAME_SAMPLES: u64 = 960;
 /// How long a line waits for a packet that is late, as the calls do ([`crate::SfuConfig::audio_reorder_wait`]).
@@ -138,6 +145,28 @@ impl VoicesError {
     }
 }
 
+/// Which datagrams are the lines' ([`Voices::take_known`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VoicesKnown {
+    /// The addresses their sound and handshakes come from.
+    pub addresses: HashSet<(Proto, SocketAddr)>,
+    /// The names of their ICE sessions, which a check carries ([`checked_name`]).
+    pub names: HashSet<String>,
+}
+
+/// Whether a datagram is one of STUN, by its first byte (RFC 7983): a check of a connection, and none of its sound.
+#[must_use]
+pub fn is_check(data: &[u8]) -> bool {
+    data.first().is_some_and(|first| *first < 4)
+}
+
+/// The name of the ICE session at this end that a check is for. It says nothing of who sent it.
+#[must_use]
+pub fn checked_name(data: &[u8]) -> Option<String> {
+    let check = StunMessage::parse(data).ok()?;
+    check.split_username().map(|(own, _)| own.to_string())
+}
+
 /// A line's number here, as its name is long and secret.
 type Key = u64;
 
@@ -195,7 +224,17 @@ struct Peer {
     connected: bool,
     allowance: Allowance,
     candidates: usize,
+    /// The checks from addresses that were not the line's.
+    strange: usize,
+    /// The name of its ICE session at this end.
+    name: String,
     deadline: Instant,
+}
+
+/// The line an address is of, and when its last check came from there.
+struct Holder {
+    key: Key,
+    checked: Instant,
 }
 
 struct Line {
@@ -230,8 +269,10 @@ pub struct Voices {
     last_key: Key,
     n: u64,
     told: Option<Instant>,
-    /// Which line took the last datagram from an address.
-    by_addr: HashMap<(Proto, SocketAddr), Key>,
+    by_addr: HashMap<(Proto, SocketAddr), Holder>,
+    swept: Option<Instant>,
+    /// What the lines are known by is another than was told ([`Voices::take_known`]).
+    known_changed: bool,
     deadlines: BTreeSet<(Instant, Key)>,
     /// Those with something to do.
     pending: BTreeSet<Key>,
@@ -379,7 +420,8 @@ impl Voices {
         let Some(line) = self.lines.remove(&key) else { return };
         self.names.remove(&line.name);
         self.pending.remove(&key);
-        self.by_addr.retain(|_, at| *at != key);
+        self.by_addr.retain(|_, holder| holder.key != key);
+        self.known_changed = true;
         if let Some(peer) = line.peer {
             self.deadlines.remove(&(peer.deadline, key));
         }
@@ -439,6 +481,7 @@ impl Voices {
             last: None,
             offset: 0,
         };
+        let name = ice_name(&mut rtc);
         known.peer = Some(Peer {
             rtc,
             slots: mids[1..].iter().map(slot).collect(),
@@ -447,8 +490,11 @@ impl Voices {
             connected: false,
             allowance: Allowance::default(),
             candidates,
+            strange: 0,
+            name,
             deadline: now,
         });
+        self.known_changed = true;
         self.pending.insert(key);
         Ok(answer.to_sdp_string())
     }
@@ -473,6 +519,8 @@ impl Voices {
         }
         let offer = SdpOffer::from_sdp_string(&offer).map_err(|_| VoicesError::BadSdp)?;
         let answer = peer.rtc.sdp_api().accept_offer(offer);
+        peer.name = ice_name(&mut peer.rtc);
+        self.known_changed = true;
         self.pending.insert(key);
         let answer = answer.map_err(|_| VoicesError::BadSdp)?;
         if !is_as_offered(&peer.rtc, &mids) {
@@ -505,7 +553,8 @@ impl Voices {
         Ok(())
     }
 
-    /// A datagram came. False when no line takes it.
+    /// A datagram came. False when no line takes it. An address that is not `is_free` is somebody else's: what comes from it is
+    /// taken as it is, and it becomes no line's.
     pub fn handle_receive(
         &mut self,
         now: Instant,
@@ -513,7 +562,10 @@ impl Voices {
         source: SocketAddr,
         destination: SocketAddr,
         contents: &[u8],
+        is_free: bool,
     ) -> bool {
+        let (is_check, name) = (is_check(contents), checked_name(contents));
+        let from = (proto, source);
         let Ok(contents) = contents.try_into() else {
             return false;
         };
@@ -527,23 +579,31 @@ impl Voices {
             },
         );
         let takes = |line: &Line| line.peer.as_ref().is_some_and(|peer| peer.rtc.accepts(&input));
-        let known = self.by_addr.get(&(proto, source)).copied();
-        let known = known.filter(|key| self.lines.get(key).is_some_and(takes));
-        let key = known.or_else(|| self.lines.iter().find(|(_, line)| takes(line)).map(|(key, _)| *key));
+        let known = self.by_addr.get(&from).map(|holder| holder.key);
+        let known = known.filter(|key| !is_check && self.lines.get(key).is_some_and(takes));
+        // a check says itself whose it is, wherever it came from
+        let is_named = |line: &Line| !is_check || line.peer.as_ref().map(|peer| &peer.name) == name.as_ref();
+        let key = known.or_else(|| {
+            let mut lines = self.lines.iter();
+            lines
+                .find(|(_, line)| is_named(line) && takes(line))
+                .map(|(key, _)| *key)
+        });
         let Some(key) = key else {
-            self.by_addr.remove(&(proto, source));
+            // not for a check of nobody's, which anybody can send
+            if !is_check && self.by_addr.remove(&from).is_some() {
+                self.known_changed = true;
+            }
             return false;
         };
-        if known.is_none() {
-            self.by_addr.insert((proto, source), key);
-        }
         let Some(peer) = self.lines.get_mut(&key).and_then(|line| line.peer.as_mut()) else {
             return false;
         };
         if !peer.allowance.take(PACKETS_A_SECOND, now) {
             return true;
         }
-        if peer.rtc.handle_input(input).is_err() {
+        let taken = peer.rtc.handle_input(input);
+        if (is_check && !self.learn(from, key, now, is_free)) || taken.is_err() {
             self.lose(key);
         } else {
             self.pending.insert(key);
@@ -551,9 +611,67 @@ impl Voices {
         true
     }
 
+    /// A check of the line came from this address, which is the line's from now on, unless it is another's: who sends a check of
+    /// their own from somebody's address takes nothing of what comes from there. False for one check too many.
+    fn learn(&mut self, from: (Proto, SocketAddr), key: Key, now: Instant, is_free: bool) -> bool {
+        let is_held = match self.by_addr.get_mut(&from) {
+            Some(holder) if holder.key == key => {
+                holder.checked = now;
+                return true;
+            }
+            Some(holder) => now.saturating_duration_since(holder.checked) < HELD_FOR,
+            None => false,
+        };
+        if let Some(peer) = self.lines.get_mut(&key).and_then(|line| line.peer.as_mut()) {
+            peer.strange += 1;
+            if peer.strange > MAX_STRANGE {
+                return false;
+            }
+        }
+        if is_held || !is_free {
+            return true;
+        }
+        let of_line = self.by_addr.iter().filter(|(_, holder)| holder.key == key);
+        let of_line: Vec<_> = of_line.map(|(from, holder)| (holder.checked, *from)).collect();
+        if of_line.len() >= ADDRESSES {
+            if let Some((_, oldest)) = of_line.into_iter().min_by_key(|(checked, _)| *checked) {
+                self.by_addr.remove(&oldest);
+            }
+        }
+        self.by_addr.insert(from, Holder { key, checked: now });
+        self.known_changed = true;
+        true
+    }
+
+    /// What the lines' datagrams are known by, when that is another than at the last call.
+    pub fn take_known(&mut self) -> Option<VoicesKnown> {
+        std::mem::take(&mut self.known_changed).then(|| VoicesKnown {
+            addresses: self.by_addr.keys().copied().collect(),
+            names: self
+                .lines
+                .values()
+                .filter_map(|line| Some(line.peer.as_ref()?.name.clone()))
+                .collect(),
+        })
+    }
+
+    /// Let go of the addresses that no check came from for long.
+    fn sweep(&mut self, now: Instant) {
+        let is_lately = |at: Instant| now.saturating_duration_since(at) < Duration::from_secs(1);
+        if self.swept.is_some_and(is_lately) {
+            return;
+        }
+        self.swept = Some(now);
+        let before = self.by_addr.len();
+        self.by_addr
+            .retain(|_, holder| now.saturating_duration_since(holder.checked) < HELD_FOR);
+        self.known_changed |= self.by_addr.len() != before;
+    }
+
     /// Do what is to be done by `now`: after the datagrams that came, and at the time of the last
     /// [`VoicesOutput::Timeout`].
     pub fn handle_timeout(&mut self, now: Instant) {
+        self.sweep(now);
         let since = self.told.map(|told| now.saturating_duration_since(told));
         if since.is_some_and(|since| since >= CLOSED_AFTER) {
             let all: Vec<Key> = self.lines.keys().copied().collect();
@@ -749,6 +867,10 @@ impl Voices {
         let lapse = self.told.map(|told| told + CLOSED_AFTER);
         VoicesOutput::Timeout(next.into_iter().chain(lapse).min())
     }
+}
+
+fn ice_name(rtc: &mut Rtc) -> String {
+    rtc.direct_api().local_ice_credentials().ufrag
 }
 
 /// Whether the connection has each line as the page may have offered it.

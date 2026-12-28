@@ -25,7 +25,9 @@ use str0m::media::MediaData;
 
 use crate::sfu::testnet::VoicePage;
 use crate::sfu::Proto;
-use crate::voices::{VoiceLine, VoiceState, Voices, VoicesError, VoicesEvent, VoicesOutput, VOICE_SLOTS};
+use crate::voices::{
+    is_check, VoiceLine, VoiceState, Voices, VoicesError, VoicesEvent, VoicesKnown, VoicesOutput, VOICE_SLOTS,
+};
 
 const STEP: Duration = Duration::from_millis(5);
 /// Samples of a 20 ms frame, and in a millisecond.
@@ -54,6 +56,9 @@ struct Net {
     slots: Vec<[u32; VOICE_SLOTS]>,
     told: usize,
     lost: HashSet<Arc<str>>,
+    /// The last check of each page, and what the lines are known by.
+    checks: Vec<Vec<u8>>,
+    known: VoicesKnown,
 }
 
 impl Net {
@@ -72,6 +77,8 @@ impl Net {
             slots: vec![[0; VOICE_SLOTS]; count],
             told: 0,
             lost: HashSet::new(),
+            checks: vec![Vec::new(); count],
+            known: VoicesKnown::default(),
         };
         let others = |page: usize| -> Vec<Arc<str>> { (0..count).filter(|other| *other != page).map(name).collect() };
         net.state.lines = (0..count)
@@ -143,9 +150,15 @@ impl Net {
             for (page, contents) in sent.drain(..) {
                 let from = self.pages[page].addr;
                 self.voices
-                    .handle_receive(self.now, Proto::Udp, from, self.addr, &contents);
+                    .handle_receive(self.now, Proto::Udp, from, self.addr, &contents, true);
+                if is_check(&contents) {
+                    self.checks[page] = contents;
+                }
             }
             self.voices.handle_timeout(self.now);
+            if let Some(known) = self.voices.take_known() {
+                self.known = known;
+            }
             loop {
                 match self.voices.poll_output() {
                     VoicesOutput::Timeout(_) => break,
@@ -169,7 +182,10 @@ impl Net {
 
     /// A page takes a datagram. What it hears on a slot is of the one it was told of last.
     fn take(&mut self, to: SocketAddr, contents: &[u8], sent: &mut Vec<(usize, Vec<u8>)>) {
-        let at = self.pages.iter().position(|page| page.addr == to).unwrap();
+        // an address that a check was said to come from is nobody's
+        let Some(at) = self.pages.iter().position(|page| page.addr == to) else {
+            return;
+        };
         let page = &mut self.pages[at];
         let before = page.got.len();
         let mut back = Vec::new();
@@ -549,4 +565,50 @@ fn another_speaker_goes_on_where_the_last_one_stopped() {
             assert_eq!(stamps, clock, "slot {slot}");
         }
     }
+}
+
+/// Whoever sends a check of their own line from another's address, or from one that is no line's to have, takes nothing of what
+/// comes from there. Of all addresses a line was checked from a few are kept, and who goes on with that has no line any more.
+#[test]
+fn a_check_from_anothers_address_takes_nothing() {
+    let mut net = Net::new(3);
+    let from = |page: usize| -> SocketAddr { ([10, 0, 2, u8::try_from(page).unwrap() + 2], 5_000).into() };
+    let check = |net: &mut Net, source: SocketAddr, is_free: bool| {
+        let (now, to, check) = (net.now, net.addr, net.checks[2].clone());
+        let taken = net.voices.handle_receive(now, Proto::Udp, source, to, &check, is_free);
+        assert!(taken, "it is the line's own");
+        net.exchange();
+    };
+    assert_eq!((net.known.addresses.len(), net.known.names.len()), (3, 3));
+    for _ in 0..20 {
+        check(&mut net, from(0), true);
+        net.speak(&[0], 5);
+    }
+    assert_eq!(net.heard()[&(1, 0)], 100, "all of who has that address");
+    // an address of a call
+    let of_a_call: SocketAddr = "10.0.9.9:7".parse().unwrap();
+    check(&mut net, of_a_call, false);
+    assert!(!net.known.addresses.contains(&(Proto::Udp, of_a_call)));
+
+    for port in 1..=300 {
+        check(&mut net, ([10, 0, 9, 8], port).into(), true);
+        net.pass(10);
+    }
+    assert_eq!(net.known.addresses.len(), 2 + 8, "of one line eight");
+    assert!(net.lost.is_empty());
+    // nobody checks from those any more
+    for _ in 0..4 {
+        net.tell();
+        net.pass(8_000);
+    }
+    net.tell();
+    assert_eq!(net.known.addresses.len(), 3, "those in use stay");
+    let more = (1_000..1_300).take_while(|port| {
+        check(&mut net, ([10, 0, 9, 8], *port).into(), true);
+        net.pass(10);
+        net.lost.is_empty()
+    });
+    assert!((100..299).contains(&more.count()));
+    assert_eq!(net.lost, HashSet::from([name(2)]));
+    assert_eq!((net.known.addresses.len(), net.known.names.len()), (2, 2));
 }

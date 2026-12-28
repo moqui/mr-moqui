@@ -55,7 +55,7 @@ use moqui_rtc::{Layer, LegKey, Proto, RelayMessage, RelayRole, Sfu, SfuConfig, S
 use serde_json::{json, Value as Json};
 
 use super::media::Media;
-use super::place_voices::PlaceVoices;
+use super::place_voices::{OfCalls, PlaceVoices};
 use super::tcp::{self, Frame, Streams};
 use super::{Command, NoticeKind};
 
@@ -232,6 +232,8 @@ struct Driver<'a> {
     /// The most legs of one paired node's calls at once (`edge@call-legs-per-pairing`, E16); 0 for no cap.
     pairing_legs: usize,
     voices: Arc<PlaceVoices>,
+    /// The addresses that are the calls' own, which no line is given.
+    of_calls: OfCalls,
 }
 
 /// The default of `edge@call-legs-per-pairing`: the legs at once of one local node's calls on an edge node's media node.
@@ -346,6 +348,7 @@ pub(super) fn run(
         origins: HashMap::new(),
         pairing_legs: pairing_legs(),
         voices,
+        of_calls: OfCalls::default(),
     };
     let mut buf = vec![0u8; DATAGRAM];
     let gauges = SfuGauges::register(factory);
@@ -426,13 +429,12 @@ pub(super) fn run(
 
 impl Driver<'_> {
     fn udp_datagram(&mut self, source: SocketAddr, public: SocketAddr, data: &[u8]) {
+        let now = Instant::now();
         let is_voice = self.voices.knows(Proto::Udp, source, data);
-        if is_voice
-            || !self
-                .sfu
-                .handle_receive(Instant::now(), Proto::Udp, source, public, data)
-        {
-            self.voices.datagram(source, data);
+        if is_voice || !self.sfu.handle_receive(now, Proto::Udp, source, public, data) {
+            self.voices.datagram(source, !self.of_calls.has(source, now), data);
+        } else {
+            self.of_calls.took(source, data, now);
         }
     }
 

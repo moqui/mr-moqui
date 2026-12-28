@@ -227,8 +227,10 @@ written.
 - **It fails closed.** The rooms of the notification socket tell the engine all of who hears whom at each change and once a second. A frame goes on only when its
   speaker speaks, the listener hears the speaker, and the speaker lets the listener hear. A line that is not told of is closed; without word for three seconds nobody
   hears anybody, and after ten all lines are closed.
-- **The driver of the calls** hands on what comes from a line's address, and what no leg takes. STUN is asked of the calls first from any address, so
-  that nobody takes a leg's address by a check sent from it. What waits for the thread is bounded; a voice that waited 60 ms is dropped, a datagram of a call never for one.
+- **The driver of the calls** hands on what is a line's, and what no leg takes. A STUN check names the connection it is for, so it goes there wherever it came
+  from. Everything else goes by its address, which is that of whose check came from there **first**, a line or a leg, until none came for 30 seconds: nobody takes what
+  another sends by a check of their own with a forged source. It protects no address that was forged before its owner's first check. A line keeps the eight addresses
+  it was checked from last, and is closed after 512 checks from others. What waits for the thread is bounded; a voice that waited 60 ms is dropped, a datagram of a call never for one.
   A failure of the thread closes the lines, which come back, and leaves the calls.
 - **Limits:** 150 packets a second of a line, 400 bytes a frame, SDP of 64 KiB, and the settings `room-voice-people` and `room-voice-lines`.
 - **ICE:** each line has a TURN credential of its own, as a leg has, revoked at this server's TURN when the line ends.

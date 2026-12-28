@@ -49,4 +49,6 @@ pub use sfu::{
     Layer, LegKey, Proto, RelayMessage, RelayRole, Sfu, SfuConfig, SfuError, SfuEvent, SfuOutput, SfuStats, Source,
     TapId, Transmit,
 };
-pub use voices::{VoiceLine, VoiceState, Voices, VoicesError, VoicesEvent, VoicesOutput};
+pub use voices::{
+    checked_name, is_check, VoiceLine, VoiceState, Voices, VoicesError, VoicesEvent, VoicesKnown, VoicesOutput,
+};

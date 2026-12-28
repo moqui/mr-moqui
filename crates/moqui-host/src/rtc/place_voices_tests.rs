@@ -137,7 +137,7 @@ impl World {
                 self.seen
             );
             while let Ok((n, from)) = self.socket.recv_from(&mut buf) {
-                self.voices.datagram(from, &buf[..n]);
+                self.voices.datagram(from, true, &buf[..n]);
             }
             let speak = start.elapsed().as_millis() / 20 >= frames;
             frames += u128::from(speak);
@@ -217,7 +217,7 @@ fn a_failure_ends_the_lines_and_not_the_thread() {
     assert!(world.voices.knows(Proto::Udp, from, &[0x80]));
     assert!(
         !world.voices.knows(Proto::Udp, from, &[0, 1]),
-        "a check is asked of the calls first"
+        "a check that names no line"
     );
 
     world.voices.frame(&line(1), Frame::Panic).unwrap();
@@ -228,6 +228,17 @@ fn a_failure_ends_the_lines_and_not_the_thread() {
     world.set(&[3, 4]);
     let mut pages = [world.page(3), world.page(4)];
     world.run(&mut pages, |pages| pages.iter().all(|page| page.heard > 5));
+
+    // the address of a line that ended is another's from then on
+    let from = [0, 1].map(|n: usize| pages[n].socket.local_addr().unwrap());
+    let knows = |world: &World| from.map(|from| world.voices.knows(Proto::Udp, from, &[0x80]));
+    assert_eq!(knows(&world), [true, true]);
+    world.set(&[3]);
+    let until = Instant::now() + Duration::from_secs(5);
+    while knows(&world)[1] && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(knows(&world), [true, false]);
 
     world.set(&[]);
     let until = Instant::now() + Duration::from_secs(5);
@@ -268,4 +279,43 @@ fn a_page_that_says_too_much_is_refused_and_no_state_is() {
         world.voices.set(state);
         assert_eq!(lock(&world.voices.queue).state.as_ref().unwrap().voices.n, held);
     }
+}
+
+/// A voice that waited too long is dropped, and what a connection stands on is not. A page that cannot be told whose voice it
+/// plays has no line any more.
+#[test]
+fn who_is_late_or_cannot_be_told_is_let_go() {
+    let world = World::new();
+    let mut turns = Turns::new(world.voices.public);
+    let (from, now) = (SocketAddr::from(([127, 0, 0, 1], 9)), Instant::now());
+    let ago = |millis| now.checked_sub(Duration::from_millis(millis)).unwrap();
+    for (first, at, dropped) in [(0x80, now, 0), (22, ago(500), 0), (0x80, ago(500), 1)] {
+        let datagram = Datagram::Udp(from, true, vec![first; 60]);
+        world.voices.take(&mut turns, datagram, at);
+        assert_eq!(world.voices.counts_for_test().1, dropped, "{first}");
+    }
+
+    let mut world = World::new();
+    let (tell, told) = std::sync::mpsc::channel();
+    let tell: Tell = Box::new(move |one| {
+        let takes = !matches!(&one, Told::Page { frame, .. } if frame["slots"].is_array());
+        let _ = tell.send(one);
+        takes
+    });
+    let socket = world.socket.try_clone().unwrap();
+    world.voices = Arc::new(PlaceVoices::new(socket, world.voices.public, tell, Arc::default()));
+    world.told = told;
+    world.set(&[1, 2]);
+    let mut pages = [world.page(1), world.page(2)];
+    let until = Instant::now() + Duration::from_secs(5);
+    while !world
+        .seen
+        .iter()
+        .any(|told| matches!(told, Told::Line { is_up: false, .. }))
+    {
+        assert!(Instant::now() < until, "{:?}", world.seen);
+        let start = Instant::now();
+        world.run(&mut pages, |_| start.elapsed() > Duration::from_millis(50));
+    }
+    world.voices.stop();
 }

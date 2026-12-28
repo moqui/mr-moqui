@@ -20,7 +20,7 @@
 //! again and again ([`PlaceVoices::set`]), which is never refused, and the pages' own frames ([`PlaceVoices::frame`]).
 //! Nothing of a line, a place or a user is written to a log here, at any level.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use moqui_core::context::ExecutionContextFactory;
 use moqui_lib::sync::{lock, wait_timeout};
-use moqui_rtc::{Proto, VoiceState, Voices, VoicesEvent, VoicesOutput};
+use moqui_rtc::{checked_name, is_check, Proto, VoiceState, Voices, VoicesEvent, VoicesKnown, VoicesOutput};
 use serde_json::{json, Value as Json};
 
 use super::tcp::{self, Streams};
@@ -45,8 +45,9 @@ const LATE: Duration = Duration::from_millis(60);
 const A_TURN: usize = 64;
 /// The longest wait, whatever the engine asks for.
 const MAX_WAIT: Duration = Duration::from_millis(500);
-/// The addresses kept; past it all are forgotten and learned again.
-const ADDRESSES: usize = 2_048;
+/// An address is a call's for so long after a leg's check came from it, and so many of them are kept.
+const CALLS_FOR: Duration = Duration::from_secs(30);
+const CALLS_MOST: usize = 16_384;
 
 /// Who hears whom, and the notification socket of each line's page.
 #[derive(Clone, Debug, Default)]
@@ -75,19 +76,56 @@ pub(crate) enum Told {
     Line { line: Arc<str>, is_up: bool },
 }
 
+/// The addresses that legs of calls checked from, kept by the driver: none of them becomes a line's, so nobody takes what comes
+/// from there by a check of their own line that is said to come from it.
+#[derive(Default)]
+pub(super) struct OfCalls {
+    checked: HashMap<SocketAddr, Instant>,
+    swept: Option<Instant>,
+}
+
+impl OfCalls {
+    /// The calls took a datagram from there.
+    pub(super) fn took(&mut self, source: SocketAddr, data: &[u8], now: Instant) {
+        if !is_check(data) {
+            return;
+        }
+        if let Some(checked) = self.checked.get_mut(&source) {
+            *checked = now;
+            return;
+        }
+        let is_lately = |at: Instant| now.saturating_duration_since(at) < Duration::from_secs(1);
+        if self.checked.len() >= CALLS_MOST && !self.swept.is_some_and(is_lately) {
+            self.swept = Some(now);
+            self.checked
+                .retain(|_, checked| now.saturating_duration_since(*checked) < CALLS_FOR);
+        }
+        // those there stay, whoever makes up how many more
+        if self.checked.len() < CALLS_MOST {
+            self.checked.insert(source, now);
+        }
+    }
+
+    pub(super) fn has(&self, source: SocketAddr, now: Instant) -> bool {
+        let checked = self.checked.get(&source);
+        checked.is_some_and(|checked| now.saturating_duration_since(*checked) < CALLS_FOR)
+    }
+}
+
 /// Passes on what the thread says; false for a frame that no socket took.
 pub(super) type Tell = Box<dyn Fn(Told) -> bool + Send + Sync>;
 
 /// A datagram on its way from the driver.
 enum Datagram {
-    Udp(SocketAddr, Vec<u8>),
+    /// From where, whether that is no call's, and what.
+    Udp(SocketAddr, bool, Vec<u8>),
     Tcp(tcp::Frame),
 }
 
 impl Datagram {
     fn data(&self) -> &[u8] {
         match self {
-            Self::Udp(_, data) => data,
+            Self::Udp(_, _, data) => data,
             Self::Tcp(frame) => &frame.data,
         }
     }
@@ -100,11 +138,7 @@ impl Datagram {
     }
 }
 
-/// The first byte of STUN, and of what else a connection stands on: not of sound (RFC 7983).
-fn is_stun(data: &[u8]) -> bool {
-    data.first().is_some_and(|first| *first < 4)
-}
-
+/// The first byte of sound, and of nothing a connection stands on (RFC 7983).
 fn is_sound(data: &[u8]) -> bool {
     data.first().is_some_and(|first| *first >= 64)
 }
@@ -142,8 +176,8 @@ pub(crate) struct PlaceVoices {
     wake: Condvar,
     /// As [`Queue::runs`], for the driver at each datagram.
     runs: AtomicBool,
-    /// The addresses whose last datagram a line took.
-    addresses: Mutex<HashSet<(Proto, SocketAddr)>>,
+    /// What the lines' datagrams are known by, as the engine told it last.
+    known: Mutex<VoicesKnown>,
     /// The datagrams dropped, in and out.
     dropped: Arc<AtomicU64>,
 }
@@ -177,7 +211,7 @@ impl PlaceVoices {
             queue: Mutex::default(),
             wake: Condvar::new(),
             runs: AtomicBool::new(false),
-            addresses: Mutex::default(),
+            known: Mutex::default(),
             dropped,
         }
     }
@@ -230,16 +264,22 @@ impl PlaceVoices {
         Ok(())
     }
 
-    /// Whether the datagram is a line's without asking the calls. STUN is not: it says itself whose it is, and the calls are
-    /// asked first, so that nobody takes a call's address by a check that was sent from it.
+    /// Whether the datagram is a line's, without asking the calls: a check by the connection it names, wherever it comes from,
+    /// and anything else by where it comes from.
     pub(super) fn knows(&self, proto: Proto, source: SocketAddr, data: &[u8]) -> bool {
-        self.runs.load(Ordering::Acquire) && !is_stun(data) && lock(&self.addresses).contains(&(proto, source))
+        if !self.runs.load(Ordering::Acquire) {
+            return false;
+        }
+        if is_check(data) {
+            return checked_name(data).is_some_and(|name| lock(&self.known).names.contains(&name));
+        }
+        lock(&self.known).addresses.contains(&(proto, source))
     }
 
-    /// A UDP datagram that is a line's, or none of the calls'.
-    pub(super) fn datagram(&self, source: SocketAddr, data: &[u8]) {
+    /// A UDP datagram that is a line's, or none of the calls'; `is_free` when the address it came from is no call's.
+    pub(super) fn datagram(&self, source: SocketAddr, is_free: bool, data: &[u8]) {
         if self.runs.load(Ordering::Acquire) {
-            self.put(Datagram::Udp(source, data.to_vec()));
+            self.put(Datagram::Udp(source, is_free, data.to_vec()));
         }
     }
 
@@ -263,7 +303,7 @@ impl PlaceVoices {
             drop(queue);
             self.count_dropped();
             let is_known = matches!(&datagram, Datagram::Tcp(frame)
-                if lock(&self.addresses).contains(&(Proto::Tcp, frame.conn.from)));
+                if lock(&self.known).addresses.contains(&(Proto::Tcp, frame.conn.from)));
             datagram.drop_it(is_known);
             return;
         }
@@ -282,7 +322,7 @@ impl PlaceVoices {
     #[cfg(test)]
     pub(super) fn stand_still_for_test(&self, known: SocketAddr) {
         self.runs.store(true, Ordering::Release);
-        lock(&self.addresses).insert((Proto::Udp, known));
+        lock(&self.known).addresses.insert((Proto::Udp, known));
     }
 
     /// The datagrams that wait, and those dropped.
@@ -319,7 +359,7 @@ impl PlaceVoices {
                 let sockets = std::mem::take(&mut turns.sockets);
                 turns.batch.drain(..).for_each(|(datagram, _)| datagram.drop_it(true));
                 turns = Turns::new(self.public);
-                lock(&self.addresses).clear();
+                *lock(&self.known) = VoicesKnown::default();
                 for (line, socket) in sockets {
                     self.lost(&line, socket);
                 }
@@ -341,7 +381,7 @@ impl PlaceVoices {
                 self.runs.store(false, Ordering::Release);
                 queue.frames.clear();
                 // before another thread learns any
-                lock(&self.addresses).clear();
+                *lock(&self.known) = VoicesKnown::default();
                 let left: Vec<_> = queue.datagrams.drain(..).chain(turns.batch.drain(..)).collect();
                 drop(queue);
                 left.into_iter().for_each(|(datagram, _)| datagram.drop_it(false));
@@ -382,6 +422,9 @@ impl PlaceVoices {
         }
         turns.voices.handle_timeout(Instant::now());
         self.flush(turns);
+        if let Some(known) = turns.voices.take_known() {
+            *lock(&self.known) = known;
+        }
     }
 
     fn answer(&self, turns: &mut Turns, line: &Arc<str>, frame: Frame) {
@@ -411,29 +454,17 @@ impl PlaceVoices {
             return;
         }
         let now = Instant::now();
-        let (proto, source, to) = match &datagram {
-            Datagram::Udp(source, _) => (Proto::Udp, *source, Some(self.public)),
-            Datagram::Tcp(frame) => (
-                Proto::Tcp,
-                frame.conn.from,
-                lock(&self.tcp).as_ref().map(|(addr, _)| *addr),
-            ),
-        };
-        let is_taken = to.is_some_and(|to| turns.voices.handle_receive(now, proto, source, to, datagram.data()));
-        if is_taken != turns.addresses.contains(&(proto, source)) {
-            let mut addresses = lock(&self.addresses);
-            if is_taken {
-                if turns.addresses.len() >= ADDRESSES {
-                    turns.addresses.clear();
-                    addresses.clear();
-                }
-                turns.addresses.insert((proto, source));
-                addresses.insert((proto, source));
-            } else {
-                turns.addresses.remove(&(proto, source));
-                addresses.remove(&(proto, source));
+        let voices = &mut turns.voices;
+        let is_taken = match &datagram {
+            Datagram::Udp(source, is_free, data) => {
+                voices.handle_receive(now, Proto::Udp, *source, self.public, data, *is_free)
             }
-        }
+            // nobody sends on a connection of another's
+            Datagram::Tcp(frame) => {
+                let to = lock(&self.tcp).as_ref().map(|(addr, _)| *addr);
+                to.is_some_and(|to| voices.handle_receive(now, Proto::Tcp, frame.conn.from, to, &frame.data, true))
+            }
+        };
         if let Datagram::Tcp(frame) = datagram {
             frame.done(is_taken);
         }
@@ -500,8 +531,6 @@ struct Turns {
     voices: Voices,
     sockets: HashMap<Arc<str>, u64>,
     batch: VecDeque<(Datagram, Instant)>,
-    /// As [`PlaceVoices::addresses`].
-    addresses: HashSet<(Proto, SocketAddr)>,
     next: Option<Instant>,
 }
 
@@ -511,7 +540,6 @@ impl Turns {
             voices: Voices::new(vec![public]),
             sockets: HashMap::new(),
             batch: VecDeque::new(),
-            addresses: HashSet::new(),
             next: None,
         }
     }
