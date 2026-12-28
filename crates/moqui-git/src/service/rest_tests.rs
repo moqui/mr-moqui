@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use moqui_lib::object::{to_plain_string, Value};
 
 use super::{kept_message, path_error, url_paths, Keeper, MergeRequestRef, MAX_PAGE_SIZE};
-use crate::server::hosting_tests::{entry, grant_entities, ok, s, text_of};
+use crate::server::hosting_tests::{entry, grant_entities, ok, refusals, s, text_of};
 use crate::server::tests::{create, define, fixture_in, fixture_with, user, Fixture, READER, WRITER};
 
 /// A user with no right on any repository.
@@ -164,6 +164,8 @@ fn merge_requests_go_through_rest_by_their_numbers() {
         text_of(entry(entry(&field(&reader_view, "repository"), "access"), "canUpdate")),
         "false"
     );
+    // told what they may do, a reader has used none of it
+    assert_eq!(refusals(&fixture, "web", READER), 0);
 
     // opened, read, renamed, listed as the author's, reviewed, closed and opened again, diffed, merged
     let (opened, errors) = rest(
@@ -516,6 +518,12 @@ fn what_a_caller_may_not_see_answers_as_missing() {
         define(&fixture, id, "db");
         branches(&fixture, id);
     }
+
+    // a list of the merge requests of every repository leaves out those the caller may not view: no refused use
+    let (listed, errors) = rest(&fixture, Some(OUTSIDER), "get", "moqui/hosting/mergeRequests", &[]);
+    assert!(errors.is_empty(), "{errors}");
+    assert_eq!(to_plain_string(&field(&listed, "mergeRequestListCount")), "0");
+    assert_eq!(refusals(&fixture, "kept", OUTSIDER), 0);
 
     // 1: an outsider's write on a kept repository: not found, with no keeper named
     let (_, errors) = rest(

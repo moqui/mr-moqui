@@ -140,7 +140,7 @@ pub(super) fn may(repository_id: &str, action: &str) -> bool {
 }
 
 /// [`may`], where the answer only decides what is told and refuses nothing: no refusal is recorded.
-fn may_unrecorded(repository_id: &str, action: &str) -> bool {
+pub(super) fn may_unrecorded(repository_id: &str, action: &str) -> bool {
     crate::server::permitted_unrecorded(repository_id, action)
 }
 
