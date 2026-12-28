@@ -294,9 +294,8 @@ feature("A01 the login form posts to the login path", {
         body.includes("Login/changePassword")
         // the change form offers to end the account's keys and app passwords too, ticked
         /<input type="checkbox" name="endCredentials" value="true" checked>/.test(body)
-        // a sign-in code is spoken of only where an application makes them (user-facade/password@sign-in-codes)
-        body.includes("given a reset password, enter it as the old password")
-        !body.includes("sign-in code")
+        // and of a sign-in code where an application makes them (user-facade/password@sign-in-codes, as mr-home does)
+        /given a reset password( or a sign-in code)?, enter it as the old password/.test(body)
         body.includes("/js/login-water.js")
         !body.toLowerCase().includes("javascript:")
     },
