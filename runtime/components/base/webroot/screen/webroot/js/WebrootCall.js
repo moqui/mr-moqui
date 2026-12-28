@@ -526,12 +526,13 @@
             return !!(options && options.signal && options.signal.aborted);
         },
         // A start or a join given up while it was asked: the leg it was given leaves at once, without a word, and the call
-        // this page is in stays. The leg this page is in the call with is no leg of the ask's, nor is one of another page's
-        // that the server answered with (it does for a page that says no tab).
+        // this page is in stays, as does one it has on hold. The leg this page has in the call already is no leg of the ask's,
+        // nor is one of another page's that the server answered with (it does for a page that says no tab).
         giveUp(json, callSessionId, options) {
             call.stopStream(options && options.stream);
-            const legId = json.callLegId;
-            if (legId && !(state.current === callSessionId && state.legId === legId) && !(json.repeated && !moqui.tab)) {
+            const legId = json.callLegId, held = state.held;
+            const had = (state.current === callSessionId && state.legId === legId) || (held && held.callSessionId === callSessionId && held.legId === legId);
+            if (legId && !had && !(json.repeated && !moqui.tab)) {
                 call.request("leaveCall", { callSessionId, callLegId: legId }, "POST", true, options && options.through).catch(() => null);
             }
             return { reasonCode: "aborted" };

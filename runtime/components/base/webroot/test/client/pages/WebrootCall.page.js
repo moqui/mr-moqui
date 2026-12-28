@@ -346,6 +346,15 @@ test("a join or a start given up leaves the leg it is given, and neither enters 
             assert.deepEqual(asked, [], "given up before it was asked: nothing is");
         }
         assert.equal(stopped, 2, "the lobby's devices go off");
+        // the call this page has on hold is asked for, and given up: the leg is the held one, which stays
+        reset();
+        asked.length = 0;
+        state.held = { callSessionId: "G2", legId: "N2" };
+        const back = new AbortController(), asking = call.joinCall("G2", { listenOnly: true, signal: back.signal, through: "/apps/hall/R2" });
+        back.abort();
+        answer();
+        assert.equal((await asking).reasonCode, "aborted");
+        assert.deepEqual([left(), state.held.legId], [[], "N2"]);
         // given up as its media is on its way: out again; once it is in, a late abort is nothing
         reset();
         asked.length = 0;
