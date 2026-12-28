@@ -21,8 +21,8 @@ along with this software (see the LICENSE.md file). If not, see
     (calls@ring-seconds, 45) or canceled; the first answer wins (the session row is locked) and the other tabs hear it. Only
     a group call's host ends it for everyone; anyone else leaves. Repeated requests are safe: start#Call with the same
     idempotencyKey answers the same call, and answering, joining or leaving again answers the state as it is. Refusals
-    carry reasonCode (notFound, callEnded, notRinging, notAllowed, notAdmitted, legClosed, callFull, tooManyJoins, noCallee,
-    mediaUnavailable, notSignedIn, notInCall; for end-to-end encrypted calls unsupportedClient, noCryptoDevice, callNotEncrypted,
+    carry reasonCode (notFound, callEnded, notRinging, notAllowed, notAdmitted, legClosed, callFull, tooManyJoins, tooManyRooms,
+    noCallee, mediaUnavailable, notSignedIn, notInCall; for end-to-end encrypted calls unsupportedClient, noCryptoDevice, callNotEncrypted,
     encryptedNoGuests, notEncrypted).
 
     The pushes, on chatUser:<userId> to each participant's tabs (after the commit):
@@ -30,6 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
       {kind: 'call', action: 'answered' | 'declined' | 'joined' | 'left' | 'timedOut' | 'ended', callSessionId, revision, call}
       {kind: 'call', action: 'moving' (callLegId, fromLegId) | 'legMoved' (callLegId, fromLegIds) | 'held' | 'resumed'
        (callLegId), callSessionId, revision, call}: a move to another device (move#Call) and call waiting (hold#OwnLeg)
+      {type: 'roomCall', chatRoomId, callSessionId, inCount}: to a room's members, in its call or not (send#RoomCall)
     call is get#Call's view for that user. A ring also goes by Web Push (send#WebPush), expiring with the ring; an old push
     opens the call's current state, never a finished ring. To a native app (FCM) the ring is a high-priority data message
     {kind: 'ring', title, link, topic, tag, callSessionId, chatRoomId, caller, video, expiresAt, and a phone leg's caller
@@ -68,10 +69,15 @@ along with this software (see the LICENSE.md file). If not, see
             (set#RoomCallEncryption) makes it end-to-end encrypted
             (W8, encryptionMode e2ee-sframe), for good: a room's call going on that is not is refused (callNotEncrypted),
             never answered in its place; the caller's browser names its device here or with register#CallDevice before
-            its media binds.</description>
+            its media binds. A call going on in the room that the caller may not join (the host removed them from it) is
+            refused (notAllowed). The room's row is locked, so two who start its call at once make one.</description>
         <in-parameters>
             <parameter name="calleeUserIdList" type="List"/>
             <parameter name="chatRoomId"/>
+            <parameter name="quiet" type="Boolean" default="false"><description>For someone who walks into the room's
+                meeting, with chatRoomId only and not in a direct room (notAllowed): the call rings nobody, so nobody missed
+                it, asks no agent member, and starts no kept transcript by itself, now or as others join. As without it, a
+                call going on is answered with callActive, to be joined with join#Call</description></parameter>
             <parameter name="video" type="Boolean" default="true"/>
             <parameter name="idempotencyKey"/>
             <parameter name="requireE2ee" type="Boolean" default="false"/>
@@ -260,6 +266,42 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('get', context))</script></actions>
+    </service>
+
+    <!-- hemp: framework:process/MeetInCall -->
+    <service verb="get" noun="RoomCalls">
+        <description>What goes on in the user's rooms, for a page that shows where people meet: of chatRoomIdList (at most 100,
+            else tooManyRooms) the rooms whose call the user may join, in that order. A room the user is not a member of,
+            whose call the host removed them from, or that is not there, is left out, and no answer tells one from another.
+            A change comes as the push roomCall (send#RoomCall).</description>
+        <in-parameters>
+            <parameter name="chatRoomIdList" type="List"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="roomCallList" type="List"><description>Each {chatRoomId, callSessionId, inCount, startedDate,
+                isE2ee}: callSessionId null when no call goes on, inCount the people in it, startedDate in epoch
+                milliseconds, isE2ee whether it is end-to-end encrypted (with none going on, whether one would
+                be)</description></parameter>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('roomCalls', context))</script></actions>
+    </service>
+
+    <service verb="publish" noun="RoomCall" type="rust" location="moqui_core::service::room_call::publish_room_call"
+            authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Internal: the call of a room began, ended or has another number of people. After the caller's transaction
+            commits send#RoomCall tells the room's members (nothing on a rollback); in a room of more than 30 members at most
+            every 2 seconds, the changes between in one. Nothing where no notification socket or cluster member listens.</description>
+        <in-parameters><parameter name="chatRoomId" required="true"/></in-parameters>
+    </service>
+
+    <service verb="send" noun="RoomCall" authenticate="false" allow-remote="false">
+        <description>Internal (publish#RoomCall): the room's call as it is now to the members who may join it, on
+            chatUser:&lt;userId&gt;: {type: 'roomCall', chatRoomId, callSessionId (null when none goes on), inCount}. It
+            names nobody.</description>
+        <in-parameters><parameter name="chatRoomId" required="true"/></in-parameters>
+        <out-parameters><parameter name="userIdList" type="List"><description>The users it went to</description></parameter></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('sendRoomCall', context))</script></actions>
     </service>
 
     <service verb="get" noun="CallContext" transaction="ignore">

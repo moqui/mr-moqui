@@ -633,6 +633,229 @@ feature("a member who leaves the room or is taken out of it is out of its call, 
     }
 })
 
+// A room's meeting (start#Call quiet): people walk in, nobody is rung
+const capture = ec.factory.getTool("NotificationCapture")
+const chatService = "org.moqui.chat.ChatServices."
+function roomOf(owner, roomName, memberUserIdList) {
+    const {chatRoomId} = as(owner, chatService + "create#Room", {roomTypeEnumId: "CrtPrivate", roomName, memberUserIdList})
+    return chatRoomId
+}
+const withCapture = run => {
+    capture.enable()
+    try {
+        return run()
+    } finally {
+        capture.disable()
+        capture.clear()
+    }
+}
+// the pushes that went to a user on their own topic; type is roomCall's, action a call's
+const pushedTo = userId => Array.from(capture.getMessages("chatUser:" + userId))
+    .map(row => typeof row.message === "string" ? JSON.parse(row.message) : row.message)
+const roomCallsTo = (userId, chatRoomId) => pushedTo(userId).filter(m => m.type === "roomCall" && m.chatRoomId === chatRoomId)
+// they are sent on a thread, after the commit
+const untilTold = (userId, chatRoomId, test) => {
+    const until = Date.now() + 5000
+    while (!roomCallsTo(userId, chatRoomId).some(test) && Date.now() < until) sleep(5)
+    return roomCallsTo(userId, chatRoomId).filter(test).length > 0
+}
+
+feature("two who walk into a room's meeting at once make one call, which rings nobody and nobody has missed", {
+    when() {
+        const agent = "CALLS_SPEC_AGENT"
+        const chatRoomId = roomOf(A, "Calls spec quiet", [B, C, agent])
+        sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId, userId: agent}).updateAll({roleEnumId: "CmrAgent"}))
+        const missedBefore = as(A, "count#MissedCalls").missedCount
+        return withCapture(() => {
+            const starts = Array.from(parallel(2, (n, args) => {
+                ec.user.internalLoginUser(args.names[n])
+                const wasDisabled = ec.artifactExecution.disableAuthz()
+                try {
+                    const out = ec.service.sync().name("org.moqui.call.CallServices.start#Call").requireNewTransaction(true)
+                        .parameters({chatRoomId: args.chatRoomId, quiet: true}).call() || {}
+                    return {callSessionId: out.callSessionId, callLegId: out.callLegId || null, reasonCode: out.reasonCode || null}
+                } finally {
+                    if (!wasDisabled) ec.artifactExecution.enableAuthz()
+                }
+            }, {names: ["calls.spec.b", "calls.spec.c"], chatRoomId}, {transaction: false}))
+            const first = starts[0].callLegId ? B : C, second = first === B ? C : B
+            const callSessionId = starts[0].callSessionId
+            const view = as(first, "get#Call", {callSessionId}).call
+            const logsAtStart = sys(() => ec.entity.find("moqui.call.CallUserLog").condition("callSessionId", callSessionId).count())
+            const joined = as(second, "join#Call", {callSessionId})
+            as(first, "leave#Call", {callSessionId})
+            const ended = as(second, "leave#Call", {callSessionId})
+            const told = untilTold(A, chatRoomId, m => m.callSessionId === null)
+            const outcomes = sys(() => Array.from(ec.entity.find("moqui.call.CallUserLog").condition("callSessionId", callSessionId).list()).map(l => l.outcomeEnumId))
+            return {starts, first, view, logsAtStart, joined, ended, told, outcomes, missedBefore,
+                missedAfter: as(A, "count#MissedCalls").missedCount,
+                rang: [A, B, C, agent].filter(id => pushedTo(id).some(m => m.kind === "call" && m.action === "ring")),
+                calls: sys(() => ec.entity.find(SESSION).condition("chatRoomId", chatRoomId).count()),
+                pushJobs: sys(() => ec.entity.find("moqui.chat.ChatPushJob").condition("chatRoomId", chatRoomId).count())}
+        })
+    },
+    then({starts, first, view, logsAtStart, joined, ended, told, outcomes, missedBefore, missedAfter, rang, calls, pushJobs}) {
+        calls == 1
+        starts[0].callSessionId == starts[1].callSessionId
+        starts.filter(s => s.reasonCode === "callActive" && !s.callLegId).length == 1
+        view.status == "active" && view.kind == "group"
+        view.participants.map(p => p.userId) == [first]
+        view.participants[0].role == "host"
+        logsAtStart == 1
+        joined.call.participants.length == 2
+        ended.call.status == "ended"
+        told
+        rang == []
+        outcomes.slice().sort() == ["CuoAnswered", "CuoPlaced"]
+        missedAfter == missedBefore
+        pushJobs == 0
+    }
+})
+
+feature("only the call of a group room starts quietly, by one who may join it", {
+    when() {
+        const direct = as(A, chatService + "create#Room", {roomTypeEnumId: "CrtDirect", memberUserIdList: [B]}).chatRoomId
+        const chatRoomId = roomOf(A, "Calls spec quiet refusals", [B, C])
+        const refused = {
+            noRoom: as(A, "start#Call", {calleeUserIdList: [B], quiet: true}),
+            direct: as(A, "start#Call", {chatRoomId: direct, quiet: true}),
+            stranger: as(D, "start#Call", {chatRoomId, quiet: true})
+        }
+        const {callSessionId, call} = as(A, "start#Call", {chatRoomId, quiet: true})
+        const b = as(B, "join#Call", {callSessionId}).call.participants.find(p => p.userId === B)
+        as(A, "remove#Participant", {callSessionId, callParticipantId: b.callParticipantId})
+        // B is a member of the room still, and out of this call: nothing of it is told
+        refused.removed = as(B, "start#Call", {chatRoomId, quiet: true})
+        as(A, "end#Call", {callSessionId})
+        return {refused, call}
+    },
+    then({refused, call}) {
+        call.status == "active"
+        refused.noRoom.reasonCode == "notAllowed" && refused.direct.reasonCode == "notAllowed"
+        refused.stranger.reasonCode == "notFound"
+        refused.removed.reasonCode == "notAllowed"
+        refused.removed.call == null && refused.removed.callSessionId == null
+    }
+})
+
+feature("a room's call is told to those who may join it, asked for and pushed, and to nobody else", {
+    when() {
+        const GROUP = "CALLS_SPEC_EXTERNAL", outside = "CALLS_SPEC_OUTSIDE"
+        makeUser(outside)
+        sys(() => {
+            for (const [entityName, fields] of [
+                ["moqui.security.UserGroup", {userGroupId: GROUP, description: "Calls spec people from outside"}],
+                ["moqui.security.UserGroupPermission", {userGroupId: GROUP, userPermissionId: "EXTERNAL_USER", fromDate: 0}],
+                ["moqui.security.UserGroupMember", {userGroupId: GROUP, userId: outside, fromDate: 0}]
+            ]) ec.entity.makeValue(entityName).setFields(fields, true, null, null).createOrUpdate()
+        })
+        // a room anyone may read, where D is no member; and a record's room, where the external user has a member row
+        const open = roomOf(A, "Calls spec signs", [B, C, outside]), record = roomOf(A, "Calls spec record signs", [B, outside])
+        const roomSet = (chatRoomId, fields) => sys(() => ec.entity.find("moqui.chat.ChatRoom").condition({chatRoomId}).updateAll(fields))
+        roomSet(open, {visibilityEnumId: "CrvUsers"})
+        roomSet(record, {roomTypeEnumId: "CrtRecord", visibilityEnumId: "CrvRecord", recordEntityName: "moqui.test.TestEntity", recordId: "CALLS"})
+        const signs = userId => {
+            const list = as(userId, "get#RoomCalls", {chatRoomIdList: ["CALLS_SPEC_NO_ROOM", record, open]}).roomCallList
+            return list.map(r => ({at: r.chatRoomId === open ? "open" : r.chatRoomId === record ? "record" : r.chatRoomId, in: r.inCount,
+                call: r.callSessionId, started: r.startedDate, isE2ee: r.isE2ee}))
+        }
+        const at = list => list.map(r => r.at)
+        return withCapture(() => {
+            const none = signs(A)
+            const {callSessionId} = as(A, "start#Call", {chatRoomId: open, quiet: true})
+            const inRecord = as(A, "start#Call", {chatRoomId: record, quiet: true}).callSessionId
+            const c = as(C, "join#Call", {callSessionId})
+            // the same person on two devices is one in the call
+            as(C, "move#Call", {callSessionId})
+            const going = signs(B)
+            const seen = {stranger: at(signs(D)), outside: at(signs(outside)), c: at(signs(C))}
+            const started = {b: untilTold(B, open, m => m.callSessionId === callSessionId && m.inCount === 2), record: untilTold(B, record, m => m.callSessionId === inRecord)}
+            const outsideTold = {open: untilTold(outside, open, m => m.inCount === 2), record: roomCallsTo(outside, record).length}
+            // the host takes C out of the call: it is nothing of theirs until it is over
+            const cId = c.call.participants.find(p => p.userId === C).callParticipantId
+            as(A, "remove#Participant", {callSessionId, callParticipantId: cId})
+            const counted = untilTold(B, open, m => m.callSessionId === callSessionId && m.inCount === 1)
+            seen.removed = at(signs(C))
+            const removedTold = sys(() => call("org.moqui.call.CallServices.send#RoomCall", {chatRoomId: open})).userIdList
+            // B leaves the room: a former member
+            as(B, chatService + "remove#Member", {chatRoomId: open})
+            seen.former = at(signs(B))
+            const formerTold = sys(() => call("org.moqui.call.CallServices.send#RoomCall", {chatRoomId: open})).userIdList
+            // the outside user has the room in Spam & blocked; then it is archived, and only who is in the call may come back
+            const member = fields => sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId: open, userId: outside}).updateAll(fields))
+            const toldNow = () => sys(() => call("org.moqui.call.CallServices.send#RoomCall", {chatRoomId: open})).userIdList
+            member({filterEnumId: "CmfBlocked"})
+            const filteredTold = toldNow()
+            member({filterEnumId: null})
+            roomSet(open, {archivedDate: ec.user.nowTimestamp})
+            const archived = {told: toldNow(), outside: at(signs(outside))}
+            roomSet(open, {archivedDate: null})
+            as(A, "end#Call", {callSessionId})
+            const over = untilTold(C, open, m => m.callSessionId === null && m.inCount === 0)
+            seen.after = at(signs(C))
+            const strangerTold = pushedTo(D).filter(m => m.type === "roomCall").length
+            as(A, "end#Call", {callSessionId: inRecord})
+            return {none, going, seen, started, outsideTold, counted, removedTold, formerTold, filteredTold, archived, over, strangerTold, callSessionId, inRecord,
+                named: roomCallsTo(A, open)[0], tooMany: as(A, "get#RoomCalls", {chatRoomIdList: Array.from({length: 101}, (x, i) => "R" + i)}).reasonCode}
+        })
+    },
+    then({none, going, seen, started, outsideTold, counted, removedTold, formerTold, filteredTold, archived, over, strangerTold, callSessionId, inRecord, named, tooMany}) {
+        none.map(r => [r.at, r.in, r.call]) == [["record", 0, null], ["open", 0, null]]
+        going.map(r => [r.at, r.in, r.call]) == [["record", 1, inRecord], ["open", 2, callSessionId]]
+        going.every(r => r.started > 0 && r.isE2ee === false)
+        seen.c == ["open"]
+        seen.stranger == []
+        seen.outside == ["open"]
+        started.b && started.record
+        outsideTold.open && outsideTold.record == 0
+        counted
+        seen.removed == []
+        removedTold.slice().sort() == [A, B, "CALLS_SPEC_OUTSIDE"]
+        seen.former == ["record"]
+        formerTold.slice().sort() == [A, "CALLS_SPEC_OUTSIDE"]
+        filteredTold == [A]
+        archived.told == [A] && archived.outside == []
+        over
+        seen.after == ["open"]
+        strangerTold == 0
+        // it names nobody
+        Object.keys(named).sort() == ["callSessionId", "chatRoomId", "inCount", "type"]
+        tooMany == "tooManyRooms"
+    }
+})
+
+feature("a room of more than thirty hears of its call once in two seconds, a smaller one of each change", {
+    when() {
+        const small = roomOf(A, "Calls spec few", [B]), large = roomOf(A, "Calls spec many", [B])
+        sys(() => {
+            for (let i = 0; i < 29; i++) {
+                const chatActorId = "CALLS_SPEC_MANY_" + i
+                ec.entity.makeValue("moqui.chat.ChatActor").setAll({chatActorId, actorTypeEnumId: "CatUser"}).createOrUpdate()
+                ec.entity.makeValue("moqui.chat.ChatRoomMember").setAll({chatRoomId: large, chatActorId, roleEnumId: "CmrMember"}).create()
+            }
+        })
+        const publish = chatRoomId => sys(() => call("org.moqui.call.CallServices.publish#RoomCall", {chatRoomId}))
+        const toldAfter = (chatRoomId, count, millis) => {
+            const until = Date.now() + millis
+            while (roomCallsTo(B, chatRoomId).length < count && Date.now() < until) sleep(5)
+            return roomCallsTo(B, chatRoomId).length
+        }
+        return withCapture(() => {
+            const twice = chatRoomId => {
+                publish(chatRoomId)
+                const first = toldAfter(chatRoomId, 1, 5000)
+                publish(chatRoomId)
+                return [first, toldAfter(chatRoomId, 2, 300)]
+            }
+            return {few: twice(small), thirtyOne: twice(large)}
+        })
+    },
+    then({few, thirtyOne}) {
+        few == [1, 2]
+        thirtyOne == [1, 1]
+    }
+})
+
 feature("an active room board grants drawing until the host restricts it and becomes call history at hangup", {
     when() {
         const {callSessionId} = as(A,"start#Call",{chatRoomId:room})

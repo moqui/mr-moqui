@@ -75,6 +75,28 @@ call's media may be on another member; a frame for media that is off is answered
    loses its network comes back to the call with no new ring. A reconnect joins again with the next generation, and the
    media node refuses the old connection's frames.
 
+## A room's meeting
+
+A page of another component can have people meet in a chat room without calling anyone: they walk in and out, and those who
+are not there see that it goes on. The call is the room's own, with everything a call has.
+
+- **Starting it.** `start#Call` with `chatRoomId` and `quiet` starts the call of a group room with nobody asked to it: no
+  ring, no push to a device, no history row or missed call for who was not in it, no agent of the room asked to join. It is
+  going on from its start, and the first one in is its host. The room keeps its line of the call, which counts nobody's
+  unread. Where a call goes on in the room already the answer is that one (`callActive`, no leg): join it with `join#Call`.
+  The room's row is locked meanwhile, so of two who walk in at once one starts it and the other is told of it. A direct room
+  has no quiet call (`notAllowed`).
+- **What does not start by itself.** `CallSession.quiet` stays with the call: a room that keeps transcripts
+  (`keepCallTranscript`) keeps none of it until a host asks. Recording and captions start by somebody asking in every call.
+- **What goes on.** `get#RoomCalls` with `chatRoomIdList` (at most 100, else `tooManyRooms`) answers `roomCallList`, each
+  `{chatRoomId, callSessionId, inCount, startedDate, isE2ee}`, for the rooms whose call the user may join; `callSessionId` is
+  null where none goes on, and `isE2ee` says then whether one would be encrypted. Any other room is left out, whether it is
+  there or not. `inCount` counts people, one with two devices once, and no agent.
+- **The push.** As a room's call begins or ends, or the number in it changes, those same members get `{type: 'roomCall',
+  chatRoomId, callSessionId, inCount}` on `chatUser:<userId>` (it has no `kind`; nobody is named), after the change is
+  committed. In a room of more than 30 members the changes of two seconds are one push (`publish#RoomCall`,
+  `service/room_call.rs`, which has `send#RoomCall` read the state and send it).
+
 ## The call's flow
 
 How a call starts and goes on in the page (plans/archive/Comms-Messaging.md §8.3 items 1 to 7, phase 4; the Android parts,

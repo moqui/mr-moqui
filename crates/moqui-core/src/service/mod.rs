@@ -92,6 +92,7 @@ mod replay_store;
 pub use replay_store::take_once;
 mod request_pool;
 mod rest;
+mod room_call;
 pub(crate) mod rule_actions;
 mod schedule;
 #[cfg(test)]
@@ -100,8 +101,8 @@ mod seca;
 pub mod secret_access;
 mod security_checks;
 pub(crate) mod semaphore;
-pub mod shell;
 mod sends;
+pub mod shell;
 mod sign_in_policy;
 mod sip_credential;
 pub mod speech;

@@ -302,6 +302,10 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   right of the screen you are on, with Open full size for the grid. Turn on video in a voice call, or turn it off in a
   video call: it is the same call, and the others are asked whether to do the same. Picture in picture puts the call in
   a small window over your other windows (Chrome and Edge), else in the page's small call window.
+  An app can have a place where a room's members meet by walking in: that call is the room's too, but it rings nobody,
+  nobody has missed it, and nothing of it is recorded, captioned or kept as a transcript until someone in it asks. The members
+  of the room can join it from the room, and see how many are in it where the app shows that
+  ([WebRTC, A room's meeting](../interfaces/WebRTC.md#a-rooms-meeting)).
   In a call: mute, video,
   share the screen, raise a hand, reactions, the participants, the grid or the speaker view (the one speaking, or a
   screen share, large), and Leave; the host of a group call can end it for everyone. A person whose bandwidth is too low

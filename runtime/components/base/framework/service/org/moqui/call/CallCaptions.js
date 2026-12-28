@@ -786,7 +786,8 @@ function legAckTranscript({ callSessionId, callLegId }) {
 /**
  * note#TranscriptChange (Calls.js, in its transaction; tolerant): a leg bound or left. A leg bound while a transcript is
  * kept gets its notice, and may hold it (ack); one that left no longer does. A host's leg bound in a call of a room
- * that keeps transcripts (keepCallTranscript), where none was turned on yet, starts it as that host.
+ * that keeps transcripts (keepCallTranscript), where none was turned on yet, starts it as that host; not in a call that
+ * started quietly (start#Call quiet), which keeps one only when a host asks.
  */
 function transcriptChange({ callSessionId, change, callLegId }) {
   ec.message.pushErrors()
@@ -802,8 +803,8 @@ function transcriptChange({ callSessionId, change, callLegId }) {
       if (settleTranscript(row)) tellTranscript(session, row)
       return {}
     }
-    // the room's default: once in the call, when a host's leg binds
-    if (change !== 'legBound' || row?.transcriptStartedDate || !session.chatRoomId || !leg) return {}
+    // the room's default: once in the call, when a host's leg binds; not in a call that started quietly, where a host asks
+    if (change !== 'legBound' || row?.transcriptStartedDate || !session.chatRoomId || session.quiet === 'Y' || !leg) return {}
     const room = one('moqui.chat.ChatRoom', { chatRoomId: session.chatRoomId })
     if (room?.keepCallTranscript !== 'Y' || !enabled() || !serverReadable(session) || !session.mediaNodeId) return {}
     const participant = leg.callParticipantId ? one(PARTICIPANT, { callParticipantId: leg.callParticipantId }) : null
