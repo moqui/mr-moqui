@@ -836,6 +836,9 @@ impl Member {
             json!([full, veiled, rights.shown, rights.sees_unshown])
         };
         let sees = seen(&self.rights) != seen(&rights);
+        if (self.rights.user_ids, self.rights.member_ids) != (rights.user_ids, rights.member_ids) {
+            self.cards.clear();
+        }
         self.person.look = Arc::clone(&rights.look);
         self.person.shown = rights.shown;
         self.person.sees = rights.seen();
@@ -1063,13 +1066,13 @@ impl Member {
     }
 
     /// Of whom the viewer may be told which tab it is, should it be told of more than one of that user's: their own other
-    /// tabs, and those of a user they are told the name of.
+    /// tabs, and those of a user they are told the name of, or who each is.
     fn near_tabs(&self, near: &[(f64, &Person, Spot)]) -> Vec<Tab> {
         let is_named = |user: &Arc<str>| self.names.get(user).is_some_and(|known| !plain(&known.name).is_empty());
         near.iter()
             .map(|(_, person, _)| *person)
             .filter(|person| !person.label().is_empty())
-            .filter(|person| person.user == self.person.user || is_named(&person.user))
+            .filter(|person| self.rights.member_ids || person.user == self.person.user || is_named(&person.user))
             .map(|person| Tab {
                 id: person.id,
                 user: Arc::clone(&person.user),
@@ -1095,6 +1098,10 @@ impl Member {
             if !known.username.is_empty() && known.username != known.name {
                 card["username"] = json!(plain(&known.username));
             }
+        }
+        // to find them in a list the page has: it offers nothing of the chat, whose id is the one above
+        if self.rights.member_ids {
+            card["memberId"] = json!(&*person.user);
         }
         Arc::from(card.to_string())
     }

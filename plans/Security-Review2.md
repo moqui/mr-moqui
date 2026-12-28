@@ -794,6 +794,9 @@ left:
   else, that a link of the room which leads into its call makes nobody its host and lets no guest in unasked (`linkCall`, `straightIn`),
   what the media node keeps of a leg and for how long (`Said` in `rtc/driver.rs`), and `CallTransitions.xml`, whose transitions are
   open to whom the including screen is ([Comms](../docs/security/Attack-Surface-Comms.md#call-services)).
+- **And after it:** `memberIds` in the answer of a `socket-room` service (`notws/room.rs`, `notws/room/rights.rs`): that a place whose service
+  does not say so tells no user id but by `userIds` and the chat's rule, and that a card is made anew when the answer changes
+  ([Routes](../docs/security/Attack-Surface-Routes.md)).
 - **The final pin**, and the check of every entry here at those commits, just before the release.
 - **Of the units, still to read:** the MySQL driver's `transmute` of a lifetime (E5), and the four untriaged shapes of
   P5 (unbounded work, git, sign-in entry points, global flags).
