@@ -132,8 +132,7 @@ field they are in, until they choose **Stop editing together** or leave the page
     text when a third or more of it is the same: "Call Ada" and "Call Bob" become "Call Ada Bob".
   - A word is back that a user took out without a connection, when somebody else saved it with more beside it meanwhile.
   - A name, date or choice shows an older value, or not the same to all, until somebody sets it again: when several set or
-    saved it at once, or when one was asked about it and took a value that the other had left the form with. A text area
-    may show some words to one and not to another in the same way, when two saved at once.
+    saved it at once, or when one was asked about it and took a value that the other had left the form with.
   - Who presses Save and closes the page before the answer leaves the others with the values from before that save in their form.
     The others' own save then waits for up to 20 seconds, as it does when the one who saves stops editing together meanwhile.
 
