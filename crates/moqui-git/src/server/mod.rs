@@ -698,10 +698,20 @@ fn may_push(id: &str) -> bool {
 /// `authzServiceName` of one is called with an empty `userId`, so it can let anyone view a public repository. Such a
 /// refusal records no `ArtifactAuthzFailure`: a git client's first request has no credentials.
 pub(crate) fn permitted(id: &str, action: &str) -> bool {
+    permitted_by(id, action, moqui_core::user::authorize_own)
+}
+
+/// [`permitted`], asked and not used: the same decision, and a refusal records no `ArtifactAuthzFailure`. For what is
+/// told to a caller by their rights, a list of what they may do or see, or whether an approval of theirs counts.
+pub(crate) fn permitted_unrecorded(id: &str, action: &str) -> bool {
+    permitted_by(id, action, moqui_core::user::authorize_own_unrecorded)
+}
+
+fn permitted_by(id: &str, action: &str, authorize: fn(&str, &str, &str) -> Result<(), Error>) -> bool {
     let Some(user) = current_user() else {
         return moqui_core::user::authorize_own_unrecorded(GIT_ARTIFACT_TYPE, id, action).is_ok();
     };
-    if moqui_core::user::authorize_own(GIT_ARTIFACT_TYPE, id, action).is_ok() {
+    if authorize(GIT_ARTIFACT_TYPE, id, action).is_ok() {
         return true;
     }
     // a user id holds no space, so the key cannot be another user's and repository's

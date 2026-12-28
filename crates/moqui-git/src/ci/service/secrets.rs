@@ -297,7 +297,7 @@ fn find_ci_environments(parameters: &Parameters, facade: &EntityFacade) -> Out {
         },
     };
     let maintainer = match &scope.0 {
-        Some(repository) => may(repository, "delete"),
+        Some(repository) => super::authz_disabled() || crate::server::permitted_unrecorded(repository, "delete"),
         // an owner's are read by the application only (scope_of)
         None => true,
     };

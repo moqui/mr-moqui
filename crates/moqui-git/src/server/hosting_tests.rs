@@ -1433,6 +1433,34 @@ fn a_protected_path_merges_only_with_an_approval_of_the_head_by_the_rules_group_
             "{detail:?}"
         );
     }
+    // what a reader is told by their rights is no refusal of theirs; a change they may not make is one
+    let refusals = || {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        fixture
+            .entity
+            .find("moqui.security.ArtifactAuthzFailure")
+            .unwrap()
+            .eq("artifactName", s("paths"))
+            .eq("userId", s(READER))
+            .count()
+            .unwrap()
+    };
+    ok(
+        &fixture,
+        READER,
+        "org.moqui.git.GitServices.get#GitRepositoryAccess",
+        &[("repositoryId", s("paths"))],
+    );
+    assert_eq!(refusals(), 0);
+    let (_, errors) = call(
+        &fixture,
+        READER,
+        "org.moqui.git.GitServices.delete#GitRef",
+        &[("repositoryId", s("paths")), ("refName", s("locked"))],
+    );
+    assert!(errors.contains("you may not delete"), "{errors}");
+    assert_eq!(refusals(), 1);
     // an approval of the head by one outside the group: refused
     ok(
         &fixture,

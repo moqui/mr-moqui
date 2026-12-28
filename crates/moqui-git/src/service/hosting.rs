@@ -139,6 +139,11 @@ pub(super) fn may(repository_id: &str, action: &str) -> bool {
     crate::server::permitted(repository_id, action)
 }
 
+/// [`may`], where the answer only decides what is told and refuses nothing: no refusal is recorded.
+fn may_unrecorded(repository_id: &str, action: &str) -> bool {
+    crate::server::permitted_unrecorded(repository_id, action)
+}
+
 /// The provider and repository id when the user may do `action`; otherwise the error recorded.
 pub(super) fn allowed(parameters: &Parameters, action: &str) -> Option<(GitProvider, String)> {
     let (provider, id) = provider_and_id(parameters, true)?;
@@ -217,7 +222,7 @@ fn get_repository_access(parameters: &Parameters, facade: &EntityFacade) -> Out 
         .ok()
         .flatten()
         .is_some_and(|row| field(&row, "archivedDate").is_some());
-    let rights = || ["view", "create", "update", "delete"].map(|action| may(&id, action));
+    let rights = || ["view", "create", "update", "delete"].map(|action| may_unrecorded(&id, action));
     let [view, create, update, delete] = match &other {
         Some(other) => moqui_core::user::as_user(other, rights).unwrap_or([false; 4]),
         None => rights(),
@@ -280,7 +285,7 @@ fn find_repositories(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 continue;
             }
         }
-        if may(&id, "view") {
+        if may_unrecorded(&id, "view") {
             visible.push(row.clone());
         }
     }
@@ -408,7 +413,7 @@ fn find_updates(parameters: &Parameters, facade: &EntityFacade) -> Out {
     // the whole log is for who may push: a reader is told no address, and no object id that no ref reaches now (the
     // old tip of a forced or deleted branch, the head of a hidden or replaced push for review), which would be a
     // name to ask the store by
-    let whole = may(&id, "update");
+    let whole = may_unrecorded(&id, "update");
     let (index, size) = page(parameters);
     let _rows = rows_guard();
     let mut find = facade
@@ -1222,10 +1227,9 @@ fn set_repository_path(parameters: &Parameters, facade: &EntityFacade) -> Out {
 
 /// Whether the caller is told which user groups the branch rules of repository `id` name: who maintains it (the delete
 /// right on it, which changes its rules), and a call with authorization disabled. Anyone else who views it is told that a
-/// group is set. Every answer that has a group asks this, and only when it has one, as a refused right is recorded
-/// (docs/interfaces/Git-Hosting.md, "Branch rules").
+/// group is set. Every answer that has a group asks this (docs/interfaces/Git-Hosting.md, "Branch rules").
 fn tells_groups(id: &str) -> bool {
-    ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false) || may(id, "delete")
+    ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false) || may_unrecorded(id, "delete")
 }
 
 /// A rule as `get#GitBranchRules` answers it; `told`: with the ids of its groups ([`tells_groups`]).
@@ -1947,7 +1951,7 @@ fn check_webhook_url(parameters: &Parameters, _facade: &EntityFacade) -> Out {
 /// it), and a URL's user, password and query left out.
 fn shown_remote_url(row: &EntityValue, id: &str) -> Value {
     match field(row, "remoteUrl") {
-        Some(url) if may(id, "delete") => Value::string(if url.contains("://") {
+        Some(url) if may_unrecorded(id, "delete") => Value::string(if url.contains("://") {
             moqui_lib::http::redacted(&url)
         } else {
             url
@@ -2232,7 +2236,7 @@ fn counted_approvals(
     };
     let approved: Vec<(String, String)> = approved
         .into_iter()
-        .filter(|(user, _)| moqui_core::user::as_user(user, || may(id, "update")).unwrap_or(false))
+        .filter(|(user, _)| moqui_core::user::as_user(user, || may_unrecorded(id, "update")).unwrap_or(false))
         .collect();
     let eligible: Vec<(String, String)> = approved
         .iter()
@@ -2257,7 +2261,7 @@ fn counted_approvals(
         by_commit
             .iter()
             .map(|(user, _)| user)
-            .filter(|user| moqui_core::user::as_user(user, || may(id, "delete")).unwrap_or(false))
+            .filter(|user| moqui_core::user::as_user(user, || may_unrecorded(id, "delete")).unwrap_or(false))
             .cloned()
             .collect()
     } else {
