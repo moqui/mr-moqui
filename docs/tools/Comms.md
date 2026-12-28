@@ -303,7 +303,12 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   the browser can choose), video, switch camera, add people and hang up; on a desktop the call shows in a panel at the
   right of the screen you are on, with Open full size for the grid. Turn on video in a voice call, or turn it off in a
   video call: it is the same call, and the others are asked whether to do the same. Picture in picture puts the call in
-  a small window over your other windows (Chrome and Edge), else in the page's small call window.
+  a small window over your other windows (Chrome and Edge), else in the page's small call window. On a phone that is one
+  line at the foot of the page, above where you write: the time, mute and hang up. Press the time to see the call, and again
+  to fold it. A call is named by its chat room, or by the other people where it has none. After you leave a call its page
+  leaves your microphone and camera off until you turn one on or join again. When you are in a call in another tab or on another
+  device, a bar over the page says so for some seconds and then folds to a button at the lower right; its X puts it away
+  in this tab.
   An app can have a place where a room's members meet by walking in: that call is the room's too, but it rings nobody,
   nobody has missed it, and nothing of it is recorded, captioned or kept as a transcript until someone in it asks. Who then
   calls the room from its header rings those who are not there yet. The members

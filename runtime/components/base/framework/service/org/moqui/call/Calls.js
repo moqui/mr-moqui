@@ -285,6 +285,17 @@ function directPath(session, legs, participants) {
   return !(captions && captions.captionsOn === 'Y')
 }
 
+/**
+ * What a call is called: its room's name, for who is in that room now; null for a direct call and a phone's, whose name is that of the
+ * people in it, and for someone added to the call by hand, who is not told the name of a room they are not in.
+ */
+function roomNameOf(session, userId) {
+  if (!session.chatRoomId || !userId || ['CskDirect', 'CskPhone'].includes(session.kindEnumId)) return null
+  const room = one('moqui.chat.ChatRoom', { chatRoomId: session.chatRoomId })
+  if (!room?.roomName || room.roomTypeEnumId === 'CrtDirect') return null
+  return find('moqui.chat.ChatRoomMember').condition({ chatRoomId: session.chatRoomId, userId }).condition('leftDate', null).count() > 0 ? room.roomName : null
+}
+
 /** The call as a client sees it. */
 const stageRules = ec.resource.script('component://framework/service/org/moqui/call/CallStage.js')
 const shareModes = ['CsmAnyone', 'CsmHosts', 'CsmAsk']
@@ -399,6 +410,7 @@ function view(session, forUserId) {
     status: STATUS_CODES[session.statusId] || null,
     revision: Number(session.revision || 1),
     chatRoomId: session.chatRoomId || null,
+    roomName: roomNameOf(session, forUserId),
     video: session.video === 'Y',
     startedByUserId: session.startedByUserId || null,
     startedByName: names[session.startedByUserId] || null,

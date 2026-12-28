@@ -90,6 +90,12 @@
         volumes: {},
         // the calls of the chat rooms this page watches (watchRooms), by chatRoomId: {callSessionId or null, inCount}
         roomCalls: {},
+        // who rang the user for a call, by callSessionId: their name, as the ring said it
+        callers: {},
+        // the calls that were made one with another while this page was in them, {callSessionId: the one that goes on}
+        mergedTo: {},
+        // whether the small window of the call on a phone is folded to a line of its buttons (m-call-dock)
+        smallFolded: true,
         // the calls whose lobby a page of its own shows (showLobby), {callSessionId: how many}
         lobbies: {},
         // the transitions that the screen a call goes through has not (join's without), by callSessionId
@@ -201,6 +207,10 @@
         // the transitions a call goes through when they are not the Comms app's (join's through), by callSessionId; kept
         // for the tab, as a call the user is still in after a reload is resumed and left by them
         paths: {},
+        // the calls this page left: their lobby turns no camera or microphone on by itself, as who left is done with them
+        left: new Set(),
+        // whether the camera was asked for where a call was started that turned out to go on already, for its lobby
+        asked: {},
 
         // ---- the call transitions: the Comms app's, or for one call those of the screen it was joined through ----
         appRoot() {
@@ -337,17 +347,19 @@
         // its call screen shown or left (over the lock screen the app shows only that)
         // name: the call's name for a car or a watch (the room, or the other people), with joined; a promise of the ask, so
         // what follows goes after it
-        // the name a car or a watch shows of a call: the other people, else the room's name
-        joinedName(view) {
+        // What a call is called, the same wherever it is named: its chat room's name, which the server says to those of the room
+        // (a direct call's room has none), else the other people, else who called. Never the user alone; "" for none of these
+        nameOfCall(view) {
             if (!view) return "";
-            return (view.participants || []).filter((p) => p.userId !== call.me).map((p) => p.displayName).filter((n) => n).join(", ")
-                || view.roomName || "";
+            return view.roomName || (view.participants || []).filter((p) => p.userId !== call.me).map((p) => p.displayName).filter((n) => n).join(", ")
+                || (view.startedByUserId !== call.me && view.startedByName) || "";
         },
+        titleOf(view) { return call.nameOfCall(view) || t("Call"); },
         // the mobile app's native call joined: joined with its name first, then its kind once that is told (the kind's
         // default route needs the call there)
         tellJoined(callSessionId, kind) {
             // with this page's leg, which the mobile app leaves for it when the page is lost (its renderer gone)
-            return call.hostCallState(callSessionId, "joined", call.joinedName(state.calls[callSessionId]), state.current === callSessionId ? state.legId : null)
+            return call.hostCallState(callSessionId, "joined", call.nameOfCall(state.calls[callSessionId]), state.current === callSessionId ? state.legId : null)
                 .then(() => call.hostCallState(callSessionId, kind));
         },
         // the call screen shown and gone, with a token of its mount: an older screen's offScreen that comes after a newer
@@ -398,6 +410,8 @@
             if (view.status === "ended") {
                 call.keepPath(view.callSessionId, null);
                 delete state.volumes[view.callSessionId];
+                delete state.callers[view.callSessionId];
+                call.left.delete(view.callSessionId);
             }
             // the direct path: the other page answered (say hello), or the call is no longer one of two (to the media server)
             if (state.current === view.callSessionId) call.directViewChanged(view);
@@ -431,7 +445,7 @@
             const legs = mine.flatMap((p) => p.legs || []);
             const leg = legs.some((l) => l.tab) ? call.legHere(view) : legs.find((l) => l.callLegId === view.myLegId);
             if (!leg || !leg.held || leg.live) return;
-            const name = (view.participants || []).filter((p) => p.userId !== call.me).map((p) => p.displayName).join(", ");
+            const name = call.nameOfCall(view);
             state.held = { callSessionId: view.callSessionId, legId: leg.callLegId, video: false, name };
             // whose page is gone, that of another tab of theirs as may be: it is taken over with a leg of this tab's
             if (moqui.tab && !leg.tab) state.held.found = true;
@@ -490,6 +504,8 @@
                 const still = view && (view.participants || []).some((p) => p.admission === "waiting");
                 if (!still && state.lobbyNotice && state.lobbyNotice.callSessionId === data.callSessionId) state.lobbyNotice = null;
             }
+            // who calls, which need not be the host nor who began the call: somebody rings those who are not in the room's meeting
+            if (data.action === "ring" && data.from && data.from.name) state.callers[data.callSessionId] = data.from.name;
             // a tab in the background shows the ring as a notification too (a closed one gets the Web Push)
             if (data.action === "ring") call.tellOutside(t("Call from") + " " + ((data.from && data.from.name) || ""), "call-" + data.callSessionId, data.callSessionId);
         },
@@ -606,7 +622,11 @@
                 if (json.callSessionId && json.callLegId) {
                     return call.take(json.callSessionId, json.callLegId, Object.assign({ video: !params || params.video !== false }, options)).then(() => call.joined(json, options));
                 }
-                if (json.reasonCode === "callActive" && json.callSessionId && !through) call.show(json.callSessionId);
+                if (json.reasonCode === "callActive" && json.callSessionId && !through) {
+                    call.asked[json.callSessionId] = !params || params.video !== false;
+                    call.left.delete(json.callSessionId);
+                    call.show(json.callSessionId);
+                }
                 // a room whose calls are end-to-end encrypted, from an app window of the desktop client: the room in its main
                 // window, which holds the crypto device and makes the call
                 if (json.reasonCode === "elsewhere" && params && params.chatRoomId) {
@@ -1043,7 +1063,7 @@
             const video = call.hasVideo() && !state.cameraOff;
             const { listenOnly, muted } = state;
             const view = state.calls[id];
-            const name = view ? (view.participants || []).filter((p) => p.userId !== call.me).map((p) => p.displayName).join(", ") : "";
+            const name = call.nameOfCall(view);
             const failed = () => {
                 if (moqui.notifyMessages) moqui.notifyMessages([{ type: "warning", message: t("The call could not be put on hold: it goes on") }]);
                 return null;
@@ -1220,8 +1240,7 @@
                 if (video.srcObject !== stream) video.srcObject = stream;
                 video.style.display = stream ? "" : "none";
                 const view = state.calls[state.current];
-                const others = view ? (view.participants || []).filter((p) => p.userId !== call.me && p.inCall).map((p) => p.displayName).join(", ") : "";
-                big.textContent = stream ? "" : others;
+                big.textContent = stream ? "" : call.nameOfCall(view);
                 name.textContent = main ? main.name : "";
                 mute.textContent = state.muted ? t("Unmute") : t("Mute");
                 mute.className = state.muted ? "on" : "";
@@ -1261,6 +1280,7 @@
             if (moqui.callKeys && moqui.callKeys.state.active && moqui.callKeys.state.callSessionId !== toCallSessionId) moqui.callKeys.end();
             if (call.paths[state.current]) call.keepPath(toCallSessionId, call.paths[state.current], state.without[state.current]);
             state.volumes[toCallSessionId] = Object.assign({}, state.volumes[toCallSessionId], state.volumes[state.current]);
+            state.mergedTo[state.current] = toCallSessionId;
             state.current = toCallSessionId;
             state.remotes = {};
             state.agents = {};
@@ -1380,6 +1400,8 @@
                 call.request("leaveCall", was, "POST", true).catch(() => null);
             }
             if (through) call.keepPath(callSessionId, through, options.without);
+            call.left.delete(callSessionId);
+            delete call.asked[callSessionId];
             // the call on hold joined again (its lobby's Join): it is held no more
             if (state.held && state.held.callSessionId === callSessionId) state.held = null;
             // the presenter's call tab (plans/archive/Assist-Presenter.md §2.4): no camera or microphone, only its capture
@@ -1886,10 +1908,14 @@
             if (wished.screen) return "high";
             return { low: "low", medium: "mid", high: "high" }[wished.camera] || "none";
         },
-        // the call's own window minimized or put away (m-call-dock): it shows nobody
-        setWindowAway(away) {
-            if (call.windowAway === away) return;
-            call.windowAway = away;
+        // The call's own window minimized, folded or put away: it shows nobody. The dock says so of what it does, and a page that
+        // covers the window in a name of its own (by): it is away for as long as either says so
+        awayBy: new Set(),
+        setWindowAway(away, by = "dock") {
+            if (away) call.awayBy.add(by);
+            else call.awayBy.delete(by);
+            if (call.windowAway === call.awayBy.size > 0) return;
+            call.windowAway = call.awayBy.size > 0;
             call.chooseLayers();
         },
 
@@ -2965,6 +2991,7 @@
         // reason: held (call waiting) and switched keep the side panel for what comes next.
         hangUp(reason) {
             if (state.current) call.lastLeg = { callSessionId: state.current, legId: state.legId };
+            if (state.current && (reason === "left" || reason === "moved")) call.left.add(state.current);
             if (call.native) call.endNative(false);
             call.screenLegIds = [];
             call.afterRelayNative = null;
@@ -3769,7 +3796,8 @@
 
     components["m-call-presentation"] = {
         name:"mCallPresentation",
-        props:{view:Object},
+        // folded: what it takes to present is behind one button, where there is little room
+        props:{view:Object,folded:Boolean},
         data() { return {call:state,motion:false,scale:1,x:0,y:0,forward:false,notice:"",
             annotating:false,inkTool:"draw",inkColor:"#e53935",inkPin:false,
             picker:false,boardList:[],boardCanCreate:false,boardName:"",selectedBoard:"",boardBusy:false,followBoard:true}; },
@@ -3910,6 +3938,8 @@
                 <q-btn v-if="sharing && !browserStage && (host || mine)" flat dense color="negative" :label="mine && !call.sharing ? t('Cancel') : t('Stop sharing')" @click="mine ? stop() : command('stop',{previousLegId:owner})"/>
                 <q-btn v-if="browserStage && host" flat dense color="negative" :label="t('Stop presentation')" @click="command('stop',{previousLegId:owner})"/>
                 <q-btn v-if="browserStage && call.presenterPage && !guest" flat dense icon="sym_o_open_in_new" :label="t('Open in my view')" @click="openPresenterPage"/>
+                <component :is="folded ? 'q-btn-dropdown' : 'div'" class="m-call-present" :class="{'row items-center q-gutter-xs':!folded}" v-bind="folded ? {flat:true,dense:true,noCaps:true,icon:'sym_o_present_to_all',label:t('Present')} : {}">
+                <div :class="folded ? 'column items-start q-pa-xs' : 'contents'">
                 <q-btn v-if="eligible && !(mine && followStage)" flat dense icon="sym_o_present_to_all" :disable="!host && call.shareMode==='CsmHosts'" :label="t('Present this screen')" @click="ask('follow')"/>
                 <q-btn v-if="!guest" flat dense icon="sym_o_draw" :disable="!host && call.shareMode==='CsmHosts'" :label="t('Whiteboard')" @click="boardPicker"/>
                 <q-btn v-if="supported && (!mine || (boardId && !call.sharing)) && !asking" flat dense icon="sym_o_present_to_all" :disable="(!host && call.shareMode === 'CsmHosts') || (native && !!view?.e2ee && !sealable) || call.picking" :title="native && view?.e2ee && !sealable ? t('Sharing the phone screen in an end-to-end encrypted call needs a newer app') : undefined" :label="t('Share the screen')" @click="native ? shareNative() : ask()"/>
@@ -3917,6 +3947,7 @@
                 <q-btn-dropdown v-if="host" flat dense :label="t('Who can present')"><q-list dense>
                     <q-item v-for="mode in modes" :key="mode.value" clickable v-close-popup :active="call.shareMode===mode.value" @click="setMode(mode.value)">
                         <q-item-section>{{mode.label}}</q-item-section></q-item></q-list></q-btn-dropdown>
+                </div></component>
             </div>
             <div v-if="followStage" class="m-screen-follow row items-center q-gutter-xs">
                 <span role="status">{{call.followDenied ? t('{name} is on a screen you cannot open').replace('{name}',name(owner)) : presenter}}</span>
@@ -4362,11 +4393,16 @@
     const moveLabel = (legs, i) => (legs.length > 1 && legs[i].tab ? t("Move here from tab {tab}").replace("{tab}", legs[i].tab) : t("Move to this device"));
     const hereTooText = () => t("Moving takes the call here, and the other tab or device leaves it. Joining here too keeps both in it: this tab starts with its microphone and camera off.");
 
+    // so long the bar of a call elsewhere is whole, each time it is shown
+    const WHOLE_MS = 10000;
     // The shell's part of calls: the ring bar, the LiveCall window off the call's own screen, and the call's audio.
     components["m-call-dock"] = {
         name: "mCallDock",
         data() {
-            return { call: state, now: Date.now(), timer: null, quick: { open: false, view: null, text: "" } };
+            return { call: state, now: Date.now(), timer: null, quick: { open: false, view: null, text: "" },
+                // the bars of calls elsewhere: until when each is whole, and those put away in this tab; how far the page's own
+                // foot reaches up, which nothing of a call lies over
+                wholeUntil: {}, putAway: {}, foot: 0 };
         },
         computed: {
             ringingCalls() {
@@ -4377,6 +4413,10 @@
             elsewhere() {
                 return Object.values(this.call.calls).filter((view) => moqui.call.inWithoutThis(view) && !this.lobbies.includes(view.callSessionId));
             },
+            // each is a bar over the page's head for as long as it takes to read, then a button at the foot that unfolds it
+            elsewhereSeen() { return this.elsewhere.filter((view) => !this.putAway[view.callSessionId]); },
+            elsewhereWhole() { return this.elsewhereSeen.filter((view) => !(this.wholeUntil[view.callSessionId] < this.now)); },
+            elsewhereFolded() { return this.elsewhereSeen.filter((view) => this.wholeUntil[view.callSessionId] < this.now); },
             // the calls whose own screen, or whose panel, is open, and those a page has a lobby of its own for
             lobbies() {
                 const params = this.$root.currentParameters || {};
@@ -4412,8 +4452,11 @@
                 const f = this.floating && moqui.floats ? moqui.floats.find("call", this.call.current) : null;
                 return !!(f && !f.minimized && !f.hidden);
             },
-            // the call's window minimized or hidden: it shows nobody, which a wish (moqui.call.wish) goes by
-            windowAway() { return this.floating && !this.floatShown; },
+            // the small window at the page's foot, where no window floats, and whether it is folded
+            small() { return !!(this.call.current && !this.onCallScreen && !this.panelShown && this.call.pip !== "window" && !this.floating); },
+            folded() { return this.small && this.call.smallFolded; },
+            // the call's window minimized, hidden or folded: it shows nobody, which a wish (moqui.call.wish) goes by
+            windowAway() { return (this.floating && !this.floatShown) || this.folded; },
             current() {
                 return this.call.current ? this.call.calls[this.call.current] : null;
             },
@@ -4435,6 +4478,13 @@
         watch: {
             // off the call's screen and its panel only the LiveCall window's speaker is shown: the others' video is not received
             onScreen: { immediate: true, handler(on) { moqui.call.setOffScreen(!on); } },
+            small(on) { if (on) this.$nextTick(() => this.measureFoot()); },
+            elsewhere: { immediate: true, handler(views) {
+                const until = {};
+                for (const { callSessionId } of views) until[callSessionId] = this.wholeUntil[callSessionId] || Date.now() + WHOLE_MS;
+                this.wholeUntil = until;
+                this.$nextTick(() => this.measureFoot());
+            } },
             windowAway: { immediate: true, handler(away) { moqui.call.setWindowAway(away); } },
             // the call's window opens off its screen and its panel, and goes when the call does or is shown elsewhere
             floating: { immediate: true, handler(on) { this.syncFloat(on); } },
@@ -4447,18 +4497,41 @@
             } }
         },
         mounted() {
-            this.timer = setInterval(() => (this.now = Date.now()), 1000);
+            this.timer = setInterval(() => this.tick(), 1000);
+            this.onResize = () => this.measureFoot();
+            root.addEventListener("resize", this.onResize);
         },
         beforeUnmount() {
             clearInterval(this.timer);
+            root.removeEventListener("resize", this.onResize);
             const el = root.document && root.document.documentElement;
             if (el && el.classList) el.classList.remove("m-call-panel-open");
         },
         methods: {
             t,
+            // who rings: as the ring said it, else the host or who began the call, and never the user
             fromName(view) {
-                const host = (view.participants || []).find((p) => p.role === "host");
-                return (host && host.displayName) || view.startedByName || t("Someone");
+                const host = (view.participants || []).find((p) => p.role === "host" && p.userId !== moqui.call.me);
+                return this.call.callers[view.callSessionId] || (host && host.displayName) || (view.startedByUserId !== moqui.call.me && view.startedByName) || t("Someone");
+            },
+            titleOf(view) { return moqui.call.titleOf(view); },
+            tick() {
+                this.now = Date.now();
+                if (this.small || this.elsewhereFolded.length) this.measureFoot();
+                // a bar being used, by the pointer or the keyboard, stays
+                const bars = this.$refs.elsewhere;
+                if (bars && this.elsewhereWhole.length && bars.matches(":hover, :focus-within")) this.elsewhereWhole.forEach((view) => this.unfold(view));
+            },
+            unfold(view) {
+                this.now = Date.now();
+                this.wholeUntil[view.callSessionId] = this.now + WHOLE_MS;
+            },
+            // where a page's own foot begins that is used while it is read (data-page-foot: the composer of a chat)
+            measureFoot() {
+                const height = root.innerHeight || 0;
+                const tops = Array.from(root.document.querySelectorAll("[data-page-foot]"), (el) => el.getBoundingClientRect())
+                    .filter((r) => r.width && r.bottom > height / 2 && r.top < height).map((r) => r.top);
+                this.foot = tops.length ? Math.max(0, Math.round(height - Math.min(...tops))) : 0;
             },
             // a call rings while this page is in another (call waiting)
             waiting(view) { return !!this.call.current && this.call.current !== view.callSessionId; },
@@ -4498,11 +4571,7 @@
                 if (!floats) return;
                 if (!floats.kinds.call) {
                     floats.register("call", {
-                        title: () => {
-                            const view = this.current;
-                            const names = view ? (view.participants || []).filter((p) => p.inCall && p.userId !== moqui.call.me).map((p) => p.displayName) : [];
-                            return names.join(", ") || t("Call");
-                        },
+                        title: () => moqui.call.titleOf(this.current),
                         icon: "sym_o_call",
                         dot: () => (this.call.muted ? "warning" : "positive"),
                         defaultSize: { w: 360, h: 440 },
@@ -4541,7 +4610,7 @@
             '<q-card v-for="view in ringingCalls" :key="view.callSessionId" class="m-call-ring q-mb-sm" style="min-width:300px;max-width:96vw">' +
             '<q-card-section class="row items-center no-wrap q-py-sm">' +
             '<q-icon :name="view.video ? \'sym_o_videocam\' : \'sym_o_call\'" size="28px" class="q-mr-sm"></q-icon>' +
-            '<div class="col"><div class="text-subtitle2">{{fromName(view)}}</div><div class="text-caption m-muted">{{view.video ? t(\'Video call\') : t(\'Audio call\')}}<span v-if="view.e2ee"> · <q-icon name="sym_o_lock" size="14px"></q-icon> {{t(\'End-to-end encrypted\')}}</span></div>' +
+            '<div class="col"><div class="text-subtitle2">{{fromName(view)}}</div><div v-if="view.roomName" class="text-caption m-call-ring-room">{{view.roomName}}</div><div class="text-caption m-muted">{{view.video ? t(\'Video call\') : t(\'Audio call\')}}<span v-if="view.e2ee"> · <q-icon name="sym_o_lock" size="14px"></q-icon> {{t(\'End-to-end encrypted\')}}</span></div>' +
             '<div v-if="waiting(view)" class="text-caption text-warning m-call-waiting">{{t(\'You are in another call\')}}</div>' +
             '<m-call-context :call-session-id="view.callSessionId" dense></m-call-context></div>' +
             '<template v-if="!waiting(view)">' +
@@ -4568,15 +4637,19 @@
             '{{t(\'On hold\')}}: {{call.held.name || t(\'Call\')}}' +
             '<template v-slot:action><q-btn flat no-caps color="primary" :label="call.current ? t(\'Swap\') : t(\'Resume\')" @click="moquiCall().resume()"></q-btn>' +
             '<q-btn flat no-caps color="negative" :label="t(\'Leave\')" @click="moquiCall().leaveHeld()"></q-btn></template></q-banner></q-page-sticky>' +
-            '<q-page-sticky v-if="elsewhere.length && !ringingCalls.length && !onCallScreen" position="top" :offset="[0, call.held ? 64 : 8]" style="z-index:2050">' +
-            '<q-banner v-for="view in elsewhere" :key="\'e\' + view.callSessionId" dense rounded class="m-tonal q-mb-sm m-call-elsewhere">' +
+            '<q-page-sticky v-if="elsewhereWhole.length && !ringingCalls.length && !onCallScreen" position="top" :offset="[0, call.held ? 64 : 8]" style="z-index:2050"><div ref="elsewhere">' +
+            '<q-banner v-for="view in elsewhereWhole" :key="\'e\' + view.callSessionId" dense rounded class="m-tonal q-mb-sm m-call-elsewhere">' +
             '<template v-slot:avatar><q-icon name="sym_o_call"></q-icon></template>' +
-            '{{call.movedAway && call.movedAway.callSessionId === view.callSessionId ? t(\'The call moved to your other device\') : t(\'You are in a call\')}}: {{fromName(view)}}' +
+            '{{call.movedAway && call.movedAway.callSessionId === view.callSessionId ? t(\'The call moved to your other device\') : t(\'You are in a call\')}}: {{titleOf(view)}}' +
             '<div v-if="elsewhereLive(view)" class="text-caption m-muted">{{hereTooText}}</div>' +
             '<template v-slot:action><q-btn v-for="(leg, i) in elsewhereLegs(view)" :key="leg.callLegId" flat no-caps color="primary" icon="sym_o_devices" :label="moveLabel(elsewhereLegs(view), i)" @click="moveHere(view, leg)"></q-btn>' +
             '<q-btn v-if="elsewhereLive(view)" flat no-caps color="primary" icon="sym_o_add_call" class="m-call-here-too" :label="t(\'Join here too\')" @click="joinHereToo(view)"></q-btn>' +
             '<q-btn v-else flat no-caps :label="t(\'Return to the call\')" @click="returnTo(view)"></q-btn>' +
-            '<q-btn v-if="canLeaveElsewhere()" flat no-caps color="negative" :label="t(\'Leave\')" @click="leaveElsewhere(view)"></q-btn></template></q-banner></q-page-sticky>' +
+            '<q-btn v-if="canLeaveElsewhere()" flat no-caps color="negative" :label="t(\'Leave\')" @click="leaveElsewhere(view)"></q-btn>' +
+            '<q-btn flat round dense icon="sym_o_close" class="m-call-put-away" :aria-label="t(\'Do not show this here again\')" @click="putAway[view.callSessionId] = true"><q-tooltip>{{t(\'Do not show this here again\')}}</q-tooltip></q-btn></template></q-banner></div></q-page-sticky>' +
+            // what is left of it once it was read: a button at the foot, above the small window and what the page has there
+            '<q-page-sticky v-if="elsewhereFolded.length && !ringingCalls.length && !onCallScreen" position="bottom-right" :offset="[16, foot + (small ? 72 : 16)]" style="z-index:2000">' +
+            '<q-btn v-for="view in elsewhereFolded" :key="\'f\' + view.callSessionId" rounded no-caps icon="sym_o_call" class="m-tonal m-call-elsewhere-folded" :label="titleOf(view)" :aria-label="t(\'You are in a call\') + \': \' + titleOf(view)" @click="unfold(view)"></q-btn></q-page-sticky>' +
             '<q-page-sticky v-if="call.lobbyNotice && !onCallScreen && !ringingCalls.length" position="top" :offset="[0, 8]" style="z-index:2060">' +
             '<q-banner dense rounded class="m-tonal"><template v-slot:avatar><q-icon name="sym_o_person_add"></q-icon></template>' +
             '{{call.lobbyNotice.guestName}} {{t(\'is waiting to join your call\')}}' +
@@ -4588,19 +4661,20 @@
             '<m-call :call-session-id="call.panel" panel></m-call></div></q-page-sticky>' +
             // the floating window: the call off its screen and its panel (where the browser has no picture-in-picture
             // window, this is the small call window)
-            '<q-page-sticky v-if="call.current && !onCallScreen && !panelShown && call.pip !== \'window\' && !floating" position="bottom-right" :offset="[16, 16]" style="z-index:2000">' +
-            '<q-card class="m-live-call" data-call-keys style="width:320px">' +
-            '<div class="m-live-call-media cursor-pointer" style="height:180px;background:#000" @click="back">' +
+            '<q-page-sticky v-if="small" position="bottom-right" :offset="[16, foot + 16]" style="z-index:2000">' +
+            '<q-card class="m-live-call" :class="{\'is-folded\': folded}" data-call-keys :style="folded ? \'\' : \'width:320px\'">' +
+            '<template v-if="!folded"><div class="m-live-call-media cursor-pointer" style="height:180px;background:#000" @click="back">' +
             '<m-call-video v-if="speaker" :stream="speaker.stream" muted style="width:100%;height:100%;object-fit:cover"></m-call-video>' +
-            '<div v-else class="fit flex flex-center text-white text-subtitle1">{{current ? (current.participants || []).filter(p => p.inCall).map(p => p.displayName).join(\', \') : \'\'}}</div>' +
+            '<div v-else class="fit flex flex-center text-white text-subtitle1">{{titleOf(current)}}</div>' +
             "</div>" +
             '<div v-if="call.stage.kind===\'follow\'" class="q-px-sm"><m-call-presentation :view="current"></m-call-presentation></div>' +
-            '<q-btn v-else-if="moquiCall().followPath($root.currentLinkUrl)" flat dense icon="sym_o_present_to_all" :label="t(\'Present this screen\')" @click="moquiCall().requestPresentation(\'follow\')"/>' +
-            '<q-card-actions class="q-py-xs"><span class="text-caption q-ml-sm">{{elapsed}}</span><q-space></q-space>' +
+            '<q-btn v-else-if="moquiCall().followPath($root.currentLinkUrl)" flat dense icon="sym_o_present_to_all" :label="t(\'Present this screen\')" @click="moquiCall().requestPresentation(\'follow\')"/></template>' +
+            '<q-card-actions class="q-py-xs no-wrap">' +
+            '<q-btn flat dense no-caps class="m-live-call-fold" :icon="folded ? \'sym_o_expand_less\' : \'sym_o_expand_more\'" :label="elapsed" :aria-expanded="folded ? \'false\' : \'true\'" :aria-label="(folded ? t(\'Show the call\') : t(\'Fold the call\')) + \': \' + titleOf(current)" @click="call.smallFolded = !folded"></q-btn><q-space></q-space>' +
             '<q-btn v-if="!call.settings.pushToTalk" flat round dense :icon="call.muted ? \'sym_o_mic_off\' : \'sym_o_mic\'" :aria-label="t(\'Mute\')" @click="$event.stopPropagation(); moquiCall().toggleMute()"></q-btn>' +
             '<q-btn v-else flat round dense :color="call.talking ? \'positive\' : \'grey-8\'" :icon="call.talking ? \'sym_o_mic\' : \'sym_o_mic_off\'" class="m-call-talk" :aria-label="t(\'Hold to talk\')" :aria-pressed="call.talking ? \'true\' : \'false\'" @pointerdown.stop="moquiCall().talkDown()" @pointerup="moquiCall().talkUp()" @pointercancel="moquiCall().talkUp()" @pointerleave="moquiCall().talkUp()" @contextmenu.prevent @click.stop><q-tooltip>{{call.talkHint ? t(\'You are speaking: hold Space or this button to talk\') : t(\'Hold to talk (Space)\')}}</q-tooltip><q-badge v-if="call.talkHint" floating color="warning" rounded class="m-call-talk-hint"></q-badge></q-btn>' +
-            '<q-btn flat round dense :icon="hasVideo ? \'sym_o_videocam\' : \'sym_o_videocam_off\'" :aria-label="hasVideo ? t(\'Turn off video\') : t(\'Turn on video\')" @click="moquiCall().toggleVideo()"></q-btn>' +
-            '<q-btn v-if="canPip" flat round dense icon="sym_o_picture_in_picture_alt" :aria-label="t(\'Picture in picture\')" @click="moquiCall().openPip()"></q-btn>' +
+            '<q-btn v-if="!folded || hasVideo" flat round dense :icon="hasVideo ? \'sym_o_videocam\' : \'sym_o_videocam_off\'" :aria-label="hasVideo ? t(\'Turn off video\') : t(\'Turn on video\')" @click="moquiCall().toggleVideo()"></q-btn>' +
+            '<q-btn v-if="canPip && !folded" flat round dense icon="sym_o_picture_in_picture_alt" :aria-label="t(\'Picture in picture\')" @click="moquiCall().openPip()"></q-btn>' +
             '<q-btn flat round dense color="negative" icon="sym_o_call_end" :aria-label="t(\'Leave\')" @click="leave"></q-btn>' +
             "</q-card-actions></q-card></q-page-sticky>" +
             "</div>"
@@ -4611,6 +4685,10 @@
     const HEAR = '<q-btn v-if="tile.own" flat dense no-caps size="sm" text-color="white" class="absolute-bottom-right q-ma-xs m-call-hear-tab" :icon="tile.heard ? \'sym_o_volume_up\' : \'sym_o_volume_off\'" :aria-pressed="tile.heard ? \'true\' : \'false\'" :label="tile.heard ? t(\'Stop hearing this tab\') : t(\'Hear this tab\')" @click="hearTab(tile)"></q-btn>';
     // Whether a Call screen's address asks to join its call to listen (listenOnly=true: moqui.call.toShell)
     const listensTo = (query, callSessionId) => String(query.listenOnly) === "true" && String(query.callSessionId) === String(callSessionId);
+    // What other apps add to a call (the slot call-actions of the Comms app's Call screen), wherever the call is shown: the
+    // screen that they are declared for, and what they are told of the call
+    const extOf = (view, callSessionId) => ({ callSessionId, chatRoomId: (view && view.chatRoomId) || null, kind: (view && view.kind) || null, status: (view && view.status) || null });
+    const callPath = () => moqui.call.base() + "/Call";
     // The lobby and the call view of one call: what a Call screen shows.
     components["m-call"] = {
         name: "mCall",
@@ -4619,8 +4697,10 @@
         data() {
             // video off when the screen's query asks (video=false: an app window's Answer with audio only, moqui.call.toShell)
             const query = (this.$root && this.$root.currentParameters) || {};
+            const asked = String(query.video) !== "false" && !listensTo(query, this.callSessionId);
             return { call: state, view: null, loading: false, preview: null, devices: [], level: 0, meter: null,
-                video: String(query.video) !== "false" && !listensTo(query, this.callSessionId),
+                // off too where this page left the call, and where who started it asked for a voice call
+                video: asked && !call.left.has(this.callSessionId) && call.asked[this.callSessionId] !== false,
                 now: Date.now(), timer: null, answered: false, transcriptSave: false };
         },
         computed: {
@@ -4629,6 +4709,8 @@
             listenOnly() { return listensTo((this.$root && this.$root.currentParameters) || {}, this.callSessionId); },
             remotes() { return Object.values(this.call.remotes).filter((r) => !call.isScreenLeg(r.legId) && !call.isBrowserLeg(r.legId)); },
             known() { return this.call.calls[this.callSessionId] || this.view; },
+            extItem() { return extOf(this.known, this.callSessionId); },
+            extPath() { return callPath(); },
             // a phone's width: the call in the compact layout, full screen; the side panel has the same layout
             phone() { return ((this.$q && this.$q.screen && this.$q.screen.width) || root.innerWidth || 0) < 600; },
             compactLayout() { return this.panel || this.phone || this.float; },
@@ -4744,6 +4826,12 @@
                 if (this.listenOnly) { this.video = false; this.stopPreview(); }
                 this.load();
             },
+            // out of the call from here: its lobby, with no device turned on
+            inThis(on) {
+                if (on || !call.left.has(this.callSessionId)) return;
+                this.video = false;
+                this.load();
+            },
             // the call over while its lobby shows: the preview's camera and microphone go off with it
             "known.status"(status) { if (status === "ended") this.stopPreview(); },
             // the desktop client's connection back: the call as it is now
@@ -4814,8 +4902,8 @@
             },
             startPreview() {
                 if (this.preview || this.previewAsking || this.inThis) return;
-                // a preview of nothing, until the user turns the camera on
-                if (this.listenOnly && !this.video) { this.preview = new root.MediaStream(); return; }
+                // a preview of nothing, until the user turns the camera on or picks a device
+                if ((this.listenOnly || call.left.has(this.callSessionId)) && !this.video) { this.preview = new root.MediaStream(); return; }
                 const asking = (this.previewAsking = {});
                 (this.listenOnly ? moqui.call.getCamera() : moqui.call.getMedia(this.video && !this.call.settings.cameraOff)).then((stream) => {
                     // the screen left, another device picked or the call over while the browser asked: not this preview's any more
@@ -4851,6 +4939,7 @@
             },
             pick(changes) {
                 moqui.call.saveSettings(changes);
+                if (this.video || Object.keys(changes).length) call.left.delete(this.callSessionId);
                 this.stopPreview();
                 this.startPreview();
             },
@@ -4937,8 +5026,8 @@
             }
         },
         template:
-            '<div class="m-call column no-wrap" data-call-keys :class="fullScreen ? \'m-call-full\' : \'q-gutter-sm\'" :style="fullScreen ? \'position:fixed;inset:0;z-index:2500;background:#111;color:#fff;padding:8px;overflow:auto\' : \'\'">' +
-            '<div v-if="!(inThis && compactLayout)" class="row items-center"><q-btn v-if="panel" flat round dense icon="sym_o_close" class="q-mr-xs" :aria-label="t(\'Close the panel\')" @click="moquiCall().closePanel()"></q-btn><div class="text-h6 q-mr-md">{{known ? (known.participants || []).filter(p => p.userId !== moquiCallMe()).map(p => p.displayName).join(\', \') || t(\'Call\') : t(\'Call\')}}</div>' +
+            '<div class="m-call column no-wrap" data-call-keys :class="fullScreen ? \'m-call-full\' : float ? \'m-call-float\' : \'q-gutter-sm\'" :style="fullScreen ? \'position:fixed;inset:0;z-index:2500;background:#111;color:#fff;padding:8px;overflow:auto\' : \'\'">' +
+            '<div v-if="!(inThis && compactLayout)" class="row items-center"><q-btn v-if="panel" flat round dense icon="sym_o_close" class="q-mr-xs" :aria-label="t(\'Close the panel\')" @click="moquiCall().closePanel()"></q-btn><div class="text-h6 q-mr-md">{{moquiCall().titleOf(known)}}</div>' +
             '<q-chip dense square :color="known && known.status === \'ended\' ? \'grey-6\' : \'positive\'" text-color="white">{{stateText}}</q-chip>' +
             '<q-chip v-if="recording" dense square :color="recording.state === \'recording\' ? \'negative\' : \'warning\'" text-color="white" icon="sym_o_fiber_manual_record" class="m-call-recording">{{recordingText}}</q-chip>' +
             '<q-chip v-if="known && known.encryptionMode" dense square :class="e2ee ? \'m-call-encryption m-call-e2ee m-tonal text-positive\' : \'m-call-encryption m-tonal\'" :icon="label.icon" :data-e2ee="label.state">{{label.short}}<q-tooltip max-width="320px">{{label.banner}} {{encryptionTip}}</q-tooltip></q-chip>' +
@@ -4994,7 +5083,8 @@
             '<q-btn v-if="elsewhereLive" outline color="primary" icon="sym_o_add_call" class="m-call-here-too" :disable="e2eeUnsupported || offline" :label="t(\'Join here too\')" @click="joinHereToo"></q-btn>' +
             '<div v-if="elsewhereLive" class="text-caption m-muted">{{t(\'You are in this call in another tab or on another device.\')}} {{hereTooText}}</div>' +
             '<q-btn v-else unelevated color="primary" icon="sym_o_call" :disable="e2eeUnsupported || offline" :label="known.myLegStatus === \'offered\' ? t(\'Answer\') : t(\'Join\')" @click="join"></q-btn>' +
-            '<q-btn v-if="canLeave" flat color="negative" icon="sym_o_call_end" class="m-call-leave-elsewhere" :label="t(\'Leave\')" @click="leaveElsewhere"></q-btn></div></div>' +
+            '<q-btn v-if="canLeave" flat color="negative" icon="sym_o_call_end" class="m-call-leave-elsewhere" :label="t(\'Leave\')" @click="leaveElsewhere"></q-btn>' +
+            '<m-ext-actions as="buttons" slot="call-actions" :path="extPath" :item="extItem"></m-ext-actions></div></div>' +
             '<m-call-presentation v-if="inThis && !compactLayout" :view="known"></m-call-presentation>' +
             '<m-call-presenter v-if="inThis && known" :view="known"></m-call-presenter>' +
             // in the call, a phone's width or the side panel: the compact call screen
@@ -5053,7 +5143,7 @@
             '<m-call-actions v-if="inThis && known && known.status !== \'ended\'" :view="known"></m-call-actions>' +
             '<q-btn round unelevated color="negative" icon="sym_o_call_end" :aria-label="t(\'Leave\')" @click="leave"><q-tooltip>{{t(\'Leave\')}}</q-tooltip></q-btn>' +
             '<q-btn v-if="isHost && has(\'endCall\') && known && known.kind !== \'direct\'" flat no-caps color="negative" :label="t(\'End for everyone\')" @click="endForAll"></q-btn>' +
-            '<m-ext-actions v-if="known" slot="call-actions" :item="{callSessionId: callSessionId}"></m-ext-actions></div>' +
+            '<m-ext-actions v-if="known" slot="call-actions" :path="extPath" :item="extItem"></m-ext-actions></div>' +
             // the participants: who is in it, who is ringing, raised hands
             '<q-list v-if="inThis && !compactLayout && call.participantsOpen && known" bordered separator dense class="rounded-borders q-mt-sm">' +
             '<q-item v-for="{p, name, first, key, leg} in peopleRows(known)" :key="key"><q-item-section avatar><m-avatar :name="p.displayName" :user-id="p.userId || undefined" size="28px"></m-avatar></q-item-section>' +
@@ -5076,7 +5166,10 @@
         data() { return { call: state, now: Date.now(), timer: null }; },
         computed: {
             others() { return (this.view.participants || []).filter((p) => p.userId !== moqui.call.me); },
-            title() { return this.others.map((p) => p.displayName).join(", ") || t("Call"); },
+            title() { return moqui.call.titleOf(this.view); },
+            extActions() { return !!moqui.ext && !moqui.call.guest; },
+            extItem() { return extOf(this.view, this.view.callSessionId); },
+            extPath() { return callPath(); },
             remotes() { return Object.values(this.call.remotes).filter((r) => !call.isScreenLeg(r.legId) && !call.isBrowserLeg(r.legId)); },
             // the user's own other tabs after the others
             seen() {
@@ -5139,7 +5232,7 @@
             }
         },
         template:
-            '<div class="m-call-compact column no-wrap" data-call-keys :style="float ? \'min-height:100%\' : panel ? \'min-height:calc(100vh - 140px)\' : \'min-height:calc(100vh - 16px)\'">' +
+            '<div class="m-call-compact column no-wrap" :class="{\'is-float\': float}" data-call-keys :style="float ? \'\' : panel ? \'min-height:calc(100vh - 140px)\' : \'min-height:calc(100vh - 16px)\'">' +
             '<div v-show="!call.hostPip" class="row items-center no-wrap q-mb-xs">' +
             '<q-btn flat round dense :icon="panel ? \'sym_o_open_in_full\' : \'sym_o_keyboard_arrow_down\'" class="m-call-minimize" :aria-label="panel ? t(\'Open the call full size\') : t(\'Minimize the call\')" @click="panel ? moquiCall().open(view.callSessionId) : moquiCall().minimize()">' +
             '<q-tooltip>{{panel ? t(\'Open the call full size\') : t(\'Minimize the call\')}}</q-tooltip></q-btn>' +
@@ -5156,9 +5249,9 @@
             '<q-btn flat no-caps color="negative" :label="t(\'Leave\')" @click="moquiCall().leaveHeld()"></q-btn></template></q-banner>' +
             // the call's E2EE label
             '<div v-show="!call.hostPip" class="row q-mb-xs"><q-chip dense square :icon="label.icon" class="m-call-encryption m-tonal" :class="label.lock ? \'m-call-e2ee text-positive\' : \'\'" :data-e2ee="label.state">{{label.short}}<q-tooltip max-width="320px">{{label.banner}}</q-tooltip></q-chip></div>' +
-            '<m-call-presentation :view="view"></m-call-presentation>' +
+            '<m-call-presentation :view="view" :folded="float"></m-call-presentation>' +
             // the stage
-            '<div v-if="call.stage.kind !== \'board\' && !(moquiCall().shareKind(call.stage.kind) && call.stage.callLegId !== call.legId)" class="col relative-position m-call-stage" style="min-height:240px;background:#000;border-radius:12px;overflow:hidden">' +
+            '<div v-if="call.stage.kind !== \'board\' && !(moquiCall().shareKind(call.stage.kind) && call.stage.callLegId !== call.legId)" class="col relative-position m-call-stage" :style="{minHeight: float ? \'96px\' : \'240px\'}" style="background:#000;border-radius:12px;overflow:hidden">' +
             '<div v-if="main" :key="main.key" class="m-call-tile absolute-full"><m-call-video :stream="main.stream" muted :style="main.screen ? \'width:100%;height:100%;object-fit:contain\' : \'width:100%;height:100%;object-fit:cover\'"></m-call-video>' +
             '<div class="absolute-bottom-left q-pa-sm text-white text-caption">{{main.name}}</div></div>' +
             '<div v-else class="absolute-full column flex-center text-white m-call-voice">' +
@@ -5191,6 +5284,8 @@
             '<q-item v-if="isHost && has(\'startCallAssist\') && (call.captions.assistAllowed || call.captions.assist)" clickable v-close-popup class="m-call-assist" @click="moquiCall().toggleAssist()"><q-item-section avatar><q-icon name="sym_o_assistant" :color="call.captions.assist ? \'primary\' : undefined"></q-icon></q-item-section><q-item-section>{{call.captions.assist ? t(\'Stop Assist listening\') : t(\'Let Assist listen\')}}</q-item-section></q-item>' +
             '<q-item v-if="isHost && has(\'setAssistLook\') && call.captions.assist" clickable v-close-popup class="m-call-assist-look" @click="moquiCall().toggleAssistLook()"><q-item-section avatar><q-icon :name="call.captions.assistLook ? \'sym_o_visibility\' : \'sym_o_visibility_off\'" :color="call.captions.assistLook ? \'primary\' : undefined"></q-icon></q-item-section><q-item-section>{{call.captions.assistLook ? t(\'Stop Assist looking at shared screens\') : t(\'Let Assist look at shared screens\')}}</q-item-section></q-item>' +
             '<q-item v-for="tab in ownTabs" :key="tab.legId" clickable v-close-popup class="m-call-hear-tab" @click="hearTab(tab)"><q-item-section avatar><q-icon :name="tab.heard ? \'sym_o_volume_up\' : \'sym_o_volume_off\'"></q-icon></q-item-section><q-item-section><q-item-label>{{tab.heard ? t(\'Stop hearing this tab\') : t(\'Hear this tab\')}}</q-item-label><q-item-label caption>{{tab.name}}</q-item-label></q-item-section></q-item>' +
+            // what other apps add to a call
+            '<m-ext-actions v-if="extActions" slot="call-actions" :path="extPath" :item="extItem"></m-ext-actions>' +
             '<q-item v-if="!panel" clickable v-close-popup @click="moquiCall().minimize()"><q-item-section avatar><q-icon name="sym_o_close_fullscreen"></q-icon></q-item-section><q-item-section>{{t(\'Back to the app\')}}</q-item-section></q-item>' +
             '</q-list></q-menu></q-btn>' +
             '<q-btn round unelevated color="negative" icon="sym_o_call_end" size="lg" :aria-label="t(\'Leave\')" @click="moquiCall().leave()"><q-tooltip>{{t(\'Leave\')}}</q-tooltip></q-btn>' +

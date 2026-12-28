@@ -868,7 +868,9 @@ desktop shell, so its components are precompiled; its tests are `test/client/Web
     the panel draws (`mRecordPanelFloat`, Record panels below), that floats the panel's screen with the record's name; the window provides `mRecordPanel` (kept in its `data`), so a `.qvue` panel such
     as mr-boss's `Shared/Chatter.qvue` works unchanged. The panel in the page stays.
   - `call`: the live call off its screen and its side panel (`m-call-dock`), the compact `m-call` (`float`) in the window,
-    where windows float; below 600 px the small card stays. Close minimizes and the call goes on; Leave is on the title bar;
+    where windows float; its stage is as tall as the rest leaves it, and the call's buttons stay at its foot. Below 600 px the small card
+    stays, folded to a line of buttons until it is unfolded (`state.smallFolded`), above whatever the page marks as its own foot
+    (`data-page-foot`, as the chat's composer does). Close minimizes and the call goes on; Leave is on the title bar;
     Dock opens the side panel where the page is wide, else the Call screen. Never in Assist's reach. Its media are made in
     the window, and a video in it is played again after a move.
 
@@ -2238,6 +2240,9 @@ app, uses these:
 | `join(callSessionId, callLegId, {through, without, listenOnly, video, stream})` | Connects this page. `through` is the base path of the transitions that every request about this call takes until it ends (`"/apps/<app>/<screen>"`; the default is the Comms app's `Calls`), so that the screen's own access applies; a path of this server only, anything else throws. The tab keeps it, so a call the user is still in after a reload is resumed and left by it. `without` names the transitions that path has not, kept with it: no window of the call offers what needs one of them ([below](#what-a-screen-of-a-call-has-not)). `listenOnly` asks for no device and shows no error for having none. `stream` is one already open (a preview's), and is the call's from then on |
 | `startCall(params, options)`, `joinCall(id, options)`, `moveHere(id, options)` | Ask the server for the leg of this tab, then `join` with the same options. With `through` they open no call page, as the page that asks shows the call; nor does Resume. They take `signal`, an `AbortSignal`: given up before the server answered, the leg leaves as soon as it is there, and the page neither enters the call nor leaves the one it is in or has on hold; given up while its media connects, it leaves. The answer is then `{reasonCode: "aborted"}`. `moveHere` takes `fromLegId`, which of the user's legs to move |
 | `showLobby(callSessionId)` | For a page that asks in its own way whether the user comes into that call: the bar *You are in a call* is not over it meanwhile, so the page has to offer coming in and moving the call here itself. Answers the function that ends it |
+| `titleOf(view)` | What a call is called: its chat room's name, else the other people, else who called, else "Call"; never the user's own name |
+| `setWindowAway(away, by)` | For a page that covers the call's small window or has it put away, in a name of its own (`by`): what the window shows is not received meanwhile |
+| `state.mergedTo[callSessionId]` | The call that one this page was in was merged into; the page is in that one |
 | `has(transition, callSessionId)` | Whether the screen a call goes through has that transition; of this page's call when none is named. A control on a call of your own that needs one asks this |
 | `joinHereToo(id, options)` | `joinCall` for a tab beside another of the user's that is in the call: to listen, with no device asked for |
 | `nameOf(legId)`, `isOwnLeg(legId)` | Who a leg is, with the tab where a person is there with two ("John Doe · a3f2", "Your tab a3f2"); whether it is the user's own in another tab. `state.remotes[legId].name` is the first, kept current |

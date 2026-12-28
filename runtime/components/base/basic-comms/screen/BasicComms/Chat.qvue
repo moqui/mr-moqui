@@ -1562,7 +1562,7 @@ const editTemplate = `
 
 // ---- the composer of the room or of a thread ----
 const composerTemplate = `
-<div class="m-chat-composer" @keydown.capture="onKeydown" @paste="onPaste">
+<div class="m-chat-composer" data-page-foot @keydown.capture="onKeydown" @paste="onPaste">
     <!-- the room's scheduled messages (Comms-Messaging phase 15): a line that opens their list -->
     <div v-if="!threadRoot && room.scheduledLineText" class="row items-center no-wrap q-pl-sm q-mb-xs text-caption cursor-pointer m-chat-scheduled-bar"
             role="button" tabindex="0" @click="room.openScheduled()" @keydown.enter="room.openScheduled()">
@@ -6389,7 +6389,7 @@ const simThreadTemplate = `
                 :data-shared="file.shared ? 'yes' : 'no'" @remove="unattach(at)">
             <q-avatar v-if="file.thumb" rounded><img :src="file.thumb" :alt="file.label"></q-avatar>{{file.label}}</q-chip>
     </div>
-    <div v-if="room && !unavailable" class="row items-end no-wrap q-pa-sm q-gutter-x-sm m-chat-sim-composer">
+    <div v-if="room && !unavailable" class="row items-end no-wrap q-pa-sm q-gutter-x-sm m-chat-sim-composer" data-page-foot>
         <q-btn v-if="!noReply" flat round dense icon="sym_o_attach_file" class="m-chat-sim-attach" :aria-label="t('Add a picture or video')" @click="pick">
             <q-tooltip>{{t('Add a picture or video')}}</q-tooltip></q-btn>
         <input ref="picker" type="file" accept="image/*,video/*" multiple style="display:none" @change="picked">

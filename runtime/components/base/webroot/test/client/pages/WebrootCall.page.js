@@ -98,7 +98,7 @@ test("the full-screen call keeps one column, and its tonal banners are a tint of
     assert.ok(js.includes("'<div class=\"m-call column no-wrap\" data-call-keys"), "the call's root is a column that does not wrap");
     const css = await (await fetch("/css/WebrootVue.qvt.css")).text();
     assert.ok(/\.m-call-full \.q-banner\.m-tonal\s*\{[^}]*background:rgba\(255,255,255,\.12\)/.test(css), "the full-screen call's tonal banners");
-    assert.ok(/\.m-call-full > \.q-banner\s*\{[^}]*flex-shrink:0/.test(css), "a banner keeps its height in the column that does not wrap");
+    assert.ok(/\.m-call > \.q-banner[^{]*\{[^}]*flex-shrink:0/.test(css), "a banner keeps its height in the column that does not wrap");
     // in the light theme too: its text colors are the dark theme's (a light theme's warning or negative is about 2:1 on
     // the dark tint), and the compact view (the stage and the hang-up bar) gives up the screen's min-height to the banners
     const full = (css.match(/\.m-call-full\s*\{([^}]*)\}/) || [])[1] || "";
@@ -493,6 +493,142 @@ test("a call through a screen that says what it has not is offered none of that 
     }
 });
 
+test("a call is called by its chat room's name wherever it is named, else by the other people, and never by the user's own", () => {
+    reset();
+    const dock = moqui.qvtComponents["m-call-dock"], compact = moqui.qvtComponents["m-call-compact"], ME = { userId: "ann", displayName: "Ann" };
+    const people = [ME, { userId: "bob", displayName: "Bob" }, { userId: "cy", displayName: "Cy" }];
+    const ringer = (one) => dock.methods.fromName.call({ call: state }, one);
+    try {
+        assert.equal(call.titleOf({ roomName: "Weekly review", participants: people }), "Weekly review");
+        assert.equal(call.titleOf({ participants: people }), "Bob, Cy");
+        assert.equal(call.titleOf({ participants: [ME], startedByUserId: "bob", startedByName: "Bob" }), "Bob");
+        assert.deepEqual([{ participants: [ME], startedByUserId: "ann", startedByName: "Ann" }, null].map(call.titleOf), ["Call", "Call"]);
+        assert.equal(call.nameOfCall(null), "");
+        assert.equal(compact.computed.title.call({ view: { roomName: "Weekly review", participants: people } }), "Weekly review");
+        call.remember(view("N1", { roomName: "Weekly review", myLegId: "L1", participants: [{ userId: "ann", displayName: "Ann", legs: [{ callLegId: "L1", status: "answered", held: true, live: false }] }] }));
+        assert.equal(state.held && state.held.name, "Weekly review");
+        // who rings is who the ring says, not the host, and never the user
+        const room = { callSessionId: "N2", roomName: "Weekly review", startedByUserId: "ann", startedByName: "Ann", participants: [Object.assign({ role: "host" }, ME), people[1]] };
+        assert.equal(ringer(room), "Someone");
+        call.receive({ message: JSON.stringify({ kind: "call", action: "ring", callSessionId: "N2", from: { userId: "cy", name: "Cy" } }) });
+        assert.equal(ringer(room), "Cy");
+        call.remember(Object.assign({ status: "ended" }, room));
+        assert.equal(state.callers.N2, undefined);
+    } finally {
+        reset();
+    }
+});
+
+test("the lobby of a call that this page left turns no camera or microphone on by itself, nor the camera for who asked for a voice call", async () => {
+    reset();
+    const lobby = moqui.qvtComponents["m-call"], prior = { request: call.request, media: call.getMedia, send: call.send };
+    const asked = [], settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+    let started = null;
+    call.request = async (name) => (name === "callState" ? { call: view("W1", { myLegStatus: null }) } : name === "startCall" ? started : {});
+    call.getMedia = async (video) => { asked.push(video ? "both" : "audio"); return stream(...(video ? ["audio", "video"] : ["audio"])); };
+    call.send = () => {};
+    const open = async () => {
+        const page = Object.assign({ callSessionId: "W1", $root: {}, inThis: false, keysInShell: false, listenOnly: false }, lobby.methods, { startMeter() {}, listDevices() {} });
+        Object.assign(page, lobby.data.call(page));
+        page.load();
+        await settle();
+        return page;
+    };
+    call.vm = { currentPathList: [], currentParameters: {}, setUrl() {} };
+    try {
+        assert.deepEqual([(await open()).video, asked.splice(0)], [true, ["both"]]);
+        for (const reason of ["left", "moved"]) {
+            Object.assign(state, { current: "W1", legId: "L1" });
+            call.hangUp(reason);
+            const page = await open();
+            assert.deepEqual([page.video, !!page.preview, asked.splice(0)], [false, true, []], reason);
+            // the window that showed the call itself is that lobby from then on
+            page.stopPreview();
+            page.video = true;
+            lobby.watch.inThis.call(page, false);
+            await settle();
+            assert.deepEqual([page.video, asked.splice(0)], [false, []]);
+            // the camera turned on by the person is on
+            page.video = true;
+            page.pick({});
+            await settle();
+            assert.deepEqual(asked.splice(0), ["both"]);
+        }
+        // a call that goes on already is asked about as it was asked for
+        for (const video of [false, true]) {
+            started = { reasonCode: "callActive", callSessionId: "W1" };
+            await call.startCall({ chatRoomId: "R1", video });
+            assert.equal((await open()).video, video);
+        }
+    } finally {
+        Object.assign(call, { request: prior.request, getMedia: prior.media, send: prior.send, asked: {} });
+        call.left.clear();
+        reset();
+    }
+});
+
+test("where no window floats a call is a line of its buttons at the page's foot, above what the page has there; the bar of a call elsewhere becomes a button once it was read, and is gone where it is put away", () => {
+    reset();
+    const dock = moqui.qvtComponents["m-call-dock"], prior = { float: moqui.floats.canFloat, clock: Date.now };
+    let now = 1000000;
+    Date.now = () => now;
+    moqui.floats.canFloat = () => false;
+    const root = { currentPathList: ["qapps", "BasicComms", "Chat"], currentParameters: {} };
+    const app = Vue.createApp({ data: () => ({ page: root }), methods: { t: (text) => text }, render: () => null, ...{ mixins: [{ data: dock.data, computed: dock.computed, methods: dock.methods,
+        watch: { elsewhere: dock.watch.elsewhere } }] } });
+    const place = document.body.appendChild(document.createElement("div")), foot = document.body.appendChild(document.createElement("div"));
+    foot.dataset.pageFoot = "";
+    foot.style.cssText = "position:fixed;left:0;right:0;bottom:0;height:90px";
+    const vm = app.mount(place), seen = () => [vm.elsewhereWhole, vm.elsewhereFolded].map((list) => list.map((one) => one.callSessionId).join());
+    try {
+        Object.assign(state, { current: "C1", legId: "L1", calls: { C1: view("C1"), T1: view("T1"), T2: view("T2") } });
+        vm.$root.currentPathList = root.currentPathList;
+        assert.deepEqual([vm.small, vm.folded, vm.windowAway], [true, true, true], "folded from the start: it shows nobody");
+        state.smallFolded = false;
+        assert.deepEqual([vm.folded, vm.windowAway], [false, false]);
+        vm.measureFoot();
+        assert.equal(vm.foot, 90);
+        foot.remove();
+        vm.measureFoot();
+        assert.equal(vm.foot, 0);
+        dock.watch.elsewhere.handler.call(vm, vm.elsewhere);
+        assert.deepEqual(seen(), ["T1,T2", ""]);
+        now += 9000;
+        vm.tick();
+        assert.deepEqual(seen(), ["T1,T2", ""]);
+        now += 2000;
+        vm.tick();
+        assert.deepEqual(seen(), ["", "T1,T2"]);
+        vm.unfold(vm.elsewhereFolded[0]);
+        assert.deepEqual(seen(), ["T1", "T2"]);
+        vm.putAway.T1 = true;
+        assert.deepEqual(seen(), ["", "T2"]);
+        // away for as long as the dock or the page that covers it says so
+        call.windowAway = undefined;
+        call.awayBy.clear();
+        const away = [["venue", true], ["dock", true], ["venue", false], ["dock", false]].map(([by, on]) => { call.setWindowAway(on, by); return call.windowAway; });
+        assert.deepEqual(away, [true, true, true, false]);
+    } finally {
+        Date.now = prior.clock;
+        moqui.floats.canFloat = prior.float;
+        app.unmount();
+        place.remove();
+        foot.remove();
+        state.smallFolded = true;
+        reset();
+    }
+});
+
+test("what an app adds to a call is offered where its script says it leads somewhere, and by its condition alone where none speaks for it", () => {
+    const { ext } = moqui, one = { name: "hall.enter", condition: { field: "chatRoomId", op: "truthy" } }, item = { callSessionId: "C1", chatRoomId: "R1" };
+    const rooms = Vue.reactive({}), offered = Vue.computed(() => ext.matches(one, item));
+    assert.deepEqual([ext.matches(one, item), ext.matches(one, {})], [true, false]);
+    ext.offer("hall.enter", ({ chatRoomId }) => !!rooms[chatRoomId]);
+    assert.equal(offered.value, false);
+    rooms.R1 = true;
+    assert.deepEqual([offered.value, ext.matches(one, {})], [true, false]);
+});
+
 test("a call window that closed before the call's state came turns no camera or microphone on", async () => {
     reset();
     const lobby = moqui.qvtComponents["m-call"], prior = { request: call.request, media: call.getMedia };
@@ -879,11 +1015,7 @@ test("the app's native calls: a held call gone tells the app, one hold at a time
         call.setHostMute(true);
         call.setHostMute(true);
         assert.equal(toggles.length, 1);
-        // joined goes with the call's name (the other people, else the room's), then its kind once joined is told
-        assert.equal(call.joinedName({ participants: [{ userId: call.me, displayName: "Me" }, { userId: "bob", displayName: "Bob" },
-            { userId: "cy", displayName: "Cy" }], roomName: "Ops" }), "Bob, Cy");
-        assert.equal(call.joinedName({ participants: [{ userId: call.me, displayName: "Me" }], roomName: "Ops" }), "Ops");
-        assert.equal(call.joinedName(null), "");
+        // joined goes with the call's name, then its kind once joined is told
         state.calls.C2 = { callSessionId: "C2", participants: [{ userId: "bob", displayName: "Bob" }], roomName: "Ops" };
         let joinedDone = null;
         const order = [];
@@ -893,10 +1025,10 @@ test("the app's native calls: a held call gone tells the app, one hold at a time
         } };
         const told2 = call.tellJoined("C2", "video");
         await Promise.resolve();
-        assert.deepEqual(order, ["joined:Bob:L2"], "the page's leg with it; the kind waits for joined");
+        assert.deepEqual(order, ["joined:Ops:L2"], "the page's leg with it; the kind waits for joined");
         joinedDone();
         await told2;
-        assert.deepEqual(order, ["joined:Bob:L2", "video"]);
+        assert.deepEqual(order, ["joined:Ops:L2", "video"]);
         delete state.calls.C2;
         // the call screen's token: each mount a newer one
         assert.ok(Number(call.screenToken()) < Number(call.screenToken()));
