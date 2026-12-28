@@ -697,7 +697,8 @@ key event of `B` with no Shift (an automation's) is `B`; with Caps Lock on (`get
 the Shift key decide, so Caps Lock changes no key: `g` chords, the row keys and `b` act as `g` and `b`, and Shift+b is `B`
 (what Shift does with Caps Lock to the character is the system's, so the key is not read then). With Ctrl, Alt or Cmd the
 Shift key counts. The terminal reads the character its terminal sends, where Caps Lock with b is `B` (TUI, Keys). A `status-bar`'s `shortcuts` (`OrderApproved:a, OrderCompleted:F`) put a key on the button of each status
-it may move to (`m-status-bar`'s `shortcuts`, `moqui.statusShortcuts`), pressed as its click, with the button's confirmation.
+it may move to (`m-status-bar`'s `shortcuts`, `moqui.statusShortcuts`), pressed as its click, with the button's confirmation, or, where a click does not ask (`confirm="false"`), with
+one for the key alone (`data-shortcut-confirm`, `keymap.press`).
 Precedence: a registered binding always wins (the shell's, an app's keymap, a screen's or a `.qvue` component's scope): the
 screen's keys are tried only when no binding used the key or started a chord with it, so `g` stays the go-to prefix and `c`
 the shell's create; the `?` overlay leaves out a screen key that a binding takes, and a chord whose first key a binding

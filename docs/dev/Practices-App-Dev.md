@@ -721,7 +721,8 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
   one letter an action, the same letter for the same action on every screen of the app, never a key the clients keep
   (`moqui lint --screens` reports one). The browser shows the key in the button and the terminal on its key line
   ([TUI, Keys](../ui/TUI.md#keys)). A `status-bar`'s status moves take theirs in `shortcuts="OrderApproved:a,
-  OrderCompleted:F"`. An entry row is a `form-single` with `focus-field` posting to a transition that answers `url="."`:
+  OrderCompleted:F"`, and ask in the browser when changed by the key. A dialog with a key on a page whose cursor starts in a field for scans
+  or codes has a `confirmation` on its `submit`, as the letters and the Enter of a code can open and send it. An entry row is a `form-single` with `focus-field` posting to a transition that answers `url="."`:
   the cursor comes back to that field after each save, in both clients.
 - **Landing** screens use `number-card`s in a `dashboard`, each linking to a filtered list, shortcut buttons with one
   primary, and an empty state that offers the first steps (Create, Import). The screens an app home features are

@@ -8306,7 +8306,7 @@
     // How a status-bar draws what org.moqui.ui.StatusServices.get#StatusBar answered (style-guide §3.3, §5.2): each stage a chip,
     // the current one filled in its color, a done one tinted with a check, one to come outlined and muted; each transition a
     // button, the next stage the filled primary action, the others tonal (negative for those that end badly), with the
-    // confirmation "Label: title?". labels (a server-static screen's status-bar labels, read as moqui.listViews.labels reads a
+    // confirmation "Label: title?" (asks: what its key asks also where a click does not). labels (a server-static screen's status-bar labels, read as moqui.listViews.labels reads a
     // board's column-labels) titles a stage, the current status and a transition without a name of its own (named) by status id
     // over the description. Pure, for the node tests; m-status-bar binds what it gives.
     moqui.statusBarView = (bar, options) => {
@@ -8329,8 +8329,9 @@
             const label = String((tr.named ? tr.label : titled(tr.toStatusId, tr.label)) || tr.toStatusId);
             const button = tr.isNext ? { color: "primary", class: "m-status-next" } :
                 { class: "m-btn-tonal " + (tr.isDanger ? "text-negative" : "text-primary") };
+            const asks = label + (title ? ": " + title : "") + "?";
             return { toStatusId: String(tr.toStatusId), label, isNext: !!tr.isNext, isDanger: !!tr.isDanger, button,
-                confirm: opts.confirm === false ? null : label + (title ? ": " + title : "") + "?" };
+                confirm: opts.confirm === false ? null : asks, asks };
         });
         const current = data.current && titles && data.current.statusId != null ?
             Object.assign({}, data.current, { label: titled(data.current.statusId, data.current.label) }) : data.current || null;
@@ -8376,6 +8377,7 @@
                     '<m-form v-for="item in view.buttons" :key="item.toStatusId" :action="action" :fields-initial="fieldsOf(item)" class="m-status-form">' +
                         '<q-btn dense no-caps unelevated type="submit" v-bind="item.button" :label="item.label" :data-confirm="item.confirm"' +
                             ' :data-to-status="item.toStatusId" :data-shortcut="keys[item.toStatusId] || undefined"' +
+                            ' :data-shortcut-confirm="keys[item.toStatusId] && !item.confirm ? item.asks : undefined"' +
                             ' :aria-keyshortcuts="keys[item.toStatusId] ? moqui.keymap.shortcutAria(keys[item.toStatusId]) : undefined">' +
                             '<span v-if="keys[item.toStatusId]" class="m-kbd m-shortcut" aria-hidden="true">{{keys[item.toStatusId]}}</span></q-btn>' +
                     '</m-form>' +
@@ -14255,6 +14257,18 @@
             const text = String(copy.textContent || "").replace(/\s+/g, " ").trim();
             return text || el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("data-shortcut");
         },
+        // A screen key presses its element. One that is a status change without a question asks first (data-shortcut-confirm): in the
+        // empty field a record page opens in, the first letter of a word is a key.
+        press(el) {
+            formFocus.closing = null;
+            const ask = el.getAttribute("data-shortcut-confirm");
+            if (!ask) { el.click(); return; }
+            if (keymap.asking) return;
+            keymap.asking = el;
+            moqui.confirmAction(ask, el).then((confirmed) => {
+                if (confirmed && el.isConnected && !el.disabled && el.getAttribute("data-shortcut-confirm") === ask) el.click();
+            }).catch((error) => console.error("Confirmation failed; action cancelled", error)).finally(() => { keymap.asking = null; });
+        },
         // The screen's keys on now (see above), as bindings of the scope "screen". With menus false an open menu is not a
         // layer (the ? list, which a menu still closing must not empty).
         screenBindings(menus) {
@@ -14272,7 +14286,7 @@
                 const key = el.getAttribute("data-shortcut");
                 if (!key || Array.from(key).length !== 1 || seen[key]) return;
                 seen[key] = true;
-                out.push({ keys: keymap.shortcutKeys(key), label: keymap.shortcutLabel(el), run: () => { formFocus.closing = null; el.click(); return true; } });
+                out.push({ keys: keymap.shortcutKeys(key), label: keymap.shortcutLabel(el), run: () => { keymap.press(el); return true; } });
             });
             return out;
         },
