@@ -1415,6 +1415,14 @@ fn a_session_of_login_as_is_not_the_users_own() {
     lock_sessions(&factory).sessions.remove(&id);
     assert!(!session_is_own(&factory, &id), "by its row");
     assert!(!session_is_own(&factory, "none"));
+    // one that ended is there for a while still
+    let guard = bind(&factory, None, None, false).unwrap();
+    login::login_user("cleo", "Secret1!").unwrap();
+    let id = guard.session_id();
+    assert!(session_is_own(&factory, &id));
+    renew_after_logout().unwrap();
+    assert!(lock_sessions(&factory).sessions.contains_key(&id) && !session_is_own(&factory, &id));
+    drop(guard);
     // the work of no web session is its user's
     let other = factory.new_context();
     let _other = other.enter();

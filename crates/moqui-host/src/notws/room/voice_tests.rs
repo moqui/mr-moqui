@@ -736,6 +736,52 @@ fn a_block_ends_it_in_the_next_turn() {
     );
 }
 
+/// The names of both were asked again before the turn looked, as another page of theirs or another place asks: the new word
+/// counts, for the voices and for who is told of whom.
+#[test]
+fn a_block_holds_though_the_names_were_asked_again_meanwhile() {
+    let users = ["anew-ada", "anew-bob"];
+    let mut world = World::with_voices(&users);
+    let ada = world.sounds(users[0], [1.0, 2.0], &boss());
+    let bob = world.sounds(users[1], [3.0, 2.0], &boss());
+    assert_eq!(world.both_hear(&ada, &bob), [true; 2]);
+    world.told(&ada);
+    names::forget(users[1], users[0]);
+    meet(&users);
+    names::put_apart_for_test(users[0], users[1], "", true);
+    names::put_apart_for_test(users[1], users[0], "", true);
+    world.pass(200);
+    assert_eq!(world.both_hear(&ada, &bob), [false; 2]);
+    let told = world.told(&ada);
+    assert_eq!(len(&of(&told, "people").last().unwrap()["out"]), 1);
+}
+
+/// A call on another device or in another window of theirs ends it as one of this page's does, and it comes back after it.
+#[test]
+fn a_call_of_the_user_on_another_socket_ends_it() {
+    use super::super::super::{register, rtc, unregister};
+    let mut world = World::with_voices(&["far-ada", "far-bob"]);
+    let ada = world.sounds("far-ada", [1.0, 2.0], &boss());
+    let bob = world.sounds("far-bob", [3.0, 2.0], &boss());
+    let phone = World::page("far-ada");
+    register(&phone.slot);
+    world.pass(200);
+    assert_eq!(
+        world.both_hear(&ada, &bob),
+        [true; 2],
+        "a socket of theirs with no call"
+    );
+    rtc::put_in_call_for_test(phone.slot.id);
+    world.pass(200);
+    assert_eq!(world.told_voice(&ada)["why"], "call");
+    assert!(world.is_silent(&ada) && !ada.slot.voice.has_line());
+    assert!(bob.slot.voice.has_line(), "it is nobody else's");
+    unregister(phone.slot.id);
+    world.pass(200);
+    let told = world.told_voice(&ada);
+    assert_eq!((&told["state"], &told["mic"]), (&json!("on"), &json!(false)));
+}
+
 /// Of who is in another space nothing is said of a voice: neither by a card, nor by a mark, nor by where they are.
 #[test]
 fn nothing_tells_of_a_voice_in_another_space() {

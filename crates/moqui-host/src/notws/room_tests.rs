@@ -310,6 +310,60 @@ fn two_who_are_shown_see_each_other() {
     assert_ne!(&world.told(&bob)[0]["me"], his);
 }
 
+/// A user's own status that changes, as by a call on a phone, makes the answer they stand on old: it is asked again at once,
+/// once for each change but no more than once a second, and not for anybody else.
+#[test]
+fn a_status_that_changes_is_asked_for_at_once() {
+    let mut world = World::new();
+    let ada = world.join("status-ada", [1.0, 2.0], &guest());
+    let _bob = world.join("status-bob", [3.0, 4.0], &guest());
+    world.pass(2_000);
+    assert!(world.asks.is_empty());
+    let said = |world: &World, message: Json| {
+        let user = status_of(&json!({ "topic": "userStatus", "message": message }));
+        user.is_some_and(|user| world.rooms.inbox.put(Word::Status { user }))
+    };
+    // what others are told of them says nothing new to a place
+    assert!(!said(&world, json!({ "userId": "status-ada", "inCall": true })));
+    assert!(said(
+        &world,
+        json!({ "userId": "status-ada", "inCall": true, "self": true })
+    ));
+    world.pass(200);
+    assert_eq!(world.asks.len(), 1);
+    assert_eq!(&*world.asks[0].user, "status-ada");
+    // another change while it is asked: the answer on its way may be of before
+    said(&world, json!({ "userId": "status-ada", "self": true }));
+    world.pass(200);
+    assert_eq!(world.asks.len(), 1);
+    world.now -= Duration::from_millis(400);
+    world.answer(Ok(&with(guest(), "status", json!("call"))));
+    world.now += Duration::from_millis(400);
+    assert_eq!(world.member(&ada, |member| member.rights.look.status.clone()), "call");
+    world.pass(400);
+    assert!(world.asks.is_empty(), "within the second");
+    world.pass(400);
+    assert_eq!(world.asks.len(), 1);
+    world.answer(Ok(&guest()));
+    world.pass(10_000);
+    assert!(world.asks.is_empty(), "the answer is of after it");
+    // one who joins meanwhile stands on an answer of before
+    let cy = World::page("status-cy");
+    world.send(
+        &cy,
+        &json!({ "room": "join", "place": "test/hall", "at": [1, 2], "turn": 0, "no": 7 }),
+    );
+    let asked = world.now;
+    world.now += TURN;
+    said(&world, json!({ "userId": "status-cy", "self": true }));
+    world.turn();
+    world.now = asked;
+    world.answer(Ok(&guest()));
+    world.pass(1_200);
+    assert_eq!(world.asks.len(), 1);
+    assert_eq!(&*world.asks[0].user, "status-cy");
+}
+
 /// A page that joins the place it is in is asked for anew, and is there all the while: the others are told what is another
 /// of its user and not that they went. A failure puts nobody out and lengthens nothing, and a refusal holds at once.
 #[test]

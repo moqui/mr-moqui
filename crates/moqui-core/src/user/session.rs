@@ -2594,10 +2594,13 @@ fn is_own_in(attributes: &BTreeMap<String, Json>) -> bool {
 }
 
 /// Whether the web session `session_id`, live on this node or else in its row, is its user's own: no presenter's, and of
-/// nobody who signed in as them. False for one that is not there. What shows people to each other by an open socket asks.
+/// nobody who signed in as them. False for one that is not there or has ended. What shows people to each other by an open
+/// socket asks.
 #[must_use]
 pub fn session_is_own(factory: &ExecutionContextFactory, session_id: &str) -> bool {
-    read_attributes(factory, session_id, is_own_in).unwrap_or(false)
+    // one that ended is kept for a while, with its attributes
+    live_session_user_id(factory, session_id) != Some(None)
+        && read_attributes(factory, session_id, is_own_in).unwrap_or(false)
 }
 
 /// [`session_is_own`] of this context's session; true where there is no web session.

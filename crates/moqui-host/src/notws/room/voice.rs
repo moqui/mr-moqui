@@ -34,6 +34,7 @@ use moqui_lib::sync::lock;
 use moqui_rtc::{VoiceLine, VoiceState};
 use serde_json::{json, Value as Json};
 
+use super::super::rtc;
 use super::page::{Inbox, Rate};
 use super::rights::Sees;
 use super::{come, figures, Held, Limits, Member, Person, Place, Rooms, Slot, Spot};
@@ -256,7 +257,8 @@ impl Member {
         let Some(figure) = self.voice.figure else {
             return Err(Why::NotShown);
         };
-        if self.rights.look.status == "call" || super::super::rtc::in_call(self.socket) {
+        let in_call = || rtc::in_call(self.socket) || rtc::user_in_call(&self.person.user);
+        if self.rights.look.status == "call" || in_call() {
             return Err(Why::Call);
         }
         let Some(sound) = self.rights.sound(&self.person.zone) else {

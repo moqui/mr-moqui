@@ -110,6 +110,14 @@ pub(super) fn in_call(slot_id: u64) -> bool {
     lock(bindings()).get(&slot_id).is_some_and(|list| !list.is_empty())
 }
 
+/// [`in_call`] of any socket the user has on this server.
+pub(super) fn user_in_call(user_id: &str) -> bool {
+    let slots = super::slots_of(user_id);
+    let bindings = lock(bindings());
+    let mut lists = slots.iter().filter_map(|id| bindings.get(id));
+    lists.any(|list| !list.is_empty())
+}
+
 /// Let the socket be in a call.
 #[cfg(test)]
 pub(super) fn put_in_call_for_test(slot_id: u64) {

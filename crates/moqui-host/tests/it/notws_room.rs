@@ -57,6 +57,8 @@ const SERVICES: &str = r#"<services>
             admitted = true
             shown = true
             figure = {body: "round"}
+            const chosen = ec.entity.find("moqui.security.UserStatus").condition("userId", ec.user.userId).disableAuthz().one()
+            status = chosen && chosen.statusEnumId === "UpsDnd" ? "busy" : "available"
             bounds = [0, 0, 10, 10]
             zones = [{id: "all", boxes: [[0, 0, 10, 10]], sees: "full", enters: true, sound: "sound-q7x9"}]
         ]]></script></actions>
@@ -365,7 +367,6 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
     // the server's own log, each line above debug
     moqui_host::logging::install_without_console();
     let lines = moqui_host::logging::tap_at(100_000, tracing::Level::INFO);
-    moqui_host::set_recheck_for_tests(Duration::from_secs(1));
     let files = [
         (
             "components/addon/roomgate/component.xml",
@@ -476,7 +477,19 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
     next(&mut ada, "that he is there again", |frame| {
         is("people")(frame) && frame["in"][0]["id"] == his
     });
-    // he signs out in another page: this one, which says nothing of it, is asked about and ends, and he is out
+    // his status is another, by what his page here says nothing of: the service is asked again before it would be
+    {
+        let context = factory.new_context();
+        let _entered = context.enter();
+        user::internal_login_user("room.bob").unwrap();
+        let _authz = context.disable_authz();
+        let busy = std::collections::BTreeMap::from([("status".to_string(), Value::string("dnd"))]);
+        moqui_core::service::sync("org.moqui.chat.ChatServices.set#UserStatus", &busy).unwrap();
+    }
+    next(&mut ada, "that he is busy", |frame| {
+        is("people")(frame) && frame["in"][0]["status"] == "busy"
+    });
+    // he signs out in another page: he is out here at once, and not only as this page's socket is looked at within a minute
     let cookie = format!("moqui.session={bobs}");
     let request = crate::common::http_request("GET", "/Login/logout", &[("Cookie", &cookie)], "");
     let (status, _, body) = crate::common::exchange(address, &request);
@@ -484,6 +497,10 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
     next(&mut ada, "that he went", |frame| {
         is("people")(frame) && frame["out"] == json!([his])
     });
+    assert_eq!(next(&mut bob, "left", is("left"))["why"], "refused");
+    // nor may he come back on the session that ended
+    send(&mut bob, &join(3.0));
+    assert_eq!(next(&mut bob, "left", is("left"))["why"], "refused");
     // and one whose page goes, with no word
     let (mut bob, _) = socket_of(address, "room.bob");
     send(&mut bob, &join(3.0));

@@ -878,6 +878,11 @@ pub(crate) fn push_to_socket(slot_id: u64, text: String) -> bool {
         .is_ok()
 }
 
+#[cfg(feature = "rtc")]
+fn slots_of(user_id: &str) -> Vec<u64> {
+    lock(sockets()).by_user.get(user_id).cloned().unwrap_or_default()
+}
+
 fn has_socket(user_id: &str) -> bool {
     lock(sockets()).by_user.contains_key(user_id)
 }

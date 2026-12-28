@@ -104,6 +104,14 @@ pub(super) enum Word {
         socket: u64,
     },
     Voice(super::voice::Word),
+    /// The user's own chat status is another, or whether they are in a call.
+    Status {
+        user: Arc<str>,
+    },
+    /// The web sessions of these visits ended.
+    Ended {
+        visits: Vec<u64>,
+    },
     /// The service answered `ask`, asked at `asked`.
     Answer {
         ask: Ask,

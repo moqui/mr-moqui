@@ -1004,8 +1004,10 @@ within ten seconds: a page that joins more often gets the one that was left long
 **A block of the chat** between two people, whichever of them made it, holds in a place: neither is told of the other in a zone they see in
 full, nor hears them. It holds from the next turn after it was set or lifted on the server that wrote it, and within two minutes on another. In a zone seen veiled a mark is still told of, as it names nobody.
 
-**An answer lasts.** It is asked again every 35 seconds, and what is another then holds at once: a zone the user lost is one
-they are not in and do not see into, a refusal puts them out. A failure lengthens nothing: 60 seconds after the last good answer
+**An answer lasts.** It is asked again every 35 seconds, and at once when the user's own chat status is another or a call of theirs begins or
+ends, on whatever device, but no more than once a second. What is another then holds at once: a zone the user lost is one
+they are not in and do not see into, a refusal puts them out. Whose web session ends, by a sign-out, on *Your account* or by a new password, is out at once
+(`refused`) and not asked for. A failure lengthens nothing: 60 seconds after the last good answer
 was asked, the user is out. Answers are asked again on workers of their own (four at once), so that no crowd of joins makes the
 time of those who are in a place run out. Of joins four are asked at once, one a person, and only the last one of a page, if it
 still stands by then: one who opens several pages in slow places waits for one after the other.
@@ -1076,12 +1078,13 @@ captions and no agent, and nothing of it is kept, neither who talked nor when. H
 [WebRTC, Voices in a place](../interfaces/WebRTC.md#voices-in-a-place).
 
 A voice is wanted by the page, on the user's press, and allowed by the server, which asks at every turn: the user is shown and is the
-one their tab is seen as, does not see `all`, has no `status` `call` and no call on this socket, and has been in the space for one second.
+one their tab is seen as, does not see `all`, has no `status` `call` and no call on any page or device of theirs, and has been in the space for one second.
 Of those there a page is sent the voices, and hears the user, only of whom it is told as a person: not one with a block between them, not one
 in a zone seen veiled, none of the user's own other tabs, and nobody behind the nearest 50. Who begins to listen hears a speaker once the speaker's page
 has read that they do (it answers a ping that goes with the card), so never while that page's connection stands still. What ends any of that ends the sound in the same turn, a
-fifth of a second at most. When the component's service gives no good answer any more, the
-people of its places are out within a minute, and their sound ends then, not before.
+fifth of a second at most: a block, a door, a call that is answered on a phone, a sign-out and a session that is ended. What only the component's service
+knows ends it when that is asked again: a right or a zone that was taken away within 35 seconds. An account that is disabled and a service that gives no good
+answer any more end it within a minute. The sound ends then, not before.
 
 A person who goes to another space is silent there for a second, and with the **microphone off**: it is on only where its user turned it on.
 One microphone of a user is on at a time, that of the page where it was turned on last.
