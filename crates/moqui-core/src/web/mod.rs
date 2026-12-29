@@ -2028,7 +2028,7 @@ pub enum Pinned {
 /// a small `dbresource://` file's digest) it must be `checksum`, and its size must be `size`; otherwise nothing of it is
 /// sent and the answer is 409 ([`Pinned::Changed`]). A source with no strong tag (a file on disk) is checked by size
 /// only, and the caller guarantees its bytes: a file replaced by one of the same size is not seen. `checksum` is the
-/// `ETag` in place of a weak one, and the response is kept [`pinned_cache_control`] rather than `no-store`. One
+/// `ETag` in place of a weak one (a digest of it for a `disk://` file, whose own is its size and time), and the response is kept [`pinned_cache_control`] rather than `no-store`. One
 /// `Range` of a GET is answered (206, 416 past the end, the whole file for several ranges), with `If-None-Match`
 /// (304) and a strong `If-Range`; HEAD has no body and no range; another method is 405. It writes nothing: the caller
 /// checks access on each request first, and records no row per request.
@@ -2088,7 +2088,8 @@ fn refuse_method() {
 }
 
 /// `checksum` as a strong `ETag`, quoted: the characters of an entity tag (RFC 9110 §8.8.3), visible ASCII without
-/// `"`, and not weak.
+/// `"`, and not weak. One made of a `disk://` file's tag, which is its size and the time it was changed, goes out as a
+/// digest: when a photo was taken is not said by the way.
 fn pinned_tag(checksum: &str) -> Result<String, Error> {
     let checksum = checksum.trim();
     let valid = !checksum.is_empty()
@@ -2099,6 +2100,10 @@ fn pinned_tag(checksum: &str) -> Result<String, Error> {
         return Err(Error::new(
             "a pinned response's checksum must be a strong entity tag: visible ASCII, no quote, not W/",
         ));
+    }
+    if checksum.starts_with(crate::resource::disk::TAG) {
+        let digest = moqui_lib::codec::hex_encode(&<sha2::Sha256 as sha2::Digest>::digest(checksum.as_bytes()));
+        return Ok(format!("\"file-{}\"", &digest[..32]));
     }
     Ok(format!("\"{checksum}\""))
 }

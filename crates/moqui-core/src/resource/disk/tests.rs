@@ -401,7 +401,13 @@ fn a_changed_file_of_the_same_size_is_another_content() {
         crate::web::set_conditional(&crate::web::WebRequest::new(method, "/f"));
         let file = resources.open(location).unwrap().unwrap();
         let sent = send_pinned_response(&file, "a.txt", FileDisposition::Inline, &address.tag, address.size).unwrap();
-        (sent, crate::web::take_response().status)
+        let response = crate::web::take_response();
+        // which names the content, and not its size and time
+        let etag = response
+            .header("ETag")
+            .map(|tag| (tag.len(), tag.starts_with("\"file-")));
+        assert!(etag.is_none_or(|etag| etag == (39, true)), "{etag:?}");
+        (sent, response.status)
     };
     assert_eq!(pinned("GET"), (Pinned::Sent, 200));
 

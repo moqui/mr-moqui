@@ -241,9 +241,13 @@ fn millis(modified: i128) -> Option<i64> {
     i64::try_from(modified.div_euclid(1_000_000)).ok()
 }
 
-/// The strong tag of a file: the same size and time are the same content here.
+/// How the tag of a file of this storage begins.
+pub(crate) const TAG: &str = "disk-";
+
+/// The strong tag of a file: the same size and time are the same content here. It is for the server's own records; a
+/// response has a digest of it ([`crate::web::send_pinned_response`]).
 fn tag_of(meta: &Meta) -> String {
-    format!("disk-{}-{}", meta.len, meta.modified)
+    format!("{TAG}{}-{}", meta.len, meta.modified)
 }
 
 fn stat_of(meta: &Meta) -> Option<ResourceStat> {

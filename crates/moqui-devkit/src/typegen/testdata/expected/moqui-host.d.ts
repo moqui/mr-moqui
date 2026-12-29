@@ -1363,8 +1363,9 @@ interface MoquiWebFacade {
     /** The bytes at a resource location, inline or (the default) as an attachment. 404 when nothing is there. */
     sendResourceResponse(location: string, inline?: boolean): void;
     /** One revision of a file (`location#versionName`, read by range where the storage can) when it is still the
-     * content recorded by getContentAddress (its tag and size; else 409 and false), with that tag as its ETag; cached
-     * private, a GET's range and If-Range answered, nothing written. */
+     * content recorded by getContentAddress (its tag and size; else 409 and false), with that tag as its ETag (a
+     * digest of a disk:// file's, which is its size and time); cached private, a GET's range and If-Range answered,
+     * nothing written. */
     sendPinnedResourceResponse(location: string, checksum: string, size: number, inline?: boolean, filename?: string | null): boolean;
     saveScreenLastInfo(path?: string | null, parameters?: MoquiMap | null): void;
     getPageMessages(): MoquiPageMessage[];
