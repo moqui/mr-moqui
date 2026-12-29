@@ -7559,6 +7559,13 @@
         errorComponent: { render: () => root.Vue.h("div", { class: "q-pa-md", role: "alert" }, moqui.t("The pictures could not be shown here. Load the page again.")) }
     })));
 
+    // An e-book to read (docs/ui/Qvt-Client.md, Book reader): js/WebrootBookReader.js, its style sheet and the library of positions, as those above
+    if (root.Vue && root.Vue.defineAsyncComponent) component("m-book-reader", root.Vue.defineAsyncComponent({
+        loader: () => moqui.loadScript("/js/WebrootBookReader.js", null, () => !!(moqui.bookReader && moqui.bookReader.components)).then(() => moqui.bookReader.ready())
+            .then((reader) => reader.components["m-book-reader"]),
+        errorComponent: { render: () => root.Vue.h("div", { class: "q-pa-md", role: "alert" }, moqui.t("The book could not be shown here. Load the page again.")) }
+    }));
+
     // m-rich-text on a shared document (docs/ui/Qvt-Client.md, Collaborative editing): doc-key names it ("WikiPage:100023"), and the
     // server seeds and renders it, so the editor never sets content of its own. The presence line shows the others (by user)
     // and the sync state. Emits status ({state: loading, connecting, synced, saving, offline, readonly or failed, peers:

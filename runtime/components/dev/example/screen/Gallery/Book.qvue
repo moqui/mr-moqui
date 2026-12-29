@@ -1,0 +1,40 @@
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The book reader over a book made on the server: what a page gives it and what it keeps of what comes out. -->
+<template><div class="m-page-fill">
+    <m-book-reader ref="reader" :source-key="kind" :load-package="loadPackage" :load-member="loadMember" :search-book="searchBook" v-model:settings="settings"
+            :position="positions[kind]" :highlights="marks" :bookmarks="bookmarks" height="calc(100vh - 110px)"
+            @position="positions[kind] = $event" @highlight="mark" @highlight-change="change" @highlight-remove="marks = marks.filter((one) => one.id !== $event.id)"
+            @bookmark="bookmarks.push(Object.assign({id: ++last}, $event))" @bookmark-remove="bookmarks = bookmarks.filter((one) => one.id !== $event.id)">
+        <template #actions="{ isDark }"><q-select :dark="isDark" :model-value="kind" @update:model-value="open" dense borderless options-dense emit-value map-options :options="kinds" label="Book" style="min-width:110px"></q-select></template>
+    </m-book-reader>
+</div></template>
+
+<script>
+module.exports = {
+    data() {
+        return { kind: 'text', kinds: [{label: 'Text', value: 'text'}, {label: 'Pictures', value: 'pictures'}, {label: 'Right to left', value: 'right'}],
+            positions: {}, marks: [], bookmarks: [], settings: {}, last: 0 };
+    },
+    methods: {
+        open(kind) { this.marks = []; this.bookmarks = []; this.kind = kind; },
+        address(name, more) { return '/apps/gallery/Book/' + name + '?' + new URLSearchParams(Object.assign({kind: this.kind}, more)); },
+        async loadPackage() { return (await fetch(this.address('book'))).json(); },
+        loadMember(memberPath, { structureTag, signal }) { return fetch(this.address('member', {memberPath, structureTag}), {signal}); },
+        async searchBook({ query, after, signal }) { return (await fetch(this.address('search', after ? {query, after} : {query}), {signal})).json(); },
+        mark(one) { this.marks.push(Object.assign({id: ++this.last}, one)); },
+        change(one) { this.marks = this.marks.map((mark) => mark.id === one.id ? Object.assign({}, mark, one) : mark); }
+    }
+};
+</script>

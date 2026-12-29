@@ -83,6 +83,27 @@ import each other in a circle: whoever puts them together stops at one it has se
 
 A cover for a grid: write the bytes of `coverMemberId` to a file and ask `get#DerivedPicture` of it, or show them as they are.
 
+## The frames
+
+`m-book-reader` ([Qvt-Client](../ui/Qvt-Client.md#book-reader)) shows a book in two frames, so that a page the cleaning had let
+something through in would still reach nothing:
+
+| | Where it comes from | What it may |
+| --- | --- | --- |
+| The reader (`WebrootBookReader.js`) | the application's page | asks the host page's functions for members, three at a time |
+| The outer frame (`WebrootBookFrame.js`) | `GET /bookFrame` (`crates/moqui-host/src/book_frame.rs`), of this site's origin | has the policy, and makes and places the inner frames; it sees nothing of the book |
+| An inner frame for each page of the spine (`WebrootBookPage.js`) | `srcdoc`, `sandbox="allow-scripts"` | shows the page. Its origin is opaque: no cookie, no storage, no window above it. It inherits the policy |
+
+- **The policy** is a header, with a nonce of its own for each answer: `script-src` that nonce alone, `style-src 'unsafe-inline'`,
+  pictures and fonts from `blob:` and `data:`, and every other directive `'none'` (`connect-src`, `frame-src`, `form-action`, `base-uri`, ...). It names no
+  host, so it is the same in the Android and desktop apps, whose pages have an origin of their own.
+- **Everything comes as bytes** over a `MessageChannel` that the reader gives each inner frame. What a frame says back is taken as text and
+  numbers of limited size, and what a person does counts only from a page that is shown.
+- A page that leads its frame elsewhere is stopped by `frame-src 'none'`, and its frame is closed.
+- The page takes the whole document of its frame, `html` element and all, so the steps of a CFI are those of the book. The reader's styles are
+  `adoptedStyleSheets` and marks the CSS Custom Highlight API: neither adds an element to the text.
+- Of [foliate-js](https://github.com/johnfactotum/foliate-js) only `epubcfi.js` is used (`build/libs/assets/foliate-js`, pinned by commit).
+
 ## What is not read
 
 A book with a password (`encrypted`) or whose pages are locked by copy protection (`protected`); fonts hidden by the ways of IDPF and Adobe

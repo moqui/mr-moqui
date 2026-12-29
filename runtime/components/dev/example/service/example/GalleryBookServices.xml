@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- What /qapps/gallery/Book gives m-book-reader: a book made here (GalleryBook.js) through the framework's services that read an e-book. An application
+    names a file of its own there and asks at each call whether the person may see it. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <service verb="read" noun="Book" allow-remote="false" authz-action="view">
+        <description>What the made book says of itself: the out-parameters of org.moqui.media.MediaServices.read#BookPackage</description>
+        <in-parameters><parameter name="kind" default-value="text"><description>text, pictures or right</description></parameter></in-parameters>
+        <out-parameters><parameter name="book" type="Map"/></out-parameters>
+        <actions><script><![CDATA[
+            const {locationOf} = ec.resource.script("component://example/service/example/GalleryBook.js")
+            book = ec.service.sync().name("org.moqui.media.MediaServices.read#BookPackage").parameter("location", locationOf(kind)).disableAuthz().call()
+        ]]></script></actions>
+    </service>
+    <service verb="get" noun="BookMember" allow-remote="false" authz-action="view">
+        <description>One member of the made book, as org.moqui.media.MediaServices.get#BookMember gives it</description>
+        <in-parameters>
+            <parameter name="kind" default-value="text"/>
+            <parameter name="memberPath" required="true"/>
+            <parameter name="structureTag"/>
+        </in-parameters>
+        <out-parameters><parameter name="member" type="Map"/></out-parameters>
+        <actions><script><![CDATA[
+            const {locationOf} = ec.resource.script("component://example/service/example/GalleryBook.js")
+            member = ec.service.sync().name("org.moqui.media.MediaServices.get#BookMember").parameters({location: locationOf(kind), memberPath, structureTag}).disableAuthz().call()
+        ]]></script></actions>
+    </service>
+    <service verb="search" noun="Book" allow-remote="false" authz-action="view">
+        <description>The places of some words in the made book, as org.moqui.media.MediaServices.search#Book gives them</description>
+        <in-parameters>
+            <parameter name="kind" default-value="text"/>
+            <parameter name="query" required="true"/>
+            <parameter name="after"/>
+            <parameter name="limit" type="Integer" default="50"/>
+        </in-parameters>
+        <out-parameters><parameter name="found" type="Map"/></out-parameters>
+        <actions><script><![CDATA[
+            const {locationOf} = ec.resource.script("component://example/service/example/GalleryBook.js")
+            found = ec.service.sync().name("org.moqui.media.MediaServices.search#Book").parameters({location: locationOf(kind), query, after, limit}).disableAuthz().call()
+        ]]></script></actions>
+    </service>
+</services>

@@ -1,0 +1,88 @@
+/* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
+
+/* m-book-reader (js/WebrootBookReader.js), loaded with it. The text itself is in frames, with the styles of js/WebrootBookPage.js. */
+
+.m-book { --m-book-ground:#fff; --m-book-text:#1b1b1b; --m-book-line:rgba(0,0,0,.14); --m-book-raised:#fff; --m-book-strong:var(--m-link);
+    position:relative; display:flex; flex-direction:column; height:var(--m-book-height, 100%); min-height:280px; overflow:hidden;
+    background:var(--m-book-ground); color:var(--m-book-text); color-scheme:light; }
+.m-book--sepia { --m-book-ground:#f7eedc; --m-book-text:#43352a; --m-book-line:rgba(67,53,42,.22); --m-book-raised:#fdf7ea; --m-book-strong:#8a4b08; }
+.m-book--dark { --m-book-ground:#17181a; --m-book-text:#d9d6d0; --m-book-line:rgba(255,255,255,.2); --m-book-raised:#26282b; --m-book-strong:#8ab4f8; color-scheme:dark; }
+.m-book.is-full { position:fixed; inset:0; z-index:5900; height:auto; }
+
+.m-book-bar { flex:none; display:flex; align-items:center; gap:2px; padding:2px 6px; border-bottom:1px solid var(--m-book-line); background:var(--m-book-ground); }
+.m-book-title { flex:1 1 0; min-width:0; padding-inline:8px; font-weight:500; }
+.m-book-bar .q-btn[aria-pressed=true], .m-book-bar .is-on { color:var(--m-book-strong); }
+.m-book-bar .is-on .q-icon { font-variation-settings:"FILL" 1; }
+
+.m-book-main { flex:1 1 0; min-height:0; display:flex; position:relative; }
+.m-book-theater { flex:1 1 0; min-width:0; display:flex; position:relative; }
+.m-book-stage { flex:1 1 0; min-width:0; position:relative; overflow:hidden; }
+.m-book-frame { position:absolute; inset:0; width:100%; height:100%; border:0; display:block; color-scheme:inherit; }
+.m-book-edge { flex:none; width:44px; padding:0; border:0; background:transparent; color:inherit; opacity:.45; cursor:pointer; font-size:28px; }
+.m-book-edge:hover { opacity:1; }
+.m-book-state { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; padding:24px; text-align:center; background:var(--m-book-ground); }
+.m-book-notice { position:absolute; inset:8px 52px auto; z-index:3; display:flex; align-items:center; gap:8px; justify-content:space-between; padding:8px 12px; border-radius:6px;
+    border:1px solid var(--m-book-line); background:var(--m-book-raised); box-shadow:0 2px 8px rgba(0,0,0,.18); }
+
+.m-book-foot { flex:none; padding:2px 12px 4px; background:var(--m-book-ground); }
+.m-book-foot-line { display:flex; justify-content:space-between; gap:16px; font-size:calc(.8125rem * var(--m-fs-small-scale, 1)); line-height:1.4; opacity:.8; }
+.m-book-chapter { min-width:0; }
+.m-book-count { flex:none; max-width:70%; font-variant-numeric:tabular-nums; }
+.m-book-foot-tools { display:flex; align-items:center; gap:8px; }
+
+/* on a phone and in full screen the tools lie over the text, and go while it is read */
+.m-book.is-narrow .m-book-bar, .m-book.is-full .m-book-bar { position:absolute; inset:0 0 auto; z-index:4; box-shadow:0 1px 6px rgba(0,0,0,.2); }
+.m-book.is-narrow .m-book-foot-tools, .m-book.is-full .m-book-foot-tools { position:absolute; inset:auto 0 0; z-index:4; padding:4px 12px 8px; background:var(--m-book-ground); box-shadow:0 -1px 6px rgba(0,0,0,.2); }
+.m-book.is-narrow .m-book-foot-line { padding-block:2px 4px; }
+.m-book.is-bare .m-book-bar, .m-book.is-bare .m-book-foot-tools { visibility:hidden; opacity:0; }
+.m-book.is-narrow.has-panel .m-book-foot { visibility:hidden; }
+.m-book.is-narrow .m-book-notice { inset:56px 8px auto; }
+
+.m-book-panel { flex:none; order:-1; display:flex; flex-direction:column; width:min(340px, 100%); border-inline-end:1px solid var(--m-book-line); background:var(--m-book-ground); }
+.m-book.is-narrow .m-book-panel { position:absolute; inset:0; z-index:5; width:auto; border:0; }
+.m-book.is-full:not(.is-narrow) .m-book-panel { padding-top:48px; }
+.m-book-tabs { flex:none; display:flex; align-items:center; border-bottom:1px solid var(--m-book-line); }
+.m-book-tablist { flex:1 1 0; min-width:0; display:flex; overflow-x:auto; scrollbar-width:none; }
+.m-book-tab { flex:none; min-height:40px; padding:0 10px; border:0; border-bottom:2px solid transparent; background:transparent; color:inherit; font:inherit; cursor:pointer; }
+.m-book-tab[aria-selected=true] { border-bottom-color:var(--m-book-strong); color:var(--m-book-strong); font-weight:500; }
+.m-book-panel-body { flex:1 1 0; min-height:0; overflow-y:auto; padding-block:4px 16px; }
+.m-book-lines { list-style:none; margin:0; padding:0; }
+.m-book-line { display:block; width:100%; min-height:36px; padding:7px 12px; border:0; background:transparent; color:inherit; font:inherit; line-height:1.4; text-align:start; cursor:pointer; overflow-wrap:anywhere; }
+.m-book-line:hover:not(:disabled) { background:color-mix(in srgb, currentColor 8%, transparent); }
+.m-book-line:disabled { cursor:default; opacity:.7; font-weight:500; }
+.m-book-line.is-now { color:var(--m-book-strong); font-weight:500; }
+.m-book-start { font-style:italic; }
+.m-book-under { font-size:.85em; opacity:.75; }
+.m-book-entry { display:flex; align-items:center; border-bottom:1px solid var(--m-book-line); }
+.m-book-entry .m-book-line { flex:1 1 0; min-width:0; }
+.m-book-quote { padding-inline-start:8px; border-inline-start:3px solid; }
+.m-book-note { margin-top:4px; white-space:pre-wrap; }
+.m-book-ask { display:flex; align-items:center; gap:4px; padding:8px 12px; }
+.m-book-none { margin:0; padding:12px; opacity:.8; }
+.m-book :is(.m-book-line, .m-book-tab, .m-book-option, .m-book-color):focus-visible { outline:2px solid var(--m-book-strong); outline-offset:-2px; }
+
+.m-book-quote[data-book-color=yellow] { border-color:#ffd54f; } .m-book-quote[data-book-color=green] { border-color:#81c784; }
+.m-book-quote[data-book-color=blue] { border-color:#64b5f6; } .m-book-quote[data-book-color=pink] { border-color:#f06292; }
+.m-book-pop { position:absolute; z-index:6; transform:translateX(-50%); max-width:calc(100% - 16px); padding:4px 6px; border:1px solid var(--m-book-line); border-radius:8px; background:var(--m-book-raised); box-shadow:0 3px 14px rgba(0,0,0,.28); }
+.m-book-pop-row { display:flex; align-items:center; gap:2px; }
+.m-book-color { width:32px; height:32px; border:0; border-radius:50%; background:transparent; cursor:pointer; display:grid; place-items:center; }
+.m-book-color::before { content:""; width:20px; height:20px; border-radius:50%; border:1px solid rgba(0,0,0,.25); }
+.m-book-color[data-book-color=yellow]::before { background:#ffd54f; } .m-book-color[data-book-color=green]::before { background:#81c784; }
+.m-book-color[data-book-color=blue]::before { background:#64b5f6; } .m-book-color[data-book-color=pink]::before { background:#f06292; }
+.m-book-color[aria-pressed=true]::before { outline:2px solid var(--m-book-text); outline-offset:1px; }
+.m-book-pop-note { display:flex; align-items:flex-end; gap:6px; padding:6px 2px 4px; }
+.m-book-pop-note textarea { width:min(260px, 60vw); padding:6px; border:1px solid var(--m-book-line); border-radius:4px; background:transparent; color:inherit; font:inherit; resize:vertical; }
+.m-book-footnote { position:absolute; inset:auto 0 0; z-index:6; max-height:50%; display:flex; flex-direction:column; padding:14px 16px 6px; border-top:1px solid var(--m-book-line); background:var(--m-book-raised); box-shadow:0 -3px 14px rgba(0,0,0,.22); }
+.m-book-footnote:focus { outline:none; }
+.m-book-footnote-text { flex:1 1 auto; min-height:0; max-width:46em; overflow-y:auto; line-height:1.5; }
+.m-book-outside { width:min(480px, 92vw); }
+.m-book-address { max-height:40vh; overflow:auto; padding:8px; border:1px solid var(--m-border); border-radius:4px; font-family:monospace; overflow-wrap:anywhere; user-select:text; }
+
+.m-book-settings { width:min(340px, 92vw); padding:12px 14px; }
+.m-book-choice { margin-bottom:10px; }
+.m-book-choice-name { font-size:.85em; color:var(--m-text-muted); margin-bottom:3px; }
+.m-book-options { display:flex; flex-wrap:wrap; gap:4px; }
+.m-book-option { min-height:32px; padding:3px 10px; border:1px solid var(--m-border); border-radius:4px; background:transparent; color:inherit; font:inherit; cursor:pointer; }
+.m-book-option[aria-pressed=true] { border-color:var(--m-link); color:var(--m-link); font-weight:500; box-shadow:inset 0 0 0 1px var(--m-link); }
+.m-book-size { display:flex; align-items:center; gap:8px; }
+@media (prefers-reduced-motion:no-preference) { .m-book-bar, .m-book-foot-tools { transition:opacity .15s, visibility .15s; } }
