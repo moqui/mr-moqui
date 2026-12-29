@@ -43,6 +43,7 @@ use moqui_lib::resource::SizeWalk;
 
 use self::beneath::{is_missing, read_at, Existing, Folder, Kind, Meta, Name};
 use super::source::ByteSource;
+use super::walk::{self, FolderRead, WalkPage, WalkProblem, WalkRequest, WalkSource, WalkedFile};
 use crate::context::{
     ContentAddress, ContentKind, Error, ErrorKind, ExecutionContextFactory, ResourceChangeInfo, ResourceEntry,
     ResourceStat, StorageStatus,
@@ -568,6 +569,87 @@ impl DiskProvider {
     }
 }
 
+/// A folder of this storage to walk.
+struct DiskTree<'a> {
+    at: Located,
+    location: &'a str,
+}
+
+impl DiskTree<'_> {
+    /// The folder `path` below the one that is walked, with its location.
+    fn folder(&self, path: &str) -> Result<(Option<Folder>, String), Error> {
+        let mut parts = self.at.parts.clone();
+        parts.extend(path.split('/').filter(|part| !part.is_empty()).map(str::to_string));
+        let location = if path.is_empty() {
+            self.location.to_string()
+        } else {
+            join(self.location, path)
+        };
+        // a cursor somebody made up names what is hidden
+        if !parts.iter().all(|part| is_open_name(part)) {
+            return DiskProvider::open_root(&self.at).map(|_| (None, location));
+        }
+        Ok((DiskProvider::folder(&self.at, &parts, &location)?, location))
+    }
+}
+
+impl WalkSource for DiskTree<'_> {
+    fn read_folder(&mut self, read: &mut FolderRead<'_>) -> Result<bool, Error> {
+        let (Some(folder), location) = self.folder(read.path())? else {
+            return Ok(false);
+        };
+        folder
+            .names(|name| {
+                let is_file = name.kind == Kind::File;
+                if name.kind != Kind::Other && name.whole {
+                    read.name(&name.text, is_file);
+                } else if name.kind != Kind::Other {
+                    read.unsayable(&name.text, is_file, "a name that is not UTF-8 is not read");
+                }
+                true
+            })
+            .map_err(|err| failed(&location, &err))?;
+        Ok(true)
+    }
+
+    fn describe(
+        &mut self,
+        path: &str,
+        names: &[String],
+        problems: &mut Vec<WalkProblem>,
+    ) -> Result<Vec<WalkedFile>, Error> {
+        let (Some(folder), location) = self.folder(path)? else {
+            return Ok(Vec::new());
+        };
+        let mut found = Vec::with_capacity(names.len());
+        for name in names {
+            match folder.meta(name) {
+                Ok(Some(meta)) if meta.kind == Kind::File => found.push(WalkedFile {
+                    path: walk::below(path, name),
+                    size: Some(meta.len),
+                    date: millis(meta.modified),
+                    version_name: None,
+                    tag: Some(tag_of(&meta)),
+                    is_deleted: false,
+                }),
+                Ok(_) => {}
+                Err(err) => {
+                    let err = failed(&join(&location, name), &err);
+                    if err.kind() == ErrorKind::Unavailable {
+                        return Err(err);
+                    }
+                    problems.push(WalkProblem {
+                        path: walk::below(path, name),
+                        is_folder: false,
+                        reason: err.message().to_string(),
+                    });
+                }
+            }
+        }
+        Ok(found)
+    }
+}
+
 impl ResourceProvider for DiskProvider {
     fn read_bytes(&self, location: &str) -> Result<Vec<u8>, Error> {
         let at = self.located(location)?;
@@ -721,6 +803,14 @@ impl ResourceProvider for DiskProvider {
                 size: meta.len,
                 tag: tag_of(&meta),
             }))
+    }
+
+    fn walk_changes(&self, location: &str, request: &WalkRequest) -> Result<WalkPage, Error> {
+        let at = self.located(location)?;
+        if at.hidden {
+            return Self::open_root(&at).and_then(|_| Err(missing(location)));
+        }
+        walk::walk_tree(&mut DiskTree { at, location }, request)
     }
 
     fn child_changes(&self, location: &str) -> Result<Vec<(String, ResourceChangeInfo)>, Error> {

@@ -1818,3 +1818,71 @@ fn an_http_url_is_one_by_its_scheme() {
         assert!(!super::http_url(url), "{url}");
     }
 }
+
+/// A walk's pages are all of the commit the first one found; asked about an earlier commit it gives what differs, with
+/// what was deleted named, and asks for the whole tree where that cannot be told.
+#[test]
+fn a_walk_is_of_one_commit_and_gives_what_changed_since_another() {
+    use moqui_core::resource::walk::{WalkPage, WalkRequest};
+    let fixture = fixture("walk");
+    define(&fixture.entity, "WALK", "db", None, None);
+    let context = &fixture.context;
+    let resources = context.factory().resource();
+    let write = |path: &str, text: &str| {
+        resources
+            .write_bytes(&format!("git://WALK/{path}"), text.as_bytes())
+            .unwrap();
+    };
+    let walk = |location: &str, after: Option<&str>, limit: usize, since: Option<&str>| -> WalkPage {
+        let request = WalkRequest {
+            after: after.map(str::to_string),
+            limit: Some(limit),
+            since_version: since.map(str::to_string),
+        };
+        resources.walk_changes(location, &request).unwrap()
+    };
+    let paths = |page: &WalkPage| -> Vec<String> {
+        let shown = page.files.iter();
+        shown
+            .map(|file| format!("{}{}", if file.is_deleted { "-" } else { "" }, file.path))
+            .collect()
+    };
+    for path in ["lib/a/1.txt", "lib/b.txt", "lib/c.txt", "other.txt", "lib/.gitkeep"] {
+        write(path, path);
+    }
+    let first = walk("git://WALK/lib", None, 2, None);
+    assert_eq!(paths(&first), ["b.txt", "c.txt"]);
+    assert!(first.is_whole_tree);
+    let commit = first.version_name.clone().unwrap();
+    let address = resources.content_address("git://WALK/lib/b.txt").unwrap().unwrap();
+    let file = &first.files[0];
+    assert_eq!((file.size, file.tag.as_ref()), (Some(address.size), Some(&address.tag)));
+    let change = resources.last_change("git://WALK/lib/b.txt").unwrap().unwrap();
+    assert_eq!((&file.version_name, file.date), (&change.version_name, change.date));
+
+    // the branch goes on, the walk does not
+    write("lib/a/1.txt", "changed");
+    write("lib/a/2.txt", "new");
+    write("other.txt", "beside it");
+    assert!(resources.delete("git://WALK/lib/c.txt").unwrap());
+    let rest = walk("git://WALK/lib", first.after.as_deref(), 10, None);
+    assert_eq!(paths(&rest), ["a/1.txt"]);
+    assert_eq!((rest.files[0].size, &rest.after), (Some(11), &None));
+    assert_eq!(rest.version_name.as_ref(), Some(&commit));
+
+    let page = walk("git://WALK/lib", None, 2, Some(&commit));
+    assert_eq!(paths(&page), ["-c.txt", "a/1.txt"]);
+    assert!(!page.is_whole_tree && !page.whole_tree_needed);
+    let page = walk("git://WALK/lib", page.after.as_deref(), 2, Some(&commit));
+    assert_eq!((paths(&page), &page.after), (vec!["a/2.txt".to_string()], &None));
+    let head = page.version_name.clone().unwrap();
+    assert!(walk("git://WALK/lib", None, 2, Some(&head)).files.is_empty());
+    for unknown in ["0123456789012345678901234567890123456789", "none"] {
+        let page = walk("git://WALK/lib", None, 2, Some(unknown));
+        assert!(page.whole_tree_needed && page.files.is_empty());
+    }
+    let err = resources
+        .walk_changes("git://WALK/none", &WalkRequest::default())
+        .unwrap_err();
+    assert_eq!(err.kind(), moqui_core::context::ErrorKind::NotFound);
+}

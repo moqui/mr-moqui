@@ -25,6 +25,7 @@ use moqui_lib::resource::SizeWalk;
 
 use super::{db_parts, file_size_of, stamp_millis, text_of, DB_FILE, DB_HISTORY, DB_RESOURCE};
 use crate::entity::facade::EntityFacade;
+use crate::entity::find::EntityFind;
 use crate::entity::value::EntityValue;
 use crate::resource::version::ResourceChangeInfo;
 
@@ -42,6 +43,37 @@ struct Row {
     stamp: Option<i64>,
 }
 
+fn is_file_row(row: &EntityValue) -> bool {
+    text_of(row.get("isFile")).is_some_and(|flag| flag.eq_ignore_ascii_case("Y"))
+}
+
+/// The `DbResource` rows `find` finds, by name.
+fn rows_of(find: EntityFind) -> Result<Vec<Row>, Error> {
+    let rows = find
+        .select_field("resourceId")
+        .select_field("filename")
+        .select_field("isFile")
+        .select_field("lastUpdatedStamp")
+        .order_by("filename", false)
+        .list()?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            Some(Row {
+                id: text_of(row.get("resourceId"))?,
+                name: text_of(row.get("filename"))?,
+                is_file: is_file_row(row),
+                stamp: stamp_millis(row.get("lastUpdatedStamp")),
+            })
+        })
+        .collect())
+}
+
+fn file_ids(rows: &[Row]) -> Vec<String> {
+    let files = rows.iter().filter(|row| row.is_file);
+    files.map(|row| row.id.clone()).collect()
+}
+
 impl EntityFacade {
     /// The id of the directory at `location`: `Ok(None)` for the root, an error when it is not a directory.
     fn directory_at(&self, location: &str) -> Result<Option<String>, Error> {
@@ -56,29 +88,17 @@ impl EntityFacade {
         }
     }
 
-    fn rows_under(&self, parent: Option<&str>) -> Result<Vec<Row>, Error> {
-        let find = self
-            .find(DB_RESOURCE)?
-            .select_field("resourceId")
-            .select_field("filename")
-            .select_field("isFile")
-            .select_field("lastUpdatedStamp");
-        let find = match parent {
+    /// A find of the rows directly under a directory (`None`: the root).
+    fn under(&self, parent: Option<&str>) -> Result<EntityFind, Error> {
+        let find = self.find(DB_RESOURCE)?;
+        Ok(match parent {
             Some(parent) => find.eq("parentResourceId", Value::string(parent)),
             None => find.condition(Condition::is_null("parentResourceId")),
-        };
-        let rows = find.order_by("filename", false).list()?;
-        Ok(rows
-            .iter()
-            .filter_map(|row| {
-                Some(Row {
-                    id: text_of(row.get("resourceId"))?,
-                    name: text_of(row.get("filename"))?,
-                    is_file: text_of(row.get("isFile")).is_some_and(|flag| flag.eq_ignore_ascii_case("Y")),
-                    stamp: stamp_millis(row.get("lastUpdatedStamp")),
-                })
-            })
-            .collect())
+        })
+    }
+
+    fn rows_under(&self, parent: Option<&str>) -> Result<Vec<Row>, Error> {
+        rows_of(self.under(parent)?)
     }
 
     /// The `DbResourceFile` rows of `ids` without their data, by id.
@@ -91,6 +111,7 @@ impl EntityFacade {
                 .select_field("fileSize")
                 .select_field("versionName")
                 .select_field("versionNote")
+                .select_field("blobId")
                 .select_field("lastUpdatedStamp")
                 .condition(Condition::is_in(
                     "resourceId",
@@ -123,12 +144,95 @@ impl EntityFacade {
         let parent = self.directory_at(location)?;
         self.watch_listing(parent.as_deref());
         let rows = self.rows_under(parent.as_deref())?;
-        let ids: Vec<String> = rows
-            .iter()
-            .filter(|row| row.is_file)
-            .map(|row| row.id.clone())
-            .collect();
+        let files = self.file_rows(&file_ids(&rows))?;
+        self.changes_of(rows, &files)
+    }
+
+    /// Each name in the directory at `location` to `take`, with whether it is a file, in no order and read as they come,
+    /// so not all are held at once; false when there is no such directory. One with copies ([`Self::nodes_at`]) gives the
+    /// names of each.
+    pub fn db_resource_names(&self, location: &str, take: &mut dyn FnMut(&str, bool)) -> Result<bool, Error> {
+        self.ensure_db_tables()?;
+        let Some(parents) = self.directory_copies(location)? else {
+            return Ok(false);
+        };
+        for parent in &parents {
+            let mut rows = self
+                .under(parent.as_deref())?
+                .select_field("resourceId")
+                .select_field("filename")
+                .select_field("isFile")
+                .iterator()?;
+            while let Some(row) = rows.next_value()? {
+                if let Some(name) = text_of(row.get("filename")) {
+                    take(&name, is_file_row(&row));
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// The last change of the files `names` of the directory at `location`, as [`Self::db_resource_child_changes`] has it,
+    /// each with the tag its content is sent with (`sha256-<hex>`), in the order of the names; one that is not there is
+    /// left out.
+    pub fn db_resource_files_named(
+        &self,
+        location: &str,
+        names: &[String],
+    ) -> Result<Vec<(String, ResourceChangeInfo, String)>, Error> {
+        self.ensure_db_tables()?;
+        let mut rows: Vec<Row> = Vec::with_capacity(names.len());
+        for parent in self.directory_copies(location)?.unwrap_or_default() {
+            for chunk in names.chunks(IN_CHUNK) {
+                let find = self
+                    .under(parent.as_deref())?
+                    .condition(Condition::is_in("filename", chunk.iter().map(Value::string).collect()));
+                let found = rows_of(find)?;
+                rows.extend(found.into_iter().filter(|row| row.is_file));
+            }
+        }
+        // stable, so of a name that is in two copies the oldest directory's stays, the one a read uses
+        rows.sort_by(|left, right| left.name.cmp(&right.name));
+        rows.dedup_by(|later, first| later.name == first.name);
+        let ids = file_ids(&rows);
         let files = self.file_rows(&ids)?;
+        let mut tags = Vec::with_capacity(ids.len());
+        for id in &ids {
+            tags.push(match files.get(id).and_then(|file| text_of(file.get("blobId"))) {
+                Some(blob_id) => format!("sha256-{blob_id}"),
+                // a small one, kept in its row
+                None => format!(
+                    "sha256-{}",
+                    crate::resource::blob::blob_id(&self.db_resource_file_bytes(id)?)
+                ),
+            });
+        }
+        let changes = self.changes_of(rows, &files)?;
+        Ok(changes
+            .into_iter()
+            .zip(tags)
+            .map(|((name, change), tag)| (name, change, tag))
+            .collect())
+    }
+
+    /// The ids of the directories that are at `location`, the oldest first (`None`: the root); `None` when none is.
+    fn directory_copies(&self, location: &str) -> Result<Option<Vec<Option<String>>>, Error> {
+        let parts = db_parts(location)?;
+        if parts.is_empty() {
+            return Ok(Some(vec![None]));
+        }
+        let nodes = self.nodes_at(&parts)?.into_iter().filter(|node| !node.is_file);
+        let copies: Vec<Option<String>> = nodes.map(|node| Some(node.id)).collect();
+        Ok((!copies.is_empty()).then_some(copies))
+    }
+
+    /// The last change of each of `rows`, whose `DbResourceFile` rows are `files`.
+    fn changes_of(
+        &self,
+        rows: Vec<Row>,
+        files: &HashMap<String, EntityValue>,
+    ) -> Result<Vec<(String, ResourceChangeInfo)>, Error> {
+        let ids = file_ids(&rows);
         // the history rows of the current versions only: by the files and the version names they are at
         let mut histories: HashMap<(String, String), EntityValue> = HashMap::new();
         let mut names: Vec<String> = files

@@ -357,3 +357,54 @@ fn a_changed_file_of_the_same_size_is_another_content() {
     let err = opened.source.read_at(0, 2).unwrap_err();
     assert!(err.message().contains("changed while it was read"), "{err}");
 }
+
+/// A walk gives what a listing shows, with the tag a response is pinned to, and nothing hidden, also by a cursor.
+#[cfg(unix)]
+#[test]
+fn a_walk_gives_the_files_that_are_shown() {
+    use crate::resource::walk::WalkRequest;
+    use std::os::unix::ffi::OsStrExt;
+    let scratch = Scratch::new("walk");
+    for path in [
+        "films/b.mp4",
+        "films/a/1.mp4",
+        "films/.hidden/x",
+        "films/.trash/T1/x",
+        "films/n#1.mp4",
+    ] {
+        scratch.put(path, path);
+    }
+    std::os::unix::fs::symlink(&scratch.0, scratch.at("films/up")).unwrap();
+    std::fs::write(scratch.at("films").join(std::ffi::OsStr::from_bytes(b"\xff.mp4")), "x").unwrap();
+    let context = world(&scratch);
+    let resources = context.factory().resource();
+    let walk = |location: &str, after: Option<&str>| {
+        let request = WalkRequest {
+            after: after.map(str::to_string),
+            ..WalkRequest::default()
+        };
+        resources.walk_changes(location, &request)
+    };
+    let page = walk("disk://shelf/films", None).unwrap();
+    let paths: Vec<_> = page.files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(
+        (paths, &page.after, page.problems.len()),
+        (vec!["b.mp4", "a/1.mp4"], &None, 2)
+    );
+    let address = resources.content_address("disk://box/films/b.mp4").unwrap().unwrap();
+    assert_eq!(
+        (page.files[0].size, page.files[0].tag.clone()),
+        (Some(11), Some(address.tag))
+    );
+    assert!(page.files[0].date.is_some());
+    assert!(walk("disk://box/films", Some(".hidden/"))
+        .unwrap()
+        .files
+        .iter()
+        .all(|file| !file.path.contains("hidden")));
+    assert_eq!(walk("disk://box/none", None).unwrap_err().kind(), ErrorKind::NotFound);
+    assert_eq!(
+        walk("disk://away/films", None).unwrap_err().kind(),
+        ErrorKind::Unavailable
+    );
+}

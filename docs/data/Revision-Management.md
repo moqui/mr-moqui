@@ -298,6 +298,44 @@ still apply. A lone delete of a directory that still has files is still refused;
 `ResourceRef::size()` of a `dbresource://` file is its `DbResourceFile.fileSize`, written with each write; a row written
 before the field existed is sized from its data until its next write or `migrate#DbResourceBlobs`.
 
+## Walking a tree
+
+`ec.resource.walkChanges(location, {after, limit, sinceVersion})` gives the files under a location a page at a time, for what
+goes through a whole library (a scan, an index) however many files it has. It works on `dbresource://`, `git://` and `disk://`;
+other storage is refused. `ResourceFacade::walk_changes` is the Rust side, `crates/moqui-core/src/resource/walk.rs` the order.
+
+```js
+let after = null
+do {
+    const page = ec.resource.walkChanges("disk://video/films", {after, limit: 1000})
+    for (const file of page.fileList) see(file)   // {path, size, date, versionName, tag, isDeleted}
+    after = page.after
+} while (after != null)
+```
+
+- **Order.** The files of a folder by name, then its folders by name, each with everything under it before the next. Names are
+  compared by their UTF-8 bytes, so `Z.txt` is before `a.txt`, and `b.txt` before `a/1.txt`.
+- **Cursor.** `after` is a place in that order, not a count: `a/b/c.jpg` goes on after that file, `a/b/` with that folder. On
+  `git://` the commit is before it (`<commit>:a/b/c.jpg`), and every page is of that commit. It can be kept and used later, by
+  another server too. Elsewhere than on git the tree may change during a walk: a file put before the place is missed until the
+  next walk, and none is given twice.
+- **The end** is a page whose `after` is null, and no other. A page has at most `limit` files (500, at most 5000), and ends after
+  about five seconds too, so it may be short or empty and still have an `after`.
+- **A file** has its `path` from the location, `size`, `date` (milliseconds of its last change), `versionName`, and `tag`, which is
+  the tag of `getContentAddress`: another tag is another content. On `disk://` there is no `versionName`; on `git://` it and the
+  date are of the last commit that changed the file, null while the path index of a long history is still being made.
+- **Left out** are names that start with a dot, links and submodules. A folder that cannot be read, and a name no location can
+  say (one with `#`, or not UTF-8), are in `problemList` as `{path, isFolder, reason}` (at most 100 names of a folder): **what is in
+  there is not deleted, only not seen.** When the storage is not available, or the location itself is gone, the call
+  throws.
+- **`sinceVersion`** on `git://` is the `versionName` of an earlier walk: the pages then have only the files that differ between that
+  commit and the head, in the same order, one that is gone with `isDeleted` true, and `isWholeTree` is false. A file changed and
+  changed back is not among them. `wholeTreeNeeded` true (and no files) says that this cannot be told, as the commit is unknown or
+  no ancestor of the head (the branch was replaced) or too much differs, or that the commit of the cursor is gone: begin again
+  without `after` and `sinceVersion`. Other storage gives the whole tree whatever is asked, so go by `isWholeTree`.
+- **Cost.** The names of a folder are read again for each page of it (of 100,000 files at a `limit` of 1000, 100 times), and only
+  one page's are held, so a scan asks for large pages. A small `dbresource://` file is read for its `tag`.
+
 ## Drives
 
 Files run on drives (`moqui.resource.ResourceDrive` and the entities beside it in `ResourceEntities.xml`), served by

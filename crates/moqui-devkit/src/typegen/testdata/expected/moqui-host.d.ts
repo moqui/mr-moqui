@@ -961,6 +961,16 @@ interface MoquiResourceFacade {
      * and size to give sendPinnedResourceResponse. On disk:// its size and modification time. Null for a file:// one or
      * nothing there. */
     getContentAddress(location: string): { kind: "git-lfs" | "git-object" | "content-blob" | "digest" | "file-time"; id: string; size: number; tag: string } | null;
+    /** A page of the files under a location (dbresource://, git://, disk://), a folder's files before its folders, by name in
+     * the order of their UTF-8 bytes. `after` of a page asks for the next one, and only a null `after` is the end: a page may
+     * be short or empty. `limit` is 500 and at most 5000. With `sinceVersion` on git:// (the `versionName` of an earlier
+     * walk) only what changed since, deleted files marked; `wholeTreeNeeded` says to begin a walk without it. Links, names
+     * that start with a dot, and what is in `problemList` are not in `fileList`, so take no such path for deleted. */
+    walkChanges(location: string, options?: { after?: string | null; limit?: number | null; sinceVersion?: string | null } | null): {
+        fileList: { path: string; size: number | null; date: number | null; versionName: string | null; tag: string | null; isDeleted: boolean }[];
+        problemList: { path: string; isFolder: boolean; reason: string }[];
+        after: string | null; versionName: string | null; isWholeTree: boolean; wholeTreeNeeded: boolean;
+    };
     /** Whether the storage behind a location can be reached from this server, with the words for a user when not, and whether
      * the conf lets it be changed: a disk:// root this server lacks, or whose folder is not mounted, is not available, and
      * reading there throws. It says nothing of the location's own file. Other storage is always available. */

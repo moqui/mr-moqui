@@ -28,6 +28,10 @@
 //! ec.resource.getTreeSize(location, maxMillis) -> bytes; null when maxMillis is given and they are not counted by then
 //! ec.resource.getTreeFileCount(location)   -> files
 //! ec.resource.getContentAddress(location)  -> {kind, id, size, tag} or null: what a pinned revision is recorded by
+//! ec.resource.walkChanges(location, {after, limit, sinceVersion})
+//!                                          -> {fileList: [{path, size, date, versionName, tag, isDeleted}],
+//!                                              problemList: [{path, isFolder, reason}], after, versionName,
+//!                                              isWholeTree, wholeTreeNeeded}: a page of the files under a location
 //! ec.resource.getStorageStatus(location)   -> {available, readOnly, message}: of the storage behind it, not of its file
 //! ec.resource.isStorageReadOnly(location)  -> boolean, from the conf alone
 //! ec.resource.getDiskRoots()               -> [{name, location, readOnly, available}] of the conf's disk-root elements
@@ -117,6 +121,11 @@ macro_rules! files_js {
             : host.filesTreeSize(String(location), Number(maxMillis));
     ec.resource.getTreeFileCount = (location) => host.filesTreeFileCount(String(location));
     ec.resource.getContentAddress = (location) => host.filesContentAddress(String(location));
+    ec.resource.walkChanges = (location, options) => {
+        const {after, limit, sinceVersion} = options || {};
+        return host.filesWalkChanges(String(location), after == null ? null : String(after),
+            Number(limit == null ? 0 : limit), sinceVersion == null ? null : String(sinceVersion));
+    };
     ec.resource.getStorageStatus = (location) => host.filesStorageStatus(String(location));
     ec.resource.isStorageReadOnly = (location) => host.filesStorageReadOnly(String(location));
     ec.resource.getDiskRoots = () => host.filesDiskRoots();
@@ -183,6 +192,12 @@ pub(super) static METHODS: &[Method] = &[
     method!("tools", "filesTreeSize", [Text, OptNumber], files_tree_size),
     method!("tools", "filesTreeFileCount", [Text], files_tree_file_count),
     method!("tools", "filesContentAddress", [Text], files_content_address),
+    method!(
+        "tools",
+        "filesWalkChanges",
+        [Text, NullableText, Number, NullableText],
+        files_walk_changes
+    ),
     method!("tools", "filesStorageStatus", [Text], files_storage_status),
     method!("tools", "filesStorageReadOnly", [Text], files_storage_read_only),
     method!("tools", "filesDiskRoots", [], files_disk_roots),
@@ -571,6 +586,54 @@ fn files_content_address(call: &mut Call<'_>) -> Result<Ret, HostError> {
     );
     map.insert("tag".to_string(), Value::string(address.tag));
     Ok(Ret::Value(Value::Map(map)))
+}
+
+/// `walkChanges(location, {after, limit, sinceVersion})`: a page of the files under a location
+/// (`ResourceFacade::walk_changes`).
+fn files_walk_changes(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let location = call.text_or_empty(0);
+    let request = crate::resource::walk::WalkRequest {
+        after: call.opt_text(1),
+        limit: call.number(2).filter(|limit| *limit >= 1.0).map(|limit| limit as usize),
+        since_version: call.opt_text(3),
+    };
+    let page = with_resources(|resources| resources.walk_changes(&location, &request))?;
+    let text = |text: Option<String>| text.map_or(Value::Null, Value::string);
+    let map = |entries: Vec<(&str, Value)>| {
+        Value::Map(
+            entries
+                .into_iter()
+                .map(|(name, value)| (name.to_string(), value))
+                .collect(),
+        )
+    };
+    let files = page.files.into_iter().map(|file| {
+        map(vec![
+            ("path", Value::string(file.path)),
+            ("size", file.size.map_or(Value::Null, |size| Value::I64(size as i64))),
+            ("date", file.date.map_or(Value::Null, Value::I64)),
+            ("versionName", text(file.version_name)),
+            ("tag", text(file.tag)),
+            ("isDeleted", Value::Bool(file.is_deleted)),
+        ])
+    });
+    let files = files.collect();
+    let problems = page.problems.into_iter().map(|problem| {
+        map(vec![
+            ("path", Value::string(problem.path)),
+            ("isFolder", Value::Bool(problem.is_folder)),
+            ("reason", Value::string(problem.reason)),
+        ])
+    });
+    let problems = problems.collect();
+    Ok(Ret::Value(map(vec![
+        ("fileList", Value::List(files)),
+        ("problemList", Value::List(problems)),
+        ("after", text(page.after)),
+        ("versionName", text(page.version_name)),
+        ("isWholeTree", Value::Bool(page.is_whole_tree)),
+        ("wholeTreeNeeded", Value::Bool(page.whole_tree_needed)),
+    ])))
 }
 
 /// `getStorageStatus(location)`: whether the storage behind a location can be reached from this server

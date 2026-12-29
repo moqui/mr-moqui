@@ -60,7 +60,9 @@ pub use message::{is_refusal_kind, ErrorClass, ErrorMark, MessageFacade, Validat
 pub use moqui_entity::error::{client_text, DeniedArtifact, Error, ErrorKind};
 pub use resource::millis_of;
 pub use resource::version_author;
-pub(crate) use resource::{apply_changes_each, delete_provider_tree, last_change_by_stat, tree_total_by_walk};
+pub(crate) use resource::{
+    apply_changes_each, delete_provider_tree, last_change_by_stat, not_walked, tree_total_by_walk,
+};
 pub(crate) use resource::{scheme_of, split_version};
 pub use resource::{
     with_version_author, ChangeLogEntry, ChangeSetOutcome, ContentAddress, ContentKind, EntitySlot, Opened,

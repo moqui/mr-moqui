@@ -17,6 +17,7 @@ use crate::context::{
     ChangeLogEntry, ChangeSetOutcome, ComponentInfo, Error, ExecutionContext, ExecutionContextFactory, ResourceChange,
     ResourceChangeInfo, ResourceEntry, ResourceStat, ResourceVersion, StorageStatus,
 };
+use crate::resource::walk::{WalkPage, WalkRequest};
 use crate::script::template::TemplateRenderer;
 
 /// Submit a `NativeComponent { name, register }` from a linked component crate.
@@ -262,6 +263,11 @@ pub trait ResourceProvider: Send + Sync + std::fmt::Debug {
     /// The last change of a file or directory: on storage with versions its current version, else its stat.
     fn last_change(&self, location: &str) -> Result<Option<ResourceChangeInfo>, Error> {
         crate::context::last_change_by_stat(self, location)
+    }
+    /// A page of the files under a directory ([`crate::context::ResourceFacade::walk_changes`]): refused by a storage that
+    /// does not say how it is walked.
+    fn walk_changes(&self, location: &str, _request: &WalkRequest) -> Result<WalkPage, Error> {
+        Err(crate::context::not_walked(location))
     }
     /// [`Self::last_change`] of each entry of a directory, by name.
     fn child_changes(&self, location: &str) -> Result<Vec<(String, ResourceChangeInfo)>, Error> {

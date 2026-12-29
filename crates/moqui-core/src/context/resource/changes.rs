@@ -32,8 +32,10 @@ use moqui_lib::object::Value;
 use moqui_lib::resource::SizeWalk;
 
 use super::{join_location, scheme_of, strip_hash, DbSnap, Error, ResourceChangeInfo, ResourceFacade, ResourceVersion};
-use crate::context::{ResourceEntry, ResourceStat};
+use crate::context::{ErrorKind, ResourceEntry, ResourceStat};
+use crate::entity::EntityFacade;
 use crate::native::ResourceProvider;
+use crate::resource::walk::{self, FolderRead, WalkPage, WalkProblem, WalkRequest, WalkSource, WalkedFile};
 
 /// One change of a change set. Paths are relative to the change set's root, `/`-separated.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -481,6 +483,35 @@ impl ResourceFacade {
         Ok(found)
     }
 
+    /// A page of the files under a location, each with its size, date, version and tag, in the order and by the cursor of
+    /// [`crate::resource::walk`]: of the whole tree, or on `git://` of what changed since a version. Files and folders whose
+    /// names start with a dot, links and submodules are left out. Storage of `dbresource://`, `git://` and `disk://`.
+    ///
+    /// # Errors
+    ///
+    /// When no folder is at the location, when its storage is not available here ([`ErrorKind::Unavailable`]), and for
+    /// other storage. What is refused in the middle of the walk is in [`WalkPage::problems`].
+    pub fn walk_changes(&self, location: &str, request: &WalkRequest) -> Result<WalkPage, Error> {
+        let location = strip_hash(location).trim_end_matches('/');
+        if let Some(provider) = self.provider(location)? {
+            return provider.walk_changes(location, request);
+        }
+        if scheme_of(location) != "dbresource" {
+            return Err(not_walked(location));
+        }
+        // the slashes of the root are its own
+        let location = if location == "dbresource:" {
+            "dbresource://"
+        } else {
+            location
+        };
+        let mut rows = DbRows {
+            entity: self.db_facade()?,
+            location,
+        };
+        walk::walk_tree(&mut rows, request)
+    }
+
     /// The versions under a location, newest first, at most `limit`: on `git://` every commit that changed the file
     /// or anything under the directory, with the paths it changed; on `dbresource://` a file's versions, or for a
     /// directory the versions of the files under it (the first 500 files) merged by date.
@@ -605,5 +636,53 @@ impl ResourceFacade {
             }
         }
         Ok(total)
+    }
+}
+/// The error of a location whose storage has no walk.
+pub(crate) fn not_walked(location: &str) -> Error {
+    Error::of_kind(
+        ErrorKind::BadRequest,
+        format!("the files of this storage are not walked: {location}"),
+    )
+}
+
+/// A `dbresource://` directory to walk.
+struct DbRows<'a> {
+    entity: EntityFacade,
+    location: &'a str,
+}
+
+impl DbRows<'_> {
+    fn at(&self, folder: &str) -> String {
+        format!("{}/{folder}", self.location.trim_end_matches('/'))
+    }
+}
+
+impl WalkSource for DbRows<'_> {
+    fn read_folder(&mut self, read: &mut FolderRead<'_>) -> Result<bool, Error> {
+        let folder = self.at(read.path());
+        Ok(self
+            .entity
+            .db_resource_names(&folder, &mut |name, is_file| read.name(name, is_file))?)
+    }
+
+    fn describe(
+        &mut self,
+        folder: &str,
+        names: &[String],
+        _problems: &mut Vec<WalkProblem>,
+    ) -> Result<Vec<WalkedFile>, Error> {
+        let files = self.entity.db_resource_files_named(&self.at(folder), names)?;
+        Ok(files
+            .into_iter()
+            .map(|(name, change, tag)| WalkedFile {
+                path: walk::below(folder, &name),
+                size: change.size,
+                date: change.date,
+                version_name: change.version_name,
+                tag: Some(tag),
+                is_deleted: false,
+            })
+            .collect())
     }
 }

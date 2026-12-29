@@ -19,6 +19,7 @@ pub mod arrival;
 pub mod disk;
 pub mod locks;
 pub mod malware;
+pub mod walk;
 pub use moqui_entity::resource::{blob, protected, source, textdiff, version};
 
 /// An attribute of the conf's `resource-facade` in the current context's factory, `${}` expanded and trimmed; empty

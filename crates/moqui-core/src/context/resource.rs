@@ -29,7 +29,9 @@ pub use crate::resource::version::version_author;
 pub use crate::resource::version::{with_version_author, ResourceChangeInfo, ResourceVersion, VersionAuthor};
 use changes::db_file_size;
 pub use changes::millis_of;
-pub(crate) use changes::{apply_changes_each, delete_provider_tree, last_change_by_stat, tree_total_by_walk};
+pub(crate) use changes::{
+    apply_changes_each, delete_provider_tree, last_change_by_stat, not_walked, tree_total_by_walk,
+};
 pub use changes::{ChangeLogEntry, ChangeSetOutcome, ResourceChange};
 
 /// A resolved resource with its logical location.
