@@ -15,8 +15,10 @@ use moqui_lib::sync::{lock, read, write};
 
 use crate::context::{
     ChangeLogEntry, ChangeSetOutcome, ComponentInfo, Error, ExecutionContext, ExecutionContextFactory, ResourceChange,
-    ResourceChangeInfo, ResourceEntry, ResourceStat, ResourceVersion,
+    ResourceChangeInfo, ResourceEntry, ResourceStat, ResourceVersion, StorageStatus,
 };
+use crate::resource::source::{ByteSource, Draft};
+use crate::resource::walk::{WalkPage, WalkRequest};
 use crate::script::template::TemplateRenderer;
 
 /// Submit a `NativeComponent { name, register }` from a linked component crate.
@@ -135,7 +137,7 @@ pub fn tool_value(tool: Arc<dyn Tool>) -> Value {
 pub(crate) struct ToolHandle(pub(crate) Arc<dyn Tool>);
 
 /// A file [`ResourceProvider::open`] found: what it is, and its content to read a window at a time.
-pub type OpenedFile = Option<(ResourceStat, Arc<dyn crate::resource::source::ByteSource>)>;
+pub type OpenedFile = Option<(ResourceStat, Arc<dyn ByteSource>)>;
 
 /// Storage for a configured resource scheme. Mutating operations are opt-in.
 /// Providers must apply their own outbound/sim policy before external I/O.
@@ -170,14 +172,69 @@ pub trait ResourceProvider: Send + Sync + std::fmt::Debug {
             .map_err(|err| Error::new(format!("reading the content for {location}: {err}")))?;
         self.write_bytes(location, &bytes)
     }
+    /// Write what `source` has at `location`, with a note for the version it makes, read a window at a time unless the
+    /// storage has the content already ([`ByteSource::stored_blob`], [`ByteSource::draft`]). With `is_new` the caller found
+    /// nothing there, and a storage that keeps no versions refuses to write over what came since.
+    ///
+    /// [`ByteSource::stored_blob`]: crate::resource::source::ByteSource::stored_blob
+    /// [`ByteSource::draft`]: crate::resource::source::ByteSource::draft
+    fn write_source(
+        &self,
+        location: &str,
+        source: Arc<dyn ByteSource>,
+        _note: Option<&str>,
+        _is_new: bool,
+    ) -> Result<(), Error> {
+        let size = source.len();
+        self.write_from(
+            location,
+            &mut crate::resource::source::SourceReader::new(source),
+            Some(size),
+        )
+    }
+    /// Begin a file that arrives in parts, in its folder, where nobody sees it: false for a storage that keeps no such
+    /// drafts, whose parts the database keeps ([`crate::resource::upload`]). The caller names the draft, and takes it away
+    /// ([`Self::drop_draft`]) or has it placed ([`Self::write_source`]).
+    fn begin_draft(&self, _draft: &Draft) -> Result<bool, Error> {
+        Ok(false)
+    }
+    /// Have `write` put bytes into a draft from `offset`, which it reached before; they are safe there when this answers.
+    fn write_draft(
+        &self,
+        draft: &Draft,
+        _offset: u64,
+        _write: &mut dyn FnMut(&mut dyn std::io::Write) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        Err(Error::new(format!("no drafts are kept in {}", draft.folder)))
+    }
+    /// What a draft has, `None` when it is not there.
+    fn open_draft(&self, _draft: &Draft) -> Result<Option<Arc<dyn ByteSource>>, Error> {
+        Ok(None)
+    }
+    fn drop_draft(&self, _draft: &Draft) -> Result<(), Error> {
+        Ok(())
+    }
     fn make_directory(&self, location: &str) -> Result<(), Error> {
         Err(Error::new(format!("mkdir is not supported: {location}")))
     }
     fn delete(&self, location: &str) -> Result<bool, Error> {
         Err(Error::new(format!("deleting is not supported: {location}")))
     }
+    /// Delete a file, or a directory with everything under it, as a change set does; false when nothing is there.
+    fn delete_tree(&self, location: &str) -> Result<bool, Error> {
+        crate::context::delete_provider_tree(self, location)
+    }
     fn rename(&self, location: &str, _new_location: &str) -> Result<(), Error> {
         Err(Error::new(format!("renaming is not supported: {location}")))
+    }
+    /// Whether the storage of `location` is on this server and takes changes
+    /// ([`crate::context::ResourceFacade::storage_status`]); by default it is and does.
+    fn storage_status(&self, _location: &str) -> StorageStatus {
+        StorageStatus::default()
+    }
+    /// The `read_only` of [`Self::storage_status`] alone, from the conf without a look at the storage.
+    fn storage_read_only(&self, _location: &str) -> bool {
+        false
     }
     /// True when this storage keeps versions of the file at `location` (`ResourceReference.supportsVersion`). The
     /// version methods below answer nothing unless it does.
@@ -216,8 +273,7 @@ pub trait ResourceProvider: Send + Sync + std::fmt::Debug {
                 last_modified: None,
             };
             let tag = format!("sha256-{}", crate::resource::blob::blob_id(&bytes));
-            let source: Arc<dyn crate::resource::source::ByteSource> =
-                Arc::new(crate::resource::source::MemorySource::new(bytes).with_tag(tag));
+            let source: Arc<dyn ByteSource> = Arc::new(crate::resource::source::MemorySource::new(bytes).with_tag(tag));
             (stat, source)
         }))
     }
@@ -250,6 +306,15 @@ pub trait ResourceProvider: Send + Sync + std::fmt::Debug {
     fn last_change(&self, location: &str) -> Result<Option<ResourceChangeInfo>, Error> {
         crate::context::last_change_by_stat(self, location)
     }
+    /// What [`Self::list`] leaves out of a directory, each with why, at most `most`: none on a storage that lists all it has.
+    fn unlisted(&self, _location: &str, _most: usize) -> Result<Vec<(String, &'static str)>, Error> {
+        Ok(Vec::new())
+    }
+    /// A page of the files under a directory ([`crate::context::ResourceFacade::walk_changes`]): refused by a storage that
+    /// does not say how it is walked.
+    fn walk_changes(&self, location: &str, _request: &WalkRequest) -> Result<WalkPage, Error> {
+        Err(crate::context::not_walked(location))
+    }
     /// [`Self::last_change`] of each entry of a directory, by name.
     fn child_changes(&self, location: &str) -> Result<Vec<(String, ResourceChangeInfo)>, Error> {
         let mut found = Vec::new();
@@ -276,7 +341,11 @@ pub trait ResourceProvider: Send + Sync + std::fmt::Debug {
     /// The bytes of every file under a location (one file: its size), for a quota: an error when there are more files
     /// than `walk` counts, each counted as it is read.
     fn tree_size(&self, location: &str, walk: &mut moqui_lib::resource::SizeWalk) -> Result<u64, Error> {
-        crate::context::tree_size_by_walk(self, location, walk)
+        crate::context::tree_total_by_walk(self, location, walk, |stat| stat.size)
+    }
+    /// How many files are under a location (1 for a file), counted as [`Self::tree_size`] does.
+    fn tree_file_count(&self, location: &str, walk: &mut moqui_lib::resource::SizeWalk) -> Result<u64, Error> {
+        crate::context::tree_total_by_walk(self, location, walk, |_| 1)
     }
     /// Write a file as it was in `version_name` back as its newest version, with a note; the new version's name. `git`
     /// puts back a directory with everything under it too, in one commit.
@@ -350,6 +419,11 @@ impl NativeRegistry {
         crate::service::http_fixtures::register(&mut registry)?;
         crate::notify::capture::register(&mut registry)?;
         crate::resource::malware::stand_in::register(&mut registry)?;
+        // disk:// locations, which the conf's resource-reference installs on each factory
+        registry.resource(
+            crate::resource::disk::DISK_RESOURCE_CLASS,
+            crate::resource::disk::construct,
+        )?;
         for extension in crate::extension::linked() {
             (extension.register_native)(&mut registry)?;
         }

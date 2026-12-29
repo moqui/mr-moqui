@@ -99,6 +99,12 @@ fn a_request_in_process_reaches_the_router_with_the_host_s_headers() {
         .unwrap();
     assert_eq!(answer.copy_to(&mut streamed).unwrap(), 8);
     assert_eq!(streamed, b"the page");
+    let answer = local
+        .request("GET", "/page", &headers(&[("Host", "h")]), Vec::new())
+        .unwrap();
+    let mut some = [0; 3];
+    std::io::Read::read_exact(&mut answer.into_reader(), &mut some).unwrap();
+    assert_eq!(&some, b"the");
     assert_eq!(local.request("GET", "/none", &[], Vec::new()).unwrap().status, 404);
 
     // once the listeners stop, nothing is served

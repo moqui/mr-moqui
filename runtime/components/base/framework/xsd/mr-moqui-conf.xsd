@@ -1708,6 +1708,20 @@ along with this software (see the LICENSE.md file). If not, see
                         <xs:attribute name="personal-drive-max-files" type="xs:string" default=""><xs:annotation><xs:documentation>The most files a user's own drive may hold, also when its own quotaFiles is higher or empty. A whole number; with any other text nothing more is taken. Empty: no limit but the drive's.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
+                <xs:element minOccurs="0" maxOccurs="1" name="upload-parts">
+                    <xs:annotation><xs:documentation>Files that arrive in parts and go on after an interruption, as a page's uploads
+                        do (docs/data/Uploads.md). Read at each upload. No Java counterpart.</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="max-bytes" type="non-neg-int-expandable" default="53687091200"><xs:annotation><xs:documentation>The largest file, in bytes (50 GB). A drive's quota and the malware scan's max-bytes hold it lower.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="part-bytes" type="non-neg-int-expandable" default="8388608"><xs:annotation><xs:documentation>The most bytes of one part, which is one request: the desktop and mobile apps send at most 25 MB in one.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="min-part-bytes" type="non-neg-int-expandable" default="262144"><xs:annotation><xs:documentation>The fewest bytes of a part that is not the last.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-open" type="non-neg-int-expandable" default="50"><xs:annotation><xs:documentation>The unfinished uploads a user may have.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-open-bytes" type="non-neg-int-expandable" default="107374182400"><xs:annotation><xs:documentation>The sizes of a user's unfinished uploads together, in bytes (100 GB).</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="expire-hours" type="non-neg-int-expandable" default="72"><xs:annotation><xs:documentation>The hours an upload is kept after its last part; then clean#Uploads removes it with its parts.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="group-files" type="non-neg-int-expandable" default="5000"><xs:annotation><xs:documentation>The most files sent together that are one commit on a drive kept in git; more are several.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="group-wait-minutes" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>The minutes after the last part of files sent together until clean#Uploads commits those that are whole, without one that is paused or was interrupted.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
+                </xs:element>
                 <xs:element minOccurs="0" maxOccurs="1" name="parsers">
                     <xs:annotation><xs:documentation>Where a file that someone else wrote is read (docs/security/Attack-Surface-Files.md).
                         Read at each file. No Java counterpart.</xs:documentation></xs:annotation>
@@ -1715,6 +1729,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <xs:attribute name="apart" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>true reads an Office file, a workbook, mail, an archive, a SQLite file or a picture in a process of its own, started for that file and ended with it, held to a time and 1.5 GB of memory and on Linux to no file of the server and no connection. false reads it in the server's process. A mobile app can start no process and always does the latter.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="disk-root"/>
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="object-store"/>
             </xs:sequence>
             <xs:attribute name="xml-actions-template-location" type="xs:string"/>
@@ -1795,6 +1810,19 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
         </xs:complexType>
     </xs:element>
+    <xs:element name="disk-root">
+        <xs:annotation><xs:documentation>A folder of the server whose files are disk://[name]/[path] locations, for a drive
+            on it (docs/data/Revision-Management.md, Folders of the server). None ships. The database and every message
+            have the name alone, so each server may have the folder elsewhere; on one that has none its files are "not
+            available here". Nothing outside the folder is reached, and no symbolic link in it is followed. No Java
+            counterpart.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="name" type="xs:string" use="required"><xs:annotation><xs:documentation>The name in a location, up to 63 letters, digits, '-' and '_'. Drives keep it: one renamed here is another storage to them.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="path" type="xs:string" default=""><xs:annotation><xs:documentation>The absolute path of the folder on this server, which the server's own user can read. Empty: no such storage here.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="read-only" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>false lets files be written, moved and deleted there, by those a drive on it lets. With any other value every change is refused.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+
     <xs:element name="object-store">
         <xs:annotation><xs:documentation>A named server-side object storage profile used by
             org.moqui.storage.ObjectStoreServices: a local directory (file:///path) or an S3 / S3-compatible bucket
@@ -2854,7 +2882,51 @@ along with this software (see the LICENSE.md file). If not, see
             GPL-3.0 program that links FFmpeg) through org.moqui.media.MediaServices. Read on each job. Without the media
             build feature (Lite), without a helper, or with enabled false, the services answer notAvailable.</xs:documentation></xs:annotation>
         <xs:complexType>
-            <xs:sequence><xs:element minOccurs="0" maxOccurs="unbounded" ref="preset"/></xs:sequence>
+            <xs:sequence>
+                <xs:element minOccurs="0" maxOccurs="1" name="derived-pictures">
+                    <xs:annotation><xs:documentation>The store of the pictures that a page of photos, videos or covers shows
+                        (MediaServices.get#DerivedPicture; docs/interfaces/Media-Helper.md, Derived pictures). Read at each picture;
+                        needs no helper.</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="location" type="xs:string" default="runtime://tmp/derived-picture"><xs:annotation><xs:documentation>A
+                            folder of this server's disk, or one that several servers mount. It can be deleted at any time and
+                            needs no backup.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-mb" type="non-neg-int-expandable" default="5120"><xs:annotation><xs:documentation>The
+                            most it takes, at least 256; past it the pictures not used for longest are removed. Empty or 0 is the
+                            default.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
+                </xs:element>
+                <xs:element minOccurs="0" maxOccurs="1" name="plain-copies">
+                    <xs:annotation><xs:documentation>The store of the copies of videos and sound without their metadata
+                        (MediaServices.copy#MediaWithoutMetadata; docs/interfaces/Media-Helper.md, A copy without metadata). Read at
+                        each copy; made by the media helper.</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="location" type="xs:string" default="runtime://tmp/media-plain"><xs:annotation><xs:documentation>A
+                            folder of this server's disk, or one that several servers mount. It can be deleted at any time and
+                            needs no backup.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-mb" type="non-neg-int-expandable" default="20480"><xs:annotation><xs:documentation>The
+                            most they take together; past it those not played for longest are removed. No copy is made of a larger
+                            file, or of any with 0.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
+                </xs:element>
+                <xs:element minOccurs="0" maxOccurs="1" name="books">
+                    <xs:annotation><xs:documentation>What an e-book (EPUB) may be for a reader (MediaServices.read#BookPackage,
+                        get#BookMember and search#Book; docs/interfaces/Books.md). Read at each call; an empty value or 0 is the
+                        default. Apart from resource-facade/document-reader, which reads a book's text for search and Assist.</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="max-bytes" type="non-neg-int-expandable" default="2147483648"><xs:annotation><xs:documentation>The largest file, in bytes. It is read by range, never whole.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-members" type="non-neg-int-expandable" default="20000"><xs:annotation><xs:documentation>The most files in a book.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-text-bytes" type="non-neg-int-expandable" default="16777216"><xs:annotation><xs:documentation>The largest page, style sheet or list of the package, unpacked.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-file-bytes" type="non-neg-int-expandable" default="67108864"><xs:annotation><xs:documentation>The largest picture or font, unpacked.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-ratio" type="non-neg-int-expandable" default="200"><xs:annotation><xs:documentation>How many times its packed size a member of over 1 MB may unpack to.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-search-bytes" type="non-neg-int-expandable" default="67108864"><xs:annotation><xs:documentation>What one call of the search unpacks; it answers where the next goes on.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="timeout-seconds" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>The longest that a call reads, at most 300.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-concurrent" type="non-neg-int-expandable" default="4"><xs:annotation><xs:documentation>The calls at work at a time on this server.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-per-user" type="non-neg-int-expandable" default="2"><xs:annotation><xs:documentation>Those of one user. A few more wait up to ten seconds.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
+                </xs:element>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="preset"/>
+            </xs:sequence>
             <xs:attribute name="enabled" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Whether
                 the helpers start; on with no helper found, a readiness check under Needs attention says so.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="helper-command" type="xs:string" default="moqui-gpl-helper"><xs:annotation><xs:documentation>The
@@ -2876,7 +2948,8 @@ along with this software (see the LICENSE.md file). If not, see
                 helper's memory limit: set on itself where the system enforces one (Linux), else watched by the server
                 (macOS), which ends a helper past it.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-input-mb" type="non-neg-int-expandable" default="4096"><xs:annotation><xs:documentation>The
-                most a source may be.</xs:documentation></xs:annotation></xs:attribute>
+                most of a source that is copied for a job (a call recording's files, and any source for a helper older than
+                the server); a source its helper reads in parts may be of any size.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="hwaccel" type="xs:string" default="none"><xs:annotation><xs:documentation>The hardware video
                 the helper may use: none, auto (vaapi, cuda, videotoolbox) or a comma list of them.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="web-format" type="xs:string" default="webm"><xs:annotation><xs:documentation>web-video and

@@ -58,6 +58,9 @@ pub(crate) struct FileChange {
     pub kind: ChangeKind,
     pub old: Option<(EntryMode, ObjectId)>,
     pub new: Option<(EntryMode, ObjectId)>,
+    /// Every name in `path` is what git has. A name that is not UTF-8 is made one by the replacement character, which is then
+    /// the path of no file, or of another.
+    pub is_exact: bool,
 }
 
 /// The line diff of one changed file, or why there is none.
@@ -152,6 +155,7 @@ struct Pending {
     old: Option<ObjectId>,
     new: Option<ObjectId>,
     depth: usize,
+    is_exact: bool,
 }
 
 /// The one walk of two trees, which every comparison and the path index go through: it reads only the directories that
@@ -176,6 +180,7 @@ impl TreeWalk {
             old: old.copied(),
             new: new.copied(),
             depth: 0,
+            is_exact: true,
         };
         Self {
             limits,
@@ -217,6 +222,7 @@ impl TreeWalk {
                 continue;
             }
             let path = join(&at.path, name);
+            let is_exact = at.is_exact && std::str::from_utf8(name).is_ok();
             self.path_bytes += path.len();
             if self.path_bytes > self.limits.path_bytes {
                 self.full = true;
@@ -234,6 +240,7 @@ impl TreeWalk {
                         old: tree_before,
                         new: tree_after,
                         depth: at.depth + 1,
+                        is_exact,
                     });
                 }
             }
@@ -246,7 +253,13 @@ impl TreeWalk {
                 self.full = true;
                 break;
             }
-            self.changes.files.push(FileChange { path, kind, old, new });
+            self.changes.files.push(FileChange {
+                path,
+                kind,
+                old,
+                new,
+                is_exact,
+            });
         }
         // the first by name next, so a comparison cut short has the first directories
         self.pending[first_below..].reverse();
@@ -308,6 +321,7 @@ pub(crate) fn path_change(
         kind,
         old,
         new,
+        is_exact: true,
     }))
 }
 

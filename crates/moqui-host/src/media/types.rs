@@ -260,6 +260,8 @@ pub struct PoolStatusView {
     pub missing: Vec<String>,
     /// It puts a transcode's `tags` into the output.
     pub tags: bool,
+    /// It copies a film or a sound without its metadata; one that is older does not.
+    pub strips: bool,
     pub workers: usize,
     pub ready_workers: usize,
     pub running: usize,

@@ -18,6 +18,7 @@ Entities, data files, search, resources and content.
 | Guide | What it covers |
 |---|---|
 | [Revision-Management.md](data/Revision-Management.md) | Versions of `dbresource://` files and `git://` locations behind the resource API |
+| [Uploads.md](data/Uploads.md) | Files a user sends in parts, which go on after an interruption: the services, a target of your own, where the parts are, the limits |
 | [Vector-Search.md](data/Vector-Search.md) | Finding by meaning on Postgres with `pgvector`: the extension in the embedded Postgres, embeddings of search documents, the `vector` entity field, its fill job and the `nearest` find |
 | [Custom-Fields.md](data/Custom-Fields.md) | The `json` entity field and `custom-fields="true"`: named values in one column, finds of one key, updates that merge, the audit log and the indexes |
 | [Barcodes.md](data/Barcodes.md) | `ec.resource` barcode SVGs and the GS1 check digit and element string helpers |
@@ -71,6 +72,7 @@ What other systems, devices and clients reach, and what Moqui calls.
 | [Chat-Mesh.md](interfaces/Chat-Mesh.md) | Mesh radios in Chat (not yet checked with a radio): a MeshCore radio as a bridge, channels mapped to rooms, a person's radio linked with a code and the line it sends (rooms, follow, `!` commands), fitting, delivery and its schedule, strangers |
 | [Mesh-Helper.md](interfaces/Mesh-Helper.md) | The JSON lines between mr-moqui and a helper process that drives a radio (the first, a radio running Meshtastic through moqui-gpl-helper): framing, versions, commands, events, errors, the GPL boundary |
 | [Media-Helper.md](interfaces/Media-Helper.md) | The JSON lines between mr-moqui and the media helper (FFmpeg in moqui-gpl-helper; the server's side not yet built): jobs and their directories, presets, probe, thumbnail, transcode, compose, waveform, pcm, progress, errors, the supervisor both helpers share |
+| [Books.md](interfaces/Books.md) | Reading an EPUB: its package, one clean member at a time and the search in it, the `book:` addresses, what is refused and how positions (EPUB CFI) stay, what a reader's page does, the limits |
 | [Ml-Helper.md](interfaces/Ml-Helper.md) | The frames between the server and the built-in machine learning engine's helper process (moqui-ml-helper): framing, the hello and its version, configure, sessions and their calls, cancels, samples as raw payloads, errors, the server's supervision, restarts and idle exit |
 | [GroupMe.md](interfaces/GroupMe.md) | A person's GroupMe account in Chat (not yet tested with GroupMe): connecting it in Settings or by an administrator, which groups, the push channel and its catch-up, likes, `@all`, pictures, the limits |
 | [iMessage.md](interfaces/iMessage.md) | A person's iMessage in Chat through BlueBubbles Server on their Mac (not yet tested with a Mac): connecting it in Settings or by an administrator, the webhook and its catch-up, tapbacks, edits, unsend, the Mac's health, the limits |

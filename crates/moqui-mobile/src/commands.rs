@@ -1075,11 +1075,39 @@ pub(crate) fn media_session(
     let state = crate::media::state(&info.unwrap_or_default());
     let json = serde_json::to_string(&state).map_err(|err| err.to_string())?;
     #[cfg(target_os = "android")]
-    return crate::android::media_session(action, &json);
+    crate::android::media_session(action, &json)?;
     #[cfg(not(target_os = "android"))]
-    {
-        log::debug!("Media {action}: {json} (no media notification here)");
-        Ok(())
+    log::debug!("Media {action}: {json} (no media notification here)");
+    static ASKED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    let path = crate::media::artwork_to_ask(&mut moqui_lib::sync::lock(&ASKED), action, &state);
+    if let Some(path) = path {
+        let app = webview.app_handle().clone();
+        let account = moqui_client_tauri::state(&app)?.account_of(crate::host::MAIN);
+        let Some((account, key)) = account else {
+            return Err("No account is signed in".to_string());
+        };
+        moqui_client_tauri::scheme::run(Box::new(move || show_artwork(&app, &account, key.as_deref(), &path)));
+    }
+    Ok(())
+}
+
+/// The picture at `path` of `account`'s server, for the media notification that is shown already: not once the page went on to
+/// another account, whose media may have the same path.
+fn show_artwork(app: &AppHandle, account: &moqui_client::account::Account, key: Option<&str>, path: &str) {
+    let fetched = moqui_client_tauri::state(app).and_then(|state| {
+        let wait = crate::media::ARTWORK_WAIT;
+        let bytes = crate::media::fetch_artwork(state.core.proxy(), &account.server, key, path, wait)?;
+        let page = state.account_of(crate::host::MAIN);
+        if page.is_none_or(|(now, _)| now.id != account.id) {
+            return Err("the page's account changed".to_string());
+        }
+        Ok(bytes)
+    });
+    #[cfg(target_os = "android")]
+    let fetched = fetched.and_then(|bytes| crate::android::media_artwork(path, &bytes));
+    // without the path, which names what plays, in the phone's log
+    if let Err(err) = fetched {
+        log::info!("Media: no artwork: {err}");
     }
 }
 

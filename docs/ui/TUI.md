@@ -52,6 +52,9 @@ refused login, and the session still closes without a login within 2 minutes ("O
 is needed, so the dialog stays the login.
 `GET /Login?renderMode=tui` (and `--snapshot /Login`) shows the same form while no account exists.
 
+A screen that the user may not open says "You do not have this page", here, over SSH and with `--server`; the log has the user, the
+artifact and the action. `agent-apps` answers a program with that reason itself.
+
 ## A running server (`--server`)
 
 `moqui tui --server <url>` is the same client for a server that is already running, here or elsewhere. It boots no

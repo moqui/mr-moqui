@@ -847,6 +847,22 @@ pub(crate) fn media_session(action: &str, json: &str) -> Result<(), String> {
     })
 }
 
+/// The picture at `path` of the account's server for what plays (`MediaPlayback.artwork`).
+pub(crate) fn media_artwork(path: &str, bytes: &[u8]) -> Result<(), String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.MediaPlayback"))?;
+        let path = env.new_string(path)?;
+        let bytes = env.byte_array_from_slice(bytes)?;
+        env.call_static_method(
+            &class,
+            jni_str!("artwork"),
+            jni_sig!("(Ljava/lang/String;[B)V"),
+            &[JValue::Object(&path), JValue::Object(&bytes)],
+        )?;
+        Ok(())
+    })
+}
+
 /// Open the sign-in screen of a known site (SiteSignIn.kt), which says that `server` gets the session; it answers by
 /// `Native.siteSignInDone`.
 pub(crate) fn site_sign_in(site: &str, server: &str) -> Result<(), String> {

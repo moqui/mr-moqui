@@ -18,8 +18,8 @@
 //! scheme answers the window 204, which leaves its page as it is, and the host asks where to save with the save dialog,
 //! streams the body to a `.part` file beside it, renames it when done, and says so in a notification.
 //!
-//! A page's own fetch of a file (one it saves as a blob) is answered whole as before; so is a small file a page links
-//! to without an attachment disposition.
+//! A page's own fetch of a file (one it saves as a blob) is answered whole up to a limit (`moqui_client::ranges`); so is a small file a page
+//! links to without an attachment disposition, and one behind a link with `download`. An attachment over that limit is saved here whoever asked for it.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -27,28 +27,50 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_notification::NotificationExt;
 
-/// A document answer with no attachment disposition is saved by the host past this size (`Content-Length`).
+/// A document answer with no attachment disposition, of a type that the window does not show, is saved by the host past this
+/// size (`Content-Length`).
 pub(crate) const STREAM_OVER: u64 = 16 * 1024 * 1024;
 
-/// The name to save an answer as when the host saves it: a window's (or frame's) request whose answer is an
-/// attachment, or larger than [`STREAM_OVER`] and not a page. `None` for an answer the window takes itself.
-pub(crate) fn saved_by_host(document: bool, status: u16, headers: &[(String, String)], path: &str) -> Option<String> {
-    if !document || status != 200 {
+/// The name to save an answer of `length` as when the host saves it: a window's (or frame's) request whose answer is an
+/// attachment, or a file larger than the window takes: [`STREAM_OVER`], or [`moqui_client::ranges::WHOLE_MOST`] of one that it
+/// shows ([`is_shown`], as Files' preview of a PDF); never a page. And any request whose answer is an attachment that a page is not given whole
+/// ([`moqui_client::ranges::WHOLE_MOST`]). `None` for an answer the window takes itself.
+pub(crate) fn saved_by_host(
+    document: bool,
+    status: u16,
+    headers: &[(String, String)],
+    length: Option<u64>,
+    path: &str,
+) -> Option<String> {
+    if status != 200 || !(document || length.is_some_and(|length| length > moqui_client::ranges::WHOLE_MOST)) {
         return None;
     }
     let header = |name: &str| moqui_client::proxy::header(headers, name);
     if let Some(name) = header("content-disposition").and_then(moqui_client::proxy::attachment_name) {
         return Some(name);
     }
-    let length = header("content-length").and_then(|text| text.trim().parse::<u64>().ok())?;
-    let page = header("content-type").is_some_and(|kind| kind.to_ascii_lowercase().starts_with("text/html"));
-    if length <= STREAM_OVER || page {
+    let kind = header("content-type").unwrap_or("").to_ascii_lowercase();
+    let most = if is_shown(&kind) {
+        moqui_client::ranges::WHOLE_MOST
+    } else {
+        STREAM_OVER
+    };
+    if !document || kind.starts_with("text/html") || length.is_none_or(|length| length <= most) {
         return None;
     }
     let bare = path.split_once('?').map_or(path, |(bare, _)| bare);
     let last = bare.rsplit('/').next().unwrap_or("");
     let last = last.replace('"', "");
     moqui_client::proxy::attachment_name(&format!("attachment; filename=\"{last}\""))
+}
+
+/// Whether the window shows a file of the type itself, in a page's frame too.
+fn is_shown(kind: &str) -> bool {
+    let kind = kind.split(';').next().unwrap_or("").trim();
+    matches!(kind, "application/pdf" | "application/json" | "application/xml")
+        || ["image/", "video/", "audio/", "text/"]
+            .iter()
+            .any(|family| kind.starts_with(family))
 }
 
 /// The file a download is written to until it is whole: `<name>.part` beside it.

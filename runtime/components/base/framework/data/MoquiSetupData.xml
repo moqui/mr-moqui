@@ -259,6 +259,17 @@ along with this software (see the LICENSE.md file). If not, see
             serviceName="org.moqui.edge.ClientSyncServices.clean#ClientRequests" cronExpression="0 20 4 * * ?" paused="N"/>
     <moqui.service.job.ServiceJob jobName="clean_ClientUploads_hourly" description="Remove chunked uploads left unfinished or not taken"
             serviceName="org.moqui.edge.ClientSyncServices.clean#ClientUploads" cronExpression="0 23 * * * ?" paused="N"/>
+    <!-- The parts of a file and its end (UploadServices), which the webroot's transitions call for any signed-in user: each finds
+         the caller's own uploads alone, and FileServices asks the right to write in the caller's name, with what they are inherited.
+         start#Upload is not here: the screen or service that calls it says where a file goes. -->
+    <moqui.security.ArtifactGroup artifactGroupId="UploadPartServices" description="The parts of a user's own uploads"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="UploadPartServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
+            artifactName="org\.moqui\.resource\.UploadServices\.(send#UploadPart|get#Upload|list#Uploads|finish#Upload|finish#UploadGroup|cancel#Upload)"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="UploadPartServicesALL" userGroupId="ALL_USERS" artifactGroupId="UploadPartServices"
+            authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
+    <!-- files sent in parts (UploadServices) past resource-facade/upload-parts@expire-hours -->
+    <moqui.service.job.ServiceJob jobName="clean_Uploads_hourly" description="Remove uploads left unfinished"
+            serviceName="org.moqui.resource.UploadServices.clean#Uploads" cronExpression="0 33 * * * ?" paused="N"/>
 
     <!-- Render ScheduledScreens -->
     <moqui.service.job.ServiceJob jobName="render_ScheduledScreens_frequent" description="Render Scheduled Screens"

@@ -6,6 +6,7 @@ const setting = name => {
     const text = String(ec.factory.getConfValue("resource-facade/uploads@" + name) || "").trim()
     return !text ? null : /^[1-9][0-9]{0,14}$/.test(text) ? Number(text) : 0
 }
+const {bytesText} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const least = (own, most) => (own == null ? most : most == null ? Number(own) : Math.min(Number(own), most))
 
 /** The limits of a drive's row, null for none. */
@@ -29,7 +30,7 @@ function known(drive, read) {
 
 /**
  * The error for `moreBytes` and `moreFiles` more that do not fit `drive` (get#DriveAccess's): `text` with its name and the
- * limit passed, or that what it uses is not known; null when they fit. What takes no more room than was used is never refused.
+ * limit passed, sizes as people read them, or that what it uses is not known; null when they fit. What takes no more room than was used is never refused.
  * `used` keeps what the drive uses between the calls of one piece of work, which counts it once.
  */
 function refusal(drive, moreBytes, moreFiles, text, used = {}) {
@@ -40,7 +41,10 @@ function refusal(drive, moreBytes, moreFiles, text, used = {}) {
         const name = `personal-drive-max-${unit}`
         if (drive.driveKindEnumId === "RdkPersonal" && setting(name) === 0)
             ec.logger.error(`resource-facade/uploads@${name} is not a whole number, so users' own drives take nothing more`)
-        return ec.l10n.localize(text) + ` ${drive.driveName} (${most} ${unit}; ${used[unit]} used, ${more} more)`
+        const words = unit === "bytes" ? "(${most}; ${used} used, ${more} more)" : "(${most} files; ${used} used, ${more} more)"
+        const shown = value => (unit === "bytes" ? bytesText(value) : String(value))
+        const numbers = {most: shown(most), used: shown(used[unit]), more: shown(more)}
+        return `${ec.l10n.localize(text)} ${drive.driveName} ${ec.resource.expand(words, "", numbers)}`
     }
     if (drive.quotaBytes != null && moreBytes > 0) {
         // with the call recordings of a personal drive's owner, which count toward its quota

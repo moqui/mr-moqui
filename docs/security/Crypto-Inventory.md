@@ -44,6 +44,7 @@ crypto_inventory`, write what the new row is for, and add a new key or algorithm
 | `crates/moqui-core/src/service/chat_bridge_web.rs` | mac, hash, random | The addresses a network fetches a message's files at (HMAC-SHA256) |
 | `crates/moqui-core/src/service/chat_keys.rs` | mac, hash | The key a browser's chat store is sealed under (HMAC-SHA256 of the user and device) |
 | `crates/moqui-core/src/service/chat_push.rs` | mac, hash, random | The collapse key of a chat push (HMAC-SHA256) |
+| `crates/moqui-core/src/service/derived/store.rs` | mac, hash | The names of kept pictures and read books in their store, which nobody can work out from the file (HMAC-SHA256, 160 bits kept) |
 | `crates/moqui-core/src/service/mesh_admin.rs` | mac, hash, random | Confirms an administrator's command over a mesh (HMAC-SHA256) |
 | `crates/moqui-core/src/service/queued_authz.rs` | mac, hash | The MAC of a queued service call's grant |
 | `crates/moqui-core/src/service/system_sync/message.rs` | mac, hash | The HMAC of messages between systems, made and checked |
@@ -187,6 +188,8 @@ tokens, nonces), by directory.
 - `crates/moqui-core/src/seal/methods`: `kms.rs` hash
 - `crates/moqui-core/src/search/postgres`: `mod.rs` random
 - `crates/moqui-core/src/service`: `chat_bridge.rs` hash; `chat_bridge_relay.rs` hash; `chat_link.rs` hash; `images.rs` random; `object_store.rs` hash, random; `replay_store.rs` hash; `semaphore.rs` hash; `sip_credential.rs` hash, random; `speech.rs` hash; `sso_app.rs` hash; `user_keys.rs` hash, random; `web_push.rs` hash
+- `crates/moqui-core/src/service/book`: `package.rs` hash
+- `crates/moqui-core/src/service/derived`: `pictures.rs` hash
 - `crates/moqui-core/src/telemetry`: `ingest.rs` hash; `maintenance.rs` hash; `mod.rs` hash, random; `volume.rs` random
 - `crates/moqui-core/src/user`: `factor.rs` random; `login.rs` random; `screen.rs` hash; `totp.rs` hash
 - `crates/moqui-core/src/user/filter`: `maps.rs` hash
@@ -270,7 +273,7 @@ tokens, nonces), by directory.
 - `runtime/components/base/framework/service/org/moqui/impl`: `AccountNotice.js` hash
 - `runtime/components/base/framework/service/org/moqui/llm`: `ModelGateway.js` hash
 - `runtime/components/base/framework/service/org/moqui/maps`: `LocationShares.js` hash, random; `MapGeocoders.js` hash; `MapOgc.js` hash; `MapOverlays.js` hash; `MapPackages.js` hash, random; `MapProviders.js` hash; `MapSources.js` hash
-- `runtime/components/base/framework/service/org/moqui/resource`: `DocumentSources.js` random; `WikiImport.js` random; `WikiServices.xml` hash
+- `runtime/components/base/framework/service/org/moqui/resource`: `DocumentSources.js` random; `Uploads.js` random; `WikiImport.js` random; `WikiServices.xml` hash
 - `runtime/components/base/framework/service/org/moqui/ui`: `UnitPolicy.js` hash
 - `runtime/components/base/framework/template/screen`: `ScreenTui.js` random
 - `runtime/components/base/tools/screen/Maps`: `Browse.qvue` hash
