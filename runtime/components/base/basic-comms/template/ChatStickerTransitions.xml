@@ -79,8 +79,9 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="liveLocation" method="get" read-only="true">
         <actions><script><![CDATA[
+            // a transaction of its own, as a refusal is an answer here and not a failed request
             const out = ec.service.sync().name('org.moqui.chat.ChatLocationServices.get#LiveLocation').parameters({chatRoomId: chatRoomId || '',
-                eventSeq: eventSeq ? Number(eventSeq) : null}).call() || {}
+                eventSeq: eventSeq ? Number(eventSeq) : null}).requireNewTransaction(true).call() || {}
             if (ec.message.hasError()) { ec.message.clearErrors(); ec.web.sendJsonResponse({state: null, reasonCode: out.reasonCode || 'notFound'}) }
             else ec.web.sendJsonResponse({state: out.state, owner: !!out.owner, share: out.share || null, latest: out.latest || null})
         ]]></script></actions>
