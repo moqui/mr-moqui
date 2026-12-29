@@ -7,7 +7,7 @@ protects a value is what the table says.
 | Class | What is in it |
 | --- | --- |
 | **Secret** | Keys, passwords and tokens: [the secret inventory](Attack-Surface-Data.md#secret-inventory), [the encrypted fields](Attack-Surface-Data.md#encrypted-fields) but for `PartyIdentification.idValue`, password hashes, vault items |
-| **Restricted** | Data that does harm to a person when it is read: government and tax identification numbers, the content of mail, chat, calls, recordings and voicemail, live locations, and a conversation with an agent that its user made [private](../ai/Assist.md#private-conversations) |
+| **Restricted** | Data that does harm to a person when it is read: government and tax identification numbers, the content of mail, chat, calls, recordings and voicemail, live locations, a conversation with an agent that its user made [private](../ai/Assist.md#private-conversations), and the [questions of people from outside](../ai/Outside-Answers.md) |
 | **Confidential** | Data of people and of the business: accounts with their names and addresses, visits, who was in a call with whom and when, and that one goes on in a room with how many in it, files in drives, the other conversations with agents, the findings and reports of a [self audit](../ai/Self-Audit.md) (its report of security problems among them), logs and audit rows |
 | **Internal** | How the system is set up: authorization rows, jobs, screens' settings, conf values that are not secrets |
 | **Public** | What a page or a file open to anyone shows |
@@ -55,6 +55,7 @@ owns them, and lie on the disk, which the deployer encrypts ([Key policy](Key-Po
 | `CallTranscript.text` | What was said on a call or in a voicemail | Searched; removed by its own period |
 | `LocationLatest.latitude`, `LocationLatest.longitude`, `LocationXmppLatest.latitude`, `LocationXmppLatest.longitude`, `LocationTrailPoint.latitude`, `LocationTrailPoint.longitude` | Where a person is | Compared by distance; removed when the share ends |
 | `AgentInput.messageText`, `AgentConversation.summary`, `AgentConversation.compactionSummary`, `AgentRun.resultJson`, `AgentDelegatedTask.resultSummary`, `AgentToolCall.argumentsJson`, `AgentToolCall.resultSummary`, `AgentApproval.argumentsJson`, `AgentApproval.resultJson`, `AgentSelfAudit.summary` | Conversations with an agent | Searched and read whole for each turn; removed by their own periods |
+| `AgentOutsideQuestion.question`, `AgentOutsideQuestion.answer` | What a person from outside asked, and the answer | Read whole by staff; removed after 13 days |
 | `SystemMessage.messageText` | A message to or from another system, whatever it carries | Read by its processors and by who mends a failed one; a secret in one is the sender's to leave out |
 | `ServiceJobRun.parameters`, `ServiceJobRun.results`, `OperationReceipt.resultJson` | What a job or an operation was given and answered | Shown to operators; a secret is given by a private file or a stored setting |
 
@@ -100,6 +101,7 @@ deployer who has a period to keep to turns it on in System › Operations › Jo
 | | Recordings; captions and transcripts | `calls/recording@retention-days`; `calls/captions@retention-days` |
 | | Live locations | When the share ends |
 | | Private conversations with an agent | `llm-facade/retention@private-days` |
+| | Questions of people from outside | `clean_AgentData_daily`, 13 days after they were asked, which is no setting |
 | | Mail, voicemail | `purge_OldContent_daily` `mailDays` and `voicemailDays`, off; until then whoever has the mailbox deletes |
 | **Confidential** | Conversations with agents, self audits | `llm-facade/retention`, `llm-facade/self-audit@days` |
 | | Telemetry, with addresses and user ids | The `retention-days` settings of `telemetry` |

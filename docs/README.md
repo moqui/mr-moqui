@@ -84,6 +84,7 @@ What other systems, devices and clients reach, and what Moqui calls.
 | [Assist.md](ai/Assist.md) | The Assist drawer and its server: the agent runtime, tools, approvals, skills and canvases |
 | [Self-Audit.md](ai/Self-Audit.md) | Self audits: the system reviewed from what people ask Assist, its findings and the reports for the project |
 | [Guarded-Accounts.md](ai/Guarded-Accounts.md) | Accounts no model works for or listens around (`GUARDED_ACCOUNT`), and the embeddings of a server that has one |
+| [Outside-Answers.md](ai/Outside-Answers.md) | Questions of people from outside, answered by a model from published articles: switching it on, where the model may be, the limits |
 | [Constitution.md](ai/Constitution.md) | The Constitution: shared guidance for people and agent runs, its sources, editing, prompt section and references |
 | [A2A.md](ai/A2A.md) | The agent-to-agent server and client (A2A 1.0) |
 | [MCP.md](ai/MCP.md) | The MCP tool server for AI agents and coding assistants, and the MCP client |
