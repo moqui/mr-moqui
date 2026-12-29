@@ -52,6 +52,7 @@ Gate 3 Chromium smoke (`crates/moqui-host/tests/gate3_browser.rs`), an acceptanc
 | `ul` | `data-sortable-tree="inputId"` | form-list column picker with SortableJS; the hierarchy goes to the input as JSON |
 | any | `data-btn`, `data-size`, `data-type`, `data-align`, `data-wide`, `data-submit` | style only |
 | `meta[name=moquiSessionToken]` | | the CSRF token, sent as the `X-CSRF-Token` header and `moquiSessionToken` parameter on every request |
+| `meta[name=moqui-outside]` | `data-host`, `data-opens` | for a [guarded account](../../../../../../../docs/ai/Guarded-Accounts.md#links-to-other-sites) alone: a link to a site other than this one and `data-host` is asked about in its `content`, with the whole address, and opened, or without `data-opens` `true` the address is given as text |
 | `meta[name=moqui-notify]` | | the path of the notification WebSocket. Nothing connects when it is absent |
 
 `window.moqui` has `bind(element)` (call it after you insert html), `notify(text, type)`, `load(element, url)`,

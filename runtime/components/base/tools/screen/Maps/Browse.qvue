@@ -1453,12 +1453,11 @@ module.exports = {
             const desktop = window.moquiDesktop;
             if (this.phoneApp) {
                 // the phone's maps app; OpenStreetMap only as its fallback and only while outside requests are on
-                Promise.resolve(desktop.openExternal(this.geoUri(share))).catch(() => { if (this.outsideAllowed) window.open(this.osmUrl(share), '_blank', 'noopener'); });
+                Promise.resolve(desktop.openExternal(this.geoUri(share))).catch(() => { if (this.outsideAllowed) moqui.askOutside(this.osmUrl(share), () => window.open(this.osmUrl(share), '_blank', 'noopener')); });
                 return;
             }
             if (!this.directionsShown) return;
-            if (desktop && typeof desktop.openExternal === 'function') { Promise.resolve(desktop.openExternal(this.osmUrl(share))).catch(() => {}); return; }
-            window.open(this.osmUrl(share), '_blank', 'noopener');
+            moqui.openLink(this.osmUrl(share));
         },
         loadShareTargets() {
             if (this.shareTargets.loaded) return Promise.resolve();

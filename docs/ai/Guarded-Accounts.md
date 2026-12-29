@@ -57,7 +57,7 @@ A row of `moqui.agent.AgentUserPolicy` for the account, by `userId`:
 | Field | At the start | Allows |
 |---|---|---|
 | `allowLinks` | off | Making a link that works without an account: to a call, into a chat room, to a live location, to a file or folder, a published calendar |
-| `allowOutsideSites` | on | Opening a link to another site from a page here. The page asks (`moqui.config.guardedAccount`), as no server can |
+| `allowOutsideSites` | on | Opening a link to another site from a page here, after the page has shown [where it goes](#links-to-other-sites) |
 | `allowOutsideMail` | off | A mail account of another server: adding one, or moving one to another server |
 | `allowOutsideCalls` | off | Calling, forwarding or transferring to, adding to a call and texting an outside number, beside what an administrator allows every user. An emergency number is never refused by it |
 | `allowAgentsAround` | off | Others' agents, captions and transcripts in its rooms and calls ([above](#around-the-account)) |
@@ -73,6 +73,21 @@ new way to reach the outside asks it too.
 
 What was made while it was allowed stays: a link until it ends or is ended, a mail account of another server, which goes on
 receiving. Whoever turns the switch off ends those too where that is meant.
+
+## Links to other sites
+
+The page asks, as no server can (`moqui.config.guardedAccount`). A link to another site that a guarded account follows on a page here first shows
+its whole address, and that it leaves; the person's own press then opens it in a new window, which has no way back to the page (`noopener`). With
+`allowOutsideSites` off the address is text, to read and copy, with the words that whoever looks after the account can allow it. No other account is
+asked, unless [`webapp@leave-notice`](../Run-Deploy.md#settings-and-the-environment) is on, which names the site alone.
+
+One listener on the page has every link in it, however it is made and followed (`js/WebrootVue.qvt.js` `onOutsideClick`): a click, the keyboard, the
+middle button, the browser's own menu of the link and a link dragged out. A mail's frame has it too, and opens nothing by itself for such an
+account. A script that opens an address itself does it in `moqui.askOutside(url, open)`; `moqui.openLink` does. A page of the html render mode asks in
+the browser's own words (`js/moqui-html.js`). In the terminal an outside address is text for everybody: Enter says it in the message line.
+
+This is for the links of pages here. It does not control the browser, where any address can be typed, nor the terminal a session runs in, which may
+make a link of an address by itself. Pages outside the apps (a public page, a call's guest page) and a sign-in at another provider ask nothing.
 
 ## People
 

@@ -182,38 +182,80 @@
             if (!err || err.reasonCode !== "cancelled") notify(Object.assign({}, moqui.notifyOptsError, { message: String((err && (err.errors || err.message)) || err) }));
         });
     };
-    // A link to another site, with webapp@leave-notice on: the browser follows it only once the user, told where it goes, says so.
-    // Another site is any other origin than this page's or the server's own host.
+    // A link to another site, with webapp@leave-notice on or for a guarded account: the browser follows it only once the user, told where it
+    // goes, says so. Another site is any other origin than this page's or the server's own host.
     qvt.outsideHost = (href, location) => {
         let url = null;
         try { url = new URL(href, location.href); } catch (err) { return ""; }
-        const own = (moqui.config && moqui.config.appHost) || "";
+        // appHost names the port too where it is not the scheme's own
+        const own = ((moqui.config && moqui.config.appHost) || "").replace(/:\d+$/, "");
         return /^https?:$/.test(url.protocol) && url.origin !== location.origin && url.hostname !== own ? url.host : "";
     };
+    // What a guarded account, such as a child's, is allowed of what the page decides ({allowOutsideSites}; docs/ai/Guarded-Accounts.md, "What
+    // it is allowed"), and null for every other account.
+    const guarded = () => (moqui.config && moqui.config.guardedAccount) || null;
     let leaveAsking = false;
+    // Ask before the address of another host is opened; go opens it, on the user's press. A guarded account is shown all of the address, and
+    // where it may open no other site that is all it gets: the address as text, to read and copy, and who can allow it.
+    const askToLeave = (url, host, go) => {
+        if (leaveAsking) return;
+        const guard = guarded();
+        const refused = !!guard && guard.allowOutsideSites !== true;
+        const labels = moqui.config.labels || {};
+        const note = refused ? labels.outsideNote || "This account does not open links to other sites. Whoever looks after it can allow that. The address, to read or copy:"
+            : String(labels.leaveNote || "This link goes to {host}, another site with its own rules for your data.").replace("{host}", () => host);
+        const vm = moqui.webrootVue;
+        if (!vm || !vm.$q || !vm.$q.dialog) {
+            if (refused) root.prompt(note, url);
+            else if (root.confirm(guard ? note + "\n\n" + url : note)) go();
+            return;
+        }
+        const options = { title: labels.leaveTitle || "Leave this site?", message: note, persistent: true, class: "m-leave-notice",
+            ok: { label: labels.leaveOpen || "Leave", color: "primary", unelevated: true, noCaps: true }, cancel: { label: labels.leaveStay || "Stay", flat: true, noCaps: true } };
+        if (guard) {
+            const escape = moqui.htmlView.escape;
+            const clipboard = root.navigator && root.navigator.clipboard;
+            Object.assign(options, { html: true, focus: "cancel", title: escape(refused ? labels.outsideTitle || "A link to another site" : options.title),
+                message: "<div>" + escape(note) + '</div><div class="m-leave-address">' + escape(url) + "</div>" });
+            if (refused) Object.assign(options, { persistent: false, cancel: { label: labels.close || "Close", flat: true, noCaps: true },
+                ok: clipboard ? { label: labels.copy || "Copy", color: "primary", unelevated: true, noCaps: true } : false });
+            // the caller's go is for who may leave
+            if (refused) go = () => clipboard.writeText(url).catch((err) => console.info("The address was not copied", err));
+        }
+        leaveAsking = true;
+        vm.$q.dialog(options).onOk(go).onDismiss(() => { leaveAsking = false; });
+    };
+    // For a script that opens an address itself: go opens it, at once but for a guarded account and another site.
+    moqui.askOutside = (href, go) => {
+        const host = guarded() ? qvt.outsideHost(href, root.location) : "";
+        if (host) askToLeave(new URL(href, root.location.href).href, host, go);
+        else go();
+    };
+    // Every way a link of the page is followed: a click, the keyboard's too, the middle button, and for a guarded account also the browser's
+    // own menu of a link and a link dragged out, which open it in a new tab.
     qvt.onOutsideClick = (event) => {
-        if (!moqui.config || !moqui.config.leaveNotice || event.defaultPrevented || (event.type === "auxclick" && event.button !== 1)) return;
+        const guard = guarded();
+        const press = event.type === "click" || (event.type === "auxclick" && event.button === 1);
+        if (event.defaultPrevented || !(guard ? press || event.type !== "auxclick" : press && moqui.config && moqui.config.leaveNotice)) return;
         const from = event.target && event.target.closest ? event.target : event.target && event.target.parentElement;
         const link = from && from.closest ? from.closest("a[href], area[href]") : null;
         const href = link ? link.getAttribute("href") : "";
         const host = href ? qvt.outsideHost(href, root.location) : "";
         // Assist asks itself for a link that carries data, and shows all of its address
-        if (!host || (link.classList && link.classList.contains("m-assist-external-data"))) return;
+        if (!host || (!guard && link.classList && link.classList.contains("m-assist-external-data"))) return;
         event.preventDefault();
         event.stopPropagation();
-        if (leaveAsking) return;
+        // where no link opens at all, as in a chat room in Spam
+        if (event.type === "dragstart" || link.closest("[data-links-off]")) return;
         const own = !link.getAttribute("target") || link.getAttribute("target") === "_self";
-        const here = own && event.type === "click" && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+        const here = !guard && own && event.type === "click" && !event.ctrlKey && !event.metaKey && !event.shiftKey;
         const url = new URL(href, root.location.href).href;
-        const go = () => { if (here) root.location.assign(url); else root.open(url, "_blank", "noopener,noreferrer"); };
-        const labels = moqui.config.labels || {};
-        const note = String(labels.leaveNote || "This link goes to {host}, another site with its own rules for your data.").replace("{host}", () => host);
-        const vm = moqui.webrootVue;
-        if (!vm || !vm.$q || !vm.$q.dialog) { if (root.confirm(note)) go(); return; }
-        leaveAsking = true;
-        vm.$q.dialog({ title: labels.leaveTitle || "Leave this site?", message: note, persistent: true, class: "m-leave-notice",
-            ok: { label: labels.leaveOpen || "Leave", color: "primary", unelevated: true, noCaps: true }, cancel: { label: labels.leaveStay || "Stay", flat: true, noCaps: true } })
-            .onOk(go).onDismiss(() => { leaveAsking = false; });
+        askToLeave(url, host, () => { if (here) root.location.assign(url); else root.open(url, "_blank", "noopener,noreferrer"); });
+    };
+    qvt.watchOutside = (doc) => {
+        ["click", "auxclick", "contextmenu", "dragstart"].forEach((type) => doc.addEventListener(type, qvt.onOutsideClick, true));
+        // a long press on a phone (the style sheet's .m-guarded)
+        if (guarded()) doc.documentElement.classList.add("m-guarded");
     };
     // The shell address of a plain anchor in server-rendered content (a wiki page's markdown, an HTML text) that goes to a
     // screen under the screens' base path ("/apps/..."), or null. An m-link maps its path so (getLinkPath); a plain anchor
@@ -1019,8 +1061,10 @@
         const text = moqui.followableLink(link);
         if (!text) return;
         if (moqui.isExternalLink(text)) {
-            if (root.moquiDesktop && root.moquiDesktop.openExternal) Promise.resolve(root.moquiDesktop.openExternal(text)).catch((err) => console.info("The link was not opened", err));
-            else if (root.open) root.open(text, "_blank", "noopener");
+            moqui.askOutside(text, () => {
+                if (root.moquiDesktop && root.moquiDesktop.openExternal) Promise.resolve(root.moquiDesktop.openExternal(text)).catch((err) => console.info("The link was not opened", err));
+                else if (root.open) root.open(text, "_blank", "noopener");
+            });
             return;
         }
         const location = root.location;
@@ -4318,7 +4362,7 @@
                 if (btnName && btnValue && btnValue.trim().length) parms.push(encodeURIComponent(btnName) + "=" + encodeURIComponent(btnValue));
                 const parmStr = parms.join("&");
                 const url = this.action.indexOf("?") > 0 ? this.action + "&" + parmStr : this.action + "?" + parmStr;
-                if (qvt.opensWindow(this.target) && !bodyParameters) root.open(moqui.isExternalLink(url) ? url : qvt.windowHref(url, this.$root, root.location), this.target);
+                if (qvt.opensWindow(this.target) && !bodyParameters) moqui.askOutside(url, () => root.open(moqui.isExternalLink(url) ? url : qvt.windowHref(url, this.$root, root.location), this.target));
                 else {
                     if (qvt.opensWindow(this.target)) console.info("m-form-link: " + this.action + " has body parameters, which do not go in a URL, so it opens in the shell and not in its target " + this.target);
                     this.$root.setUrl(url, bodyParameters);
@@ -13763,6 +13807,7 @@
                 "img { max-width: 100%; }",
                 "a[href] { color: " + (dark ? "#8ab4f8" : "#1a73e8") + "; }",
                 "a:not([href]) { color: inherit; text-decoration: none; }",
+                ".m-guarded a[href^='http'] { -webkit-touch-callout: none; }",
                 ".m-hv-plain { white-space: pre-wrap; font-family: inherit; }",
                 "blockquote { margin: 0 0 0 .8ex; padding-left: 1ex; border-left: 2px solid " + (dark ? "#5f6368" : "#dadce0") + "; }",
                 "details.m-hv-quote { margin: 8px 0 0; }",
@@ -13819,7 +13864,8 @@
 
     // An email or HTML body (design §12 reading pane): html (or text, a text/plain body), cleaned and shown in a frame
     // sandboxed without scripts (allow-same-origin, so the host measures it, and allow-popups-to-escape-sandbox, so its
-    // links open in a normal window). Remote images are hidden until "Show images" (the show-images event) or allow-remote
+    // links open in a normal window; for a guarded account qvt.onOutsideClick alone opens them). Remote images are hidden until
+    // "Show images" (the show-images event) or allow-remote
     // (a trusted sender); remote-images says how many were hidden. cid-map is {contentId: url} for the inline images. A mailto:
     // link is emitted as compose ({href, to, cc, bcc, subject, body}, the fields it has) for the host's composer; with no
     // compose listener it opens as other links do.
@@ -13833,6 +13879,8 @@
         data() { return { showRemote: false, srcdoc: "", blocked: 0, designed: false, state: "loading", height: 0 }; },
         computed: {
             remoteAllowed() { return this.allowRemote || this.showRemote; },
+            // of a guarded account no link opens by itself, also before the frame has loaded and its clicks are asked about
+            sandbox() { return "allow-same-origin" + (guarded() ? "" : " allow-popups allow-popups-to-escape-sandbox"); },
             isDark() {
                 if (this.dark === "on") return true;
                 if (this.dark === "off") return false;
@@ -13851,7 +13899,7 @@
                     '<q-btn flat dense no-caps color="primary" class="m-html-view-show" :label="t(\'Show images\')" @click="showImages"></q-btn>' +
                 '</div>' +
                 '<iframe ref="frame" class="m-html-view-frame" :class="{\'m-html-view-card\': designed && isDark}" :title="title"' +
-                    ' sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"' +
+                    ' :sandbox="sandbox" referrerpolicy="no-referrer"' +
                     ' :srcdoc="srcdoc" :style="frameStyle" @load="onLoad"></iframe>' +
             '</div>',
         watch: { source() { this.render(); } },
@@ -13925,8 +13973,7 @@
                 doc.addEventListener("toggle", again, true);
                 doc.addEventListener("load", again, true);
                 doc.addEventListener("click", (event) => this.onFrameClick(event));
-                doc.addEventListener("click", qvt.onOutsideClick, true);
-                doc.addEventListener("auxclick", qvt.onOutsideClick, true);
+                qvt.watchOutside(doc);
                 if (this.timers) this.timers.forEach((timer) => root.clearTimeout(timer));
                 this.timers = [100, 400, 1500].map((delay) => root.setTimeout(again, delay));
                 this.$emit("loaded", { height: this.height, blocked: this.blocked });
@@ -17455,8 +17502,7 @@
         // Both qvt renderers put confirmations on the control; approval resumes its existing click/submit behavior.
         doc.addEventListener("click", qvt.onConfirmClick, true);
         doc.addEventListener("click", qvt.onRecentAuthClick, true);
-        doc.addEventListener("click", qvt.onOutsideClick, true);
-        doc.addEventListener("auxclick", qvt.onOutsideClick, true);
+        qvt.watchOutside(doc);
         // bubbling, after the components: a plain anchor to a screen in rendered content stays in the shell
         doc.addEventListener("click", qvt.onScreenAnchorClick);
         // a button-menu's arrow keys (ACC-UI-041)

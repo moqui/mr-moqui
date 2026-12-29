@@ -146,7 +146,10 @@
 
     // Only web links and paths of this site open, in a new tab.
     function openLink(event, uri) {
-        if (/^(https?:\/\/|\/(?!\/))/i.test(uri)) root.open(uri, "_blank", "noopener");
+        if (!/^(https?:\/\/|\/(?!\/))/i.test(uri)) return;
+        const open = () => root.open(uri, "_blank", "noopener");
+        if (root.moqui && root.moqui.askOutside) root.moqui.askOutside(uri, open);
+        else open();
     }
 
     // A copy from the session (a drag selects text, OSC 52 "c;<base64>"): to the clipboard, which a browser allows shortly

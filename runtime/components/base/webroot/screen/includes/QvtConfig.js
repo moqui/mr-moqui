@@ -116,7 +116,7 @@ function build(ec, sri, options) {
         preferences: preferences, moquiVersion: shownVersion(ec), quasar: quasarConfig,
         // a notice before a link to another site is followed (js/WebrootVue.qvt.js onOutsideClick)
         leaveNotice: ec.factory.getConfValue('webapp-list/webapp[webroot]@leave-notice') === 'true',
-        // a guarded account: whether a link to another site opens (allowOutsideSites), or its address is shown as text
+        // a guarded account: whether a link to another site opens, after the page has asked (allowOutsideSites), or its address is shown as text
         guardedAccount: policy ? { allowOutsideSites: policy.allowOutsideSites === true } : null,
         // the longest path and query the server takes: the client sends a longer screen query as a body (moqui.uriTooLong)
         maxUriLength: Number(ec.factory.getConfValue('webapp-list/webapp[webroot]/web-protection/requests@max-uri-length')) || 8192,
@@ -131,7 +131,11 @@ function build(ec, sri, options) {
             authenticationCode: ec.l10n.localize('Authentication Code'), signIn: ec.l10n.localize('Sign in'), password: ec.l10n.localize('Password'),
             reloadPage: ec.l10n.localize('Reload Page'),
             leaveTitle: ec.l10n.localize('Leave this site?'), leaveNote: ec.l10n.localize('This link goes to {host}, another site with its own rules for your data.'),
-            leaveOpen: ec.l10n.localize('Leave'), leaveStay: ec.l10n.localize('Stay'), terminal: ec.l10n.localize('Terminal UI'),
+            leaveOpen: ec.l10n.localize('Leave'), leaveStay: ec.l10n.localize('Stay'),
+            // a guarded account that opens no other site
+            outsideTitle: ec.l10n.localize('A link to another site'),
+            outsideNote: ec.l10n.localize('This account does not open links to other sites. Whoever looks after it can allow that. The address, to read or copy:'),
+            copy: ec.l10n.localize('Copy'), terminal: ec.l10n.localize('Terminal UI'),
             reportsOfUse: ec.l10n.localize('Reports of errors and use'),
             // the suite shell: launcher, search and palette, quick create, the tray and its counts, the keys (docs/ui/Qvt-Client.md)
             menu: ec.l10n.localize('Menu'), applications: ec.l10n.localize('Applications'), allApplications: ec.l10n.localize('All applications'), search: ec.l10n.localize('Search'),

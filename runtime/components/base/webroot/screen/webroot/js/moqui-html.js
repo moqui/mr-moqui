@@ -1041,7 +1041,25 @@
         input.dispatchEvent(new Event("change", { bubbles: true }));
     };
 
+    // A link to another site on the page of a guarded account (the meta moqui-outside of Header.html.fancy), however it is followed: the
+    // user is shown all of its address and opens it, or gets the address alone, to read and copy (as WebrootVue.qvt.js onOutsideClick).
+    const onOutsideLink = (event) => {
+        const meta = $("meta[name=moqui-outside]");
+        const link = meta && event.target.closest && event.target.closest("a[href], area[href]");
+        if (!link || event.defaultPrevented || (event.type === "auxclick" && event.button !== 1)) return;
+        let url;
+        try { url = new URL(link.getAttribute("href"), root.location.href); } catch (err) { return; }
+        if (!/^https?:$/.test(url.protocol) || url.origin === root.location.origin || url.hostname === (meta.dataset.host || "").replace(/:\d+$/, "")) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.type === "dragstart") return;
+        const note = meta.content.replace("{host}", () => url.host);
+        if (meta.dataset.opens !== "true") root.prompt(note, url.href);
+        else if (root.confirm(note + "\n\n" + url.href)) root.open(url.href, "_blank", "noopener,noreferrer");
+    };
+
     const delegate = () => {
+        ["click", "auxclick", "contextmenu", "dragstart"].forEach((type) => doc.addEventListener(type, onOutsideLink, true));
         doc.addEventListener("keydown", onDateKey);
         doc.addEventListener("change", (event) => {
             const target = event.target;
