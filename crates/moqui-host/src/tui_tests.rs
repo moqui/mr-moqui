@@ -240,6 +240,16 @@ fn a_failed_request_shows_its_message_without_the_script_location() {
 }
 
 #[test]
+fn a_page_the_user_does_not_have_is_refused_in_plain_words() {
+    let output = RenderOutput {
+        status: 403,
+        headers: Vec::new(),
+        body: br#"{"errorCode": 403, "errors": "User GUS is not authorized for AT_XML_SCREEN"}"#.to_vec(),
+    };
+    assert_eq!(model_from(&output).err(), Some(LinkError::Remote(NOT_YOUR_PAGE.into())));
+}
+
+#[test]
 fn a_failed_transition_is_never_a_navigation_and_keeps_its_errors() {
     let output = |status: u16, body: &str| RenderOutput {
         status,
