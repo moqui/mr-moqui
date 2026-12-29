@@ -5,9 +5,10 @@
 const F = "org.moqui.resource.FileServices."
 const id = name => "SPEC_OSD_" + name
 // a customer in no group; a guest, whose group has EXTERNAL_USER; staff; and a household's member and child, whose groups are theirs
-const [CUSTOMER, GUEST, STAFF, MEMBER, CHILD, LEFT, MAKER] = ["CUSTOMER", "GUEST", "STAFF", "MEMBER", "CHILD", "LEFT", "MAKER"].map(id)
-const USERS = [CUSTOMER, GUEST, STAFF, MEMBER, CHILD, LEFT, MAKER]
-const GROUPS = {[id("GUESTS")]: [GUEST], [id("WORKERS")]: [STAFF, LEFT, MAKER], [id("HOME")]: [MEMBER], [id("CHILDREN")]: [CHILD]}
+const NAMES = ["CUSTOMER", "GUEST", "STAFF", "MEMBER", "CHILD", "LEFT", "MAKER", "SENDER"]
+const USERS = NAMES.map(id)
+const [CUSTOMER, GUEST, STAFF, MEMBER, CHILD, LEFT, MAKER, SENDER] = USERS
+const GROUPS = {[id("GUESTS")]: [GUEST], [id("WORKERS")]: [STAFF, LEFT, MAKER, SENDER], [id("HOME")]: [MEMBER], [id("CHILDREN")]: [CHILD]}
 const PERMISSIONS = {[id("GUESTS")]: "EXTERNAL_USER", [id("CHILDREN")]: "GUARDED_ACCOUNT"}
 const ARTIFACT = id("ARTIFACT")
 const NO = "Your account cannot keep files on this server. Ask the people who run it."
@@ -198,6 +199,50 @@ feature("so are the shared drives that somebody made who is from outside now, ke
             assert.deepEqual([may, staff, trashed], [[3, false, false, true], "created", "trashed"])
             assert.ok(maker.includes("may not upload") && customer.includes("may not upload"), `${maker} | ${customer}`)
         }
+    }
+})
+
+feature("a file in parts is refused before its first part where the whole file would be, and what was begun before is not put there and is cleaned up", {
+    when() {
+        const U = "org.moqui.resource.UploadServices."
+        const size = 300000
+        const bytes = count => new Uint8Array(count).fill(65)
+        const {driveId} = as(SENDER, "ensure#PersonalDrive")
+        const git = as(SENDER, "create#Drive", {driveName: "Sent", storage: "gitDb"}).driveId
+        const theirs = as(STAFF, "create#Drive", {driveName: "Of staff", memberList: [{userId: SENDER, permissionEnumId: "RdpEdit"}]}).driveId
+        const start = (uploadId, to, more = {}) => as(SENDER, U + "start#Upload", {uploadId, driveId: to, fileName: uploadId + ".txt", totalSize: size, ...more}).error
+        const send = (uploadId, offset, count) => as(SENDER, U + "send#UploadPart", {uploadId, offset, part: bytes(count)}).receivedSize
+        const uploads = () => Array.from(all("moqui.resource.ResourceUpload", {userId: SENDER}).orderBy("uploadId").list(), row => `${row.uploadId} ${row.status}`)
+        const parts = () => Number(all("moqui.resource.ContentBlobChunk", {}).count())
+        const none = parts()
+        const before = [start("half", driveId), send("half", 0, 290000), start("group", git, {uploadGroupId: "G"}), send("group", 0, size), as(SENDER, U + "finish#Upload", {uploadId: "group"}).status]
+        const kept = parts()
+        all("moqui.security.UserGroupMember", {userId: SENDER}).deleteAll()
+        const refused = [start("new", driveId), start("new", git), start("half", driveId)]
+        const after = [uploads(), parts() === kept]
+        send("half", 290000, 10000)
+        const ends = [as(SENDER, U + "finish#Upload", {uploadId: "half"}).error, ...Array.from(as(SENDER, U + "finish#UploadGroup", {uploadGroupId: "G"}).itemList, row => row.status + ": " + row.message)]
+        const names = [driveId, git].map(id => Array.from(as(SENDER, "list#Folder", {driveId: id}).fileList || [], row => row.name).join())
+        const shared = [start("shared", theirs), send("shared", 0, size), as(SENDER, U + "finish#Upload", {uploadId: "shared"}).status]
+        const large = as(SENDER, U + "start#Upload", {uploadId: "large", driveId: theirs, fileName: "large", totalSize: 60 * 1024 ** 3}).error
+        all("moqui.resource.ResourceUpload", {userId: SENDER}).updateAll({lastPartDate: 0})
+        ec.service.sync().name(U + "clean#Uploads").call()
+        ec.message.clearErrors()
+        const cleaned = [uploads().length, parts() - none]
+        return {before, refused, after, ends, names, shared, large, cleaned}
+    },
+    then({before, refused, after, ends, names, shared, large, cleaned}) {
+        const NOT = "You may not upload to this folder"
+        assert.deepEqual(before, ["", 290000, "", 300000, "waiting"])
+        assert.deepEqual(refused, [NOT, NOT, NOT])
+        assert.deepEqual(after, [["group waiting", "half open"], true])
+        ends == [NOT, "open: " + NOT]
+        names == ["", ""]
+        // in a drive of staff that is shared with it, as any file, up to the limits of uploads
+        shared == ["", 300000, "finished"]
+        large.includes("the largest that can be uploaded here")
+        // the shared file itself is kept in parts
+        assert.deepEqual(cleaned, [0, 1])
     }
 })
 
