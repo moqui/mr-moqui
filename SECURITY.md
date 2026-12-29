@@ -16,11 +16,11 @@ For most use cases we recommend using code directly from the master branch in ea
 data or credentials. The first security review is finished (2026-11-27; its register is
 [plans/archive/Security-Review.md](plans/archive/Security-Review.md), its map
 [docs/security/](docs/security/Attack-Surface.md), and what it left in
-[plans/Remaining-Work.md](plans/Remaining-Work.md#sessions-notifications-and-security)). Until 0.1.0 findings, open
-vulnerabilities included, are recorded openly in this repository. With no production systems to protect, the
-repository is the project's internal disclosure, and a finding may be reported in an issue or a pull request. From
-0.1.0 the policy below applies, as it does for Moqui Java: a private report to the board, kept in the board's private
-repository until it is fixed.
+[plans/Remaining-Work.md](plans/Remaining-Work.md#sessions-notifications-and-security)). No security
+review has read mr-home and mr-three yet. Until 0.1.0 findings, open vulnerabilities included, are recorded openly in
+this repository. With no production systems to protect, the repository is the project's internal disclosure, and a
+finding may be reported in an issue or a pull request. From 0.1.0 the policy below applies, as it does for Moqui
+Java: a private report to the board, kept in the board's private repository until it is fixed.
 
 To report security issues that should not be disclosed publicly before they are fixed, please use the private **[moqui-board@googlegroups.com](mailto:moqui-board@googlegroups.com)** mailing list. Anyone can send messages to it. Only members of the group can read them.
 
@@ -73,6 +73,6 @@ For more information on submitting issues and pull requests please see the [Issu
 
 ## Attack surface
 
-A map of the HTTP routes, screens, REST, WebSocket, and the other listeners in this repository starts at [Attack-Surface.md](docs/security/Attack-Surface.md), which holds the lock-down options and the table of the map's files. Each area has its own file, `docs/security/Attack-Surface-*.md`: web authentication and controls, routes and REST, administration, tools, the LLM gateway (`/llm/v1`), A2A (default off), MCP and Assist, git, mail, DAV and SFTP, SSH, calls and messaging, the cluster and edge node, clients, stored secrets, and the BOSS and PASS applications.
+A map of the HTTP routes, screens, REST, WebSocket, and the other listeners in this repository starts at [Attack-Surface.md](docs/security/Attack-Surface.md), which holds the lock-down options and the table of the map's files. Each area has its own file, `docs/security/Attack-Surface-*.md`: web authentication and controls, routes and REST, administration, tools, the LLM gateway (`/llm/v1`), A2A (default off), MCP and Assist, git, mail, DAV and SFTP, SSH, calls and messaging, the cluster and edge node, clients, stored secrets, and the BOSS, HOME, Marble, PASS and THREE applications.
 
 Proof tests (what is covered, and how to run them with `moqui test-client`): [Proof-Tests.md](docs/security/Proof-Tests.md).

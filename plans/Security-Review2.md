@@ -7,6 +7,10 @@
 > rules that the owner asked for are built ([Organization filter rules](#organization-filter-rules)). Not done: pass
 > P7, and the final pin with the check of every entry against it ([What is left](#what-is-left)).
 >
+> **2026-12-28: unit E8 is open again.** mr-home and mr-three are back in the 0.1.0 release set, which is nine
+> repositories. Both have gained running code since they were left out, and no unit has read it: what is said above of
+> done units and of findings that are all closed is of the other seven.
+>
 > The scripted runs of December 20 and 21 found one High (fixed the day it was found), 8 Medium and 7 Low, all fixed.
 > Their reports, tables and scripts are in
 > [mr-moqui-info](https://github.com/moqui/mr-moqui-info/tree/master/security-review2).
@@ -41,8 +45,11 @@ form, units cut by exposure, a lead's Re-check, fixes in batches each with its r
 sections (coverage, found sound, what is left, counts, findings by area). What it adds comes from the gap analysis: a
 threat model the owner writes, a second check of every finding, nine passes that cut across the units, a unit group for
 the build and the release, and checks that run something. Its scope is the whole release set, seven repositories: the
-five round 1 read, mr-l10n and mr-gpl-helper. (It was nine: mr-home and mr-three have since left the 0.1 series, so
-unit E8 is dropped.)
+five round 1 read, mr-l10n and mr-gpl-helper. (It was nine: mr-home and mr-three had left the 0.1 series, so
+unit E8 was dropped.)
+
+2026-12-28: it is nine again. mr-home and mr-three are back in the 0.1.0 release and in `addons.xml`, so unit E8 is
+open, and wider than it was: they were plans and demo data then, and have application code now. It is not reviewed.
 
 "Round 1" here means the whole of Security-Review: its three rounds of reading, the findings the proofs added, and its
 fixes. Inside this plan the cross-cutting steps are called passes (P1 to P9), so "round 3" keeps meaning round 1's third
@@ -339,7 +346,7 @@ dependency, a contributor or a release channel reaches.
 | E5 | Native code: every `unsafe` site, the JNI and `extern "C"` exports, the vendored patches, the parsers that come from dependencies; which of them see untrusted bytes; whether fuzzing a few is worth it before the release | The proofs' count of `unsafe` sites covers the server only |
 | E6 | mr-gpl-helper, whole (31 Rust files, about 13,000 lines): the media helper's jobs, probe, transcode and Landlock sandbox, the Meshtastic framing, link and session, the JSON lines protocol with the server, `build.rs` and the FFmpeg build script, its own lock and `deny.toml`, and its pin of mr-moqui's `moqui-mesh` and `moqui-media` by commit. Read with A22 and A23 | It links FFmpeg, the one C library that is fed untrusted media, and talks to a radio; never read |
 | E7 | mr-l10n, whole (301 data files for Spanish and Chinese, 73,572 localized messages, and a docs wiki seed): every message scanned by script for markup, expressions and placeholders that differ from the English; every message the scan flags read against how the framework renders a localized message; the messages that carry consent, sign-in, permission and warning text compared with the English. That is what "in full" means here; the meaning of every string is not checked (decision 11) | A translation is text the server shows as its own; 186 of the files hold markup or an expression somewhere |
-| E8 (dropped 2026-12-22, out of the 0.1 series) | mr-home and mr-three, whole (31 files, plans and demo data): what each `PlansWikiDemoData.xml` loads and who can read it, mr-three's seven agent cast files (`mod/cast/*/AGENT.md`) read as agent configuration a component supplies, the SVG and images, the component files | Small, but agent instructions and seed data ship with the release |
+| E8 (dropped 2026-12-22, out of the 0.1 series; open again 2026-12-28, not reviewed) | mr-home and mr-three, whole. As of 2026-12-28 both run code, 77 and 542 files in git. mr-home: the household a request is of and what each member may use and do, accounts for children (guarded accounts, sign-in codes), and the public page of an invitation, `/h/<token>`, with Mantle's household services behind them. mr-three: who may enter the village, what its houses and rooms tell a user, people and voices in one place, meetings in 3D, and the scripts sent to the browser. And what the unit was when it was cut (31 files, plans and demo data): what each `PlansWikiDemoData.xml` loads and who can read it, mr-three's seven agent cast files (`mod/cast/*/AGENT.md`) read as agent configuration a component supplies, the SVG and images, the component files | A public page, accounts for children and new screens and services that no one has read; agent instructions and seed data ship with the release |
 
 ### Carried over from round 1
 
@@ -577,6 +584,9 @@ Decided on 2026-12-22, with the results of the scripted runs. Decision 1's scope
 | 18 | Per-client limits on a server with no proxy in front | The default stays (off until `trusted-proxies` is set). A production server says so at start and under Needs attention, and `MoquiDemoConf.xml` turns them on | SEC-WEB-201 |
 | 19 | Signing a release | `SHA256SUMS` is signed with an SSH key the owner holds | SEC-SUP-203 |
 
+Decided on 2026-12-28: mr-home and mr-three are in the 0.1.0 release, so decision 1's scope is nine repositories again
+and unit E8 is open. It has not been started.
+
 ### How two of the answers fit the rest
 
 - **Decision 12 and step 8's "no network".** A registry check needs a network, and step 8 gave the four kinds of
@@ -681,7 +691,8 @@ read is code. Nothing was run, so times, amounts and races are judged from the t
 - **Read once:** all but the units that P9 names.
 - **Not run:** what depends on a device, a browser, a radio, a GPU, another server or a real provider. See
   [Testing-Needed](Testing-Needed.md).
-- **Not started:** P7, whether several small findings together make a larger one.
+- **Not started:** P7, whether several small findings together make a larger one; and, since 2026-12-28, unit E8 (mr-home and
+  mr-three).
 - **Read by change only:** what was merged on December 23 and 24 beside the fixes (custom fields, billing by a line's
   unit, encrypted fields left out of answers, the task page). Its own authors' reviews and the merge were read, not
   each file again.
@@ -759,6 +770,7 @@ left:
   still to be measured, and a person does an ordinary day's work under them ([Testing-Needed](Testing-Needed.md#apps)).
 - **The Low findings** of the reading, the smaller points from the reviews of the fixes and of the filter rules, and the Info
   findings: done (2026-12-25).
+- **Unit E8** (2026-12-28): mr-home and mr-three, back in the release set and not read.
 - **Pass P7**, whether several small findings together make a larger one, and a second reading of the units that had
   one ([Gaps](#gaps)).
 - **Left by the owner's decision, 2026-12-23**: the two Medium
