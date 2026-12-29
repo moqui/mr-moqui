@@ -2185,7 +2185,7 @@ mountPolicy = {hide: ["publicRooms", "mailInside"], words: {chatStart: "Message 
   the choice Public of a new room and of a room's settings), `mailInside` (the automatic reply for people inside the organization),
   `mailRequests` (a request made from a message), `mailboxes` (an app's mailboxes that several people read), `mailShared` (a mail account of
   several people, though one that is shared already shows it), `mailFiling` (mail put on the records of an app's contacts),
-  `phoneForms` (the forms and keys of phone calls, and Voicemail, for who has no phone number), `callBoardId` (the board of a call link
+  `callQueues` (Calls, Queues: out of the menu, and not offered by its address), `phoneForms` (the forms and keys of phone calls, and Voicemail, for who has no phone number), `callBoardId` (the board of a call link
   by its id), `outsideLinks` (the making of a link into a call or a room), and the words `chatStart`, `chatPanelStart`, `callsOff`,
   `phoneOff`, `phoneNoNumber`, `callLinksOff`, `callLinkConfirm` (a link asks for a recent sign-in, which the terminal then has a form
   for), `boardsChanged` (the boards of others that the user changed lately are listed at once) and `inviteOutside` (beside a room's
