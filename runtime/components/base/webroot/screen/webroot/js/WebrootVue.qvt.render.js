@@ -16401,7 +16401,7 @@
               ], 8, ["type"]))
             }
         } },
-        "m-shell-assist": { hash: "5e9209d1", make: function (Vue) {
+        "m-shell-assist": { hash: "58f6798e", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Teleport: _Teleport, withCtx: _withCtx, createVNode: _createVNode, withModifiers: _withModifiers, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createElementBlock: _createElementBlock, Fragment: _Fragment, normalizeClass: _normalizeClass } = Vue
 
             return function render(_ctx, _cache) {
@@ -16447,7 +16447,7 @@
                       class: _normalizeClass(["m-assist-pill row items-center no-wrap q-pa-xs shadow-4 rounded-borders", _ctx.$q.dark.isActive ? 'bg-grey-10' : 'bg-white']),
                       "data-assist-self": "",
                       role: "status",
-                      style: {"position":"fixed","left":"8px","right":"8px","bottom":"8px","z-index":"3000"},
+                      style: {"position":"fixed","left":"8px","right":"8px","bottom":"calc(8px + var(--m-foot, 0px))","z-index":"3000"},
                       onClick: _ctx.unfold
                     }, [
                       (_ctx.s.folded === 'canvas')

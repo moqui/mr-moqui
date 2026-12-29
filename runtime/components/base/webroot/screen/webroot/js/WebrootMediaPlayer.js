@@ -15,6 +15,9 @@
  *
  * An entry says where its file is just before it is played, since an address changes with the file's revision: by a function of the
  * page, or by the path of a transition. Only a queue of the second kind can be kept over a reload.
+ *
+ * Entries of one group, as the files of an audiobook, are one length for the person (the whole: wholePosition, wholeLength), and stay
+ * together in the queue. The position of an event is always that in the entry's own file.
  */
 (function (root) {
     "use strict";
@@ -27,6 +30,8 @@
     media.watch = media.watch || ((fn) => { listeners.add(fn); return () => listeners.delete(fn); });
     const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
     const number = (value) => (typeof value === "number" && isFinite(value) && value > 0 ? value : 0);
+    // a place, of which the start is one: null when none is given
+    const placeOf = (value) => (typeof value === "number" && isFinite(value) && value >= 0 ? value : null);
 
     // seconds, but for those in ms; a spec makes them short
     const TIMES = media.TIMES = {
@@ -35,6 +40,8 @@
         // previous goes to the one before within so much of the start
         previous: 3,
         tell: 15,
+        // the progress of a playing one is sent to its path this often, and one that was not taken again after so long
+        sendMs: 30000,
         // the sleep timer's fade, and how far speech goes back after it
         fade: 10, sleepBack: 30,
         // a try again after a lost connection, twice as long each time up to the most; how long it is tried at all
@@ -48,6 +55,8 @@
         // the source of an address answers within this
         askMs: 30000
     };
+    // play was given a place of the person's choice
+    let isMoved = false;
     // so many in a row that cannot be played end it
     const FAILURES_MOST = 3;
     // entries kept over a reload, from a little before the current one
@@ -59,7 +68,7 @@
         // isPlaying: it is to sound. status says what keeps it from that: "loading", "preparing", "waiting" (no connection), "signin",
         // "failed", "ended" or none; message has it in words
         isPlaying: false, status: "", message: "", pausedBy: "",
-        position: 0, length: 0, chapters: [], chapter: -1,
+        position: 0, length: 0, wholePosition: 0, wholeLength: 0, chapters: [], chapter: -1, conflict: null,
         repeat: "off", isShuffled: false, volume: 1, isMuted: false, speed: 1, sleep: null,
         isVideoTaken: false, isQueueShown: false
     });
@@ -69,6 +78,8 @@
     let els = null;
     // the element of the current entry, and the key of the entry whose file it has
     const now = { el: null, key: 0, at: null, details: null, isTold: false, toldAt: 0, fresh: 0 };
+    // where the current entry is to begin once its file is known: null for where its source says
+    let wanted = null;
     // the next one, loaded ahead: { key, el, details, at, isReady, tries }
     let standby = null;
     // another number with each thing that takes the place of what was under way
@@ -97,7 +108,7 @@
             on("error", onError);
             // the Android app, another tab's call or the picture in picture paused it, not this script, whose state is ahead of its events
             on("pause", () => { if (el.paused && state.isPlaying && !el.ended && !state.status && !el.error) halt("outside"); });
-            on("play", () => { if (!el.paused && !state.isPlaying && !el.ended) go(); });
+            on("play", () => { if (!el.paused && !state.isPlaying && !el.ended && !go()) el.pause(); });
             el.addEventListener("loadedmetadata", () => { if (standby && standby.el === el && standby.at) el.currentTime = standby.at; });
             el.addEventListener("canplay", () => { if (standby && standby.el === el) standby.isReady = true; });
             el.addEventListener("error", () => { if (standby && standby.el === el) onStandbyError(); });
@@ -110,6 +121,8 @@
         placeVideo();
         return els;
     };
+    // subtitles and the like that a page added to the film
+    const dropTracks = () => { if (els) Array.from(els.video.querySelectorAll("track")).forEach((track) => track.remove()); };
     const release = (el) => {
         if (!el || !el.hasAttribute("src")) return;
         el.pause();
@@ -143,18 +156,50 @@
     const isSpeech = (entry) => !!entry && entry.kind !== "music";
     const entryOf = (given, options) => ({
         key: ++lastKey, id: String(given.id), kind: KINDS.includes(given.kind) ? given.kind : "music", title: String(given.title || ""), line: String(given.line || ""),
-        artwork: pictureOf(given.artwork), length: number(given.length), chapters: chaptersOf(given.chapters), start: number(given.start),
-        source: given.source || options.source || null, page: isPath(given.page || options.page) ? given.page || options.page : "", problem: "", isBegun: false
+        artwork: pictureOf(given.artwork), length: number(given.length), chapters: chaptersOf(given.chapters), start: placeOf(given.start), group: groupOf(given.group),
+        source: given.source || options.source || null, progress: pathOf(given.progress || options.progress), page: pathOf(given.page || options.page),
+        // what the page is of whose entry it is (its household): another page may be open when it is asked
+        parameters: given.parameters || moqui.pageParametersFor(pathOf(given.source || options.source) || pathOf(given.progress || options.progress)),
+        speed: speedIn(given.speed || options.speed), isSpeedByHand: !!given.isSpeedByHand, problem: "", isBegun: false, at: 0
     });
+    const pathOf = (path) => (isPath(path) ? path : "");
+    const speedIn = (speed) => (number(Number(speed)) ? clamp(Number(speed), 0.5, 3) : 0);
+    const groupOf = (group) => (group && group.id != null ? { id: String(group.id), offset: number(group.offset), length: number(group.length), index: number(group.index), count: number(group.count), title: String(group.title || "") } : null);
+    // From the first to after the last entry of the queue that are one with that at index: the parts of its group, in their order
+    const unitAt = (index) => {
+        const items = state.items, isOne = (a, b) => !!a && !!b && !!a.group && !!b.group && a.group.id === b.group.id && a.group.index < b.group.index;
+        let from = index, to = index + 1;
+        while (isOne(items[from - 1], items[from])) from--;
+        while (isOne(items[to - 1], items[to])) to++;
+        return [from, to];
+    };
+    const units = () => { const out = []; for (let i = 0; i < state.items.length; i = out[out.length - 1][1]) out.push(unitAt(i)); return out; };
+    const isSameUnit = (index, other) => { const [from, to] = unitAt(index); return other >= from && other < to; };
+    const titleOf = (entry) => (entry.group && entry.group.title) || media.nameOf(entry);
+    // the chapter, or the part, and the line of what plays
+    const lineOf = (entry) => { const chapter = state.chapters[state.chapter]; return [(chapter && chapter.title) || (entry.group && entry.group.title ? entry.title : ""), entry.line].filter(Boolean).join(" · "); };
+    // what a place is kept for: the book, not its part
+    const wholeOf = (entry) => (entry.group ? "g:" + entry.group.id : "i:" + entry.id);
+    // of music always that at which it was made
+    const speedOf = (entry) => (isSpeech(entry) ? entry.speed || 1 : 1);
+    // A speed holds for the whole group; one that the person set stands before that of a source
+    const noteSpeed = (index, speed, isByHand = false) => {
+        const [from, to] = unitAt(index), items = state.items.slice(from, to);
+        if (!speed || (!isByHand && items.some((entry) => entry.isSpeedByHand))) return;
+        items.forEach((entry) => { entry.speed = speed; entry.isSpeedByHand = isByHand; });
+    };
     const entriesOf = (list, options) => Array.from(list || []).filter((one) => one && one.id != null).map((one) => entryOf(one, options));
     media.nameOf = (entry) => (entry && (entry.title || entry.line)) || L("No title");
 
     // Where the file is, asked just before it is played: {url, length, artwork, chapters, start, title, line}
     const ask = async (entry) => {
-        const stop = new root.AbortController(), timer = root.setTimeout(() => stop.abort(), TIMES.askMs);
+        const stop = new root.AbortController();
+        let timer = 0;
+        const late = new Promise((resolve, reject) => { timer = root.setTimeout(() => { stop.abort(); reject({ status: 0, aborted: true }); }, TIMES.askMs); });
+        const answer = async () => (typeof entry.source === "function" ? entry.source({ id: entry.id, kind: entry.kind })
+            : isPath(entry.source) ? (await moqui.request(entry.source, { method: "POST", params: { id: entry.id, kind: entry.kind }, signal: stop.signal, pageParameters: entry.parameters })).json : null);
         try {
-            const given = typeof entry.source === "function" ? await entry.source({ id: entry.id, kind: entry.kind })
-                : isPath(entry.source) ? (await moqui.request(entry.source, { method: "POST", params: { id: entry.id, kind: entry.kind }, signal: stop.signal })).json : null;
+            const given = await Promise.race([answer(), late]);
             const details = typeof given === "string" ? { url: given } : given || {};
             if (!isOurs(details.url)) throw { status: 404, message: details.message };
             return details;
@@ -175,7 +220,12 @@
         if (at >= 0) state.items = state.items.map((one, i) => (i === at ? entry : one));
         if (state.current && state.current.key === key) { state.current = entry; if (entry.chapters !== state.chapters) { state.chapters = entry.chapters; findChapter(); } }
     };
-    const startOf = (entry, details) => (entry.isBegun ? 0 : entry.start || number(details && details.start));
+    // where an entry goes on that was here before: a book or a film where it was, music at its start
+    const cameTo = (entry) => (entry.isBegun ? (isSpeech(entry) ? entry.at : 0) : null);
+    const startOf = (entry, details) => [cameTo(entry), entry.start, placeOf(details.start), 0].find((at) => at != null);
+    // the place of the current entry, or null while its source is still to say it
+    const here = () => (state.current.isBegun ? state.position : wanted);
+    const setPosition = (seconds) => { const group = state.current && state.current.group; state.position = seconds; state.wholePosition = (group ? group.offset : 0) + seconds; };
 
     // ---- playing one ----
 
@@ -187,19 +237,37 @@
         asking = null;
         never("retry", "swap", "stall", "prepare", "skip");
     };
+    // at: null for where it was, or where its source says
     const show = (index, at) => {
-        const entry = state.items[index];
+        const entry = state.items[index], before = state.current;
+        if (!before || before.key !== entry.key) {
+            // one that was played to its end begins anew
+            if (before && before.isBegun) before.at = overKey === before.key ? 0 : state.position;
+            if (before && wholeOf(before) !== wholeOf(entry)) {
+                state.conflict = null;
+                if (before.group && overKey === before.key) lastParts.delete(before.group.id);
+            }
+            dropTracks();
+        }
+        overKey = 0;
+        if (entry.group) lastParts.set(entry.group.id, entry.key);
+        wanted = at != null ? at : cameTo(entry);
         state.index = index;
         state.current = entry;
-        state.position = at || 0;
-        state.length = entry.length;
+        state.speed = speedOf(entry);
+        setPosition(wanted || 0);
+        setLength(entry.length);
         state.chapters = entry.chapters;
         findChapter();
         findSleepEnd();
         placeVideo();
     };
 
-    // Play (or, paused, get ready) the entry at a place of the queue, from a position in it
+    // the entry that played to its end, and the part of each group that was the last to be here
+    let overKey = 0;
+    const lastParts = new Map();
+
+    // Play (or, paused, get ready) the entry at a place of the queue, from a position in it, or null for where it was or its source says
     const open = async (index, { at = null, isAgain = false } = {}) => {
         let entry = state.items[index];
         if (!entry) return;
@@ -211,11 +279,11 @@
         }
         if (ready) standby = null; else dropStandby();
         const last = now.el;
-        const from = at != null ? at : ready ? ready.at : null;
         now.key = 0;
         now.isTold = false;
         now.fresh = 0;
-        show(index, from);
+        now.details = null;
+        show(index, at);
         state.status = "loading";
         if (!isAgain) state.message = "";
         let details = ready && ready.details;
@@ -224,17 +292,22 @@
             try { details = await ask(entry); } catch (err) { if (my === turn) onRefused(err); return; }
             if (my !== turn) return;
         }
-        const start = from != null ? from : startOf(entry, details);
+        // a seek while it was asked is in wanted
+        const isSourced = wanted == null, start = isSourced ? startOf(entry, details) : wanted;
         entry = describe(entry, details);
         entry.isBegun = true;
         entry.problem = "";
+        noteSpeed(state.index, speedIn(details.speed));
+        state.speed = speedOf(entry);
+        // the revision of the place that the source said. Where the place is this browser's own, so is its revision
+        if (details.revision != null && (isSourced || !revisions.has(wholeOf(entry)))) revisions.set(wholeOf(entry), details.revision);
         const all = elements(), el = ready ? ready.el : entry.kind === "video" ? all.video : all.audio[last === all.audio[1] ? 1 : 0];
         if (last && last !== el) finish(last, !!ready);
         now.el = el;
         now.key = entry.key;
         now.details = details;
         now.at = ready && el.readyState > 0 ? null : start;
-        state.position = start;
+        setPosition(start);
         if (!ready) el.src = details.url;
         else if (el.readyState > 0) {
             setLength(el.duration);
@@ -251,10 +324,11 @@
         if (!isEnding) { release(el); return; }
         root.setTimeout(() => { if (el !== now.el && !(standby && standby.el === el)) release(el); }, 400);
     };
-    const tune = (el) => {
-        const speed = isSpeech(state.current) ? state.speed : 1;
+    // the person's volume, less while the sleep timer lets it fade
+    const volumeNow = () => { const left = state.sleep && state.sleep.at === "time" ? media.sleepLeft() : TIMES.fade; return left < TIMES.fade ? state.volume * left / TIMES.fade : state.volume; };
+    const tune = (el, speed = state.speed) => {
         el.defaultPlaybackRate = el.playbackRate = speed;
-        el.volume = state.volume;
+        el.volume = volumeNow();
         el.muted = state.isMuted;
     };
     const tryPlay = (el) => {
@@ -273,13 +347,16 @@
         now.at = null;
         toSystem();
     };
-    const setLength = (seconds) => { if (number(seconds)) state.length = seconds; };
+    const setLength = (seconds) => {
+        const group = state.current.group;
+        if (number(seconds) || seconds === 0) { state.length = seconds; state.wholeLength = group ? Math.max(group.length, group.offset + seconds) : seconds; }
+    };
     const onPlaying = () => {
         never("stall");
+        if (!state.isPlaying) return;
         state.status = "";
         state.message = "";
-        if (!state.isPlaying) return;
-        if (!now.isTold) { now.isTold = true; now.toldAt = Date.now(); tell("start"); }
+        if (!now.isTold) { now.isTold = true; now.toldAt = Date.now(); tell("start", { moved: isMoved }); isMoved = false; }
         toSystem();
     };
     const onWaiting = () => {
@@ -290,7 +367,7 @@
     const onTime = (el) => {
         const at = el.currentTime, by = at - state.position;
         if (now.at) return;
-        state.position = at;
+        setPosition(at);
         if (by > 0 && by < 2) {
             // it plays: what went wrong before is over
             now.fresh += by;
@@ -323,13 +400,26 @@
         if (state.index + 1 < state.items.length) return state.index + 1;
         return state.repeat === "all" ? 0 : -1;
     };
+    // where the next one begins that follows by itself: again, and the next part of a book, at 0
+    const nextStart = (next) => (next <= state.index || isSameUnit(state.index, next) ? 0 : null);
     // the current one is over
     const advance = () => {
         never("swap");
-        if (now.isTold) { now.isTold = false; tell("end", state.length || state.position); }
-        if (state.sleep && state.sleep.at !== "time") { asleep(); state.status = "ended"; return; }
+        overKey = state.current.key;
+        if (now.isTold) { now.isTold = false; tell("end", { position: state.length || state.position }); }
         const next = nextIndex(true);
-        if (next >= 0) { open(next); return; }
+        if (state.sleep && state.sleep.at !== "time") {
+            // Play goes on with what comes after it
+            asleep();
+            if (next < 0) { state.status = "ended"; return; }
+            const words = state.message;
+            turnTo(next, nextStart(next));
+            say(words);
+            toSystem();
+            keepPlace();
+            return;
+        }
+        if (next >= 0) { open(next, { at: nextStart(next) }); return; }
         state.status = "ended";
         stopHere();
         toSystem();
@@ -337,17 +427,16 @@
     };
     // Load the next one into the other element, so that it can begin at once. A copy that has to be made for it is asked for here too.
     const loadAhead = async () => {
-        const next = state.items[nextIndex(true)], current = state.current;
+        const at = nextIndex(true), next = state.items[at], current = state.current;
         if (standby || !next || next.kind === "video" || current.kind === "video" || next.problem) return;
         const mine = standby = { key: next.key, el: elements().audio.find((el) => el !== now.el), details: null, at: 0, isReady: false, tries: 0 };
         try { mine.details = await ask(next); } catch (err) { mine.isLost = true; return; }
         if (standby !== mine) return;
-        mine.at = startOf(next, mine.details);
-        const speed = isSpeech(next) ? state.speed : 1;
+        const start = nextStart(at);
+        mine.at = start != null ? start : startOf(next, mine.details);
         mine.el.src = mine.details.url;
-        mine.el.defaultPlaybackRate = mine.el.playbackRate = speed;
-        mine.el.volume = state.volume;
-        mine.el.muted = state.isMuted;
+        noteSpeed(at, speedIn(mine.details.speed));
+        tune(mine.el, speedOf(next));
     };
     const onStandbyError = async () => {
         const mine = standby;
@@ -393,7 +482,7 @@
         else if (reason === "missing" && !tries.isAsked) { tries.isAsked = true; again(); }
         else giveUp(reason === "missing" ? text : L("This browser does not play it"));
     };
-    const again = () => { never("retry"); if (state.isPlaying) open(state.index, { at: state.position || null, isAgain: true }); };
+    const again = () => { never("retry"); if (state.isPlaying) open(state.index, { at: here(), isAgain: true }); };
     const preparing = () => {
         state.status = "preparing";
         state.message = L("This is being prepared. It plays as soon as it is ready");
@@ -427,7 +516,7 @@
         replace(entry.key, Object.assign({}, entry, { problem: why }));
         failures++;
         const next = nextIndex(false), isMusic = entry.kind === "music";
-        if (!isMusic || next < 0 || next === state.index || failures >= Math.min(FAILURES_MOST, state.items.length)) {
+        if (!isMusic || !state.isPlaying || next < 0 || next === state.index || failures >= Math.min(FAILURES_MOST, state.items.length)) {
             stopHere();
             state.status = "failed";
             say(isMusic && failures > 1 ? L("{count} in a row could not be played. The last: {name}. {why}", { count: failures, name, why }) : L("{name} could not be played. {why}", { name, why }));
@@ -492,24 +581,75 @@
         isOwner = true;
         tellTabs({ plays: true });
         if (status === "failed") { failures = 0; tries = freshTries(); }
-        if (wasOver) open(entry.kind === "music" && state.index === state.items.length - 1 ? 0 : state.index, { at: 0 });
+        if (wasOver) open(entry.kind === "music" && state.index === state.items.length - 1 ? 0 : unitAt(state.index)[0], { at: 0 });
         else if (now.key === entry.key && now.el.hasAttribute("src") && !now.el.error) { tune(now.el); tryPlay(now.el); }
-        else open(state.index, { at: state.position || null, isAgain: status === "failed" });
+        else open(state.index, { at: here(), isAgain: status === "failed" });
         toSystem();
         return true;
     };
 
     // ---- progress (moqui.media.watch) ----
 
-    const tell = (type, position) => {
+    // moved: the person went there on purpose
+    const tell = (type, { position = state.position, moved = false } = {}) => {
         const entry = state.current;
         if (!entry) return;
-        const event = { type, item: { id: entry.id, kind: entry.kind, title: entry.title, line: entry.line }, details: now.details, position: position != null ? position : state.position, length: state.length, chapter: state.chapter, speed: isSpeech(entry) ? state.speed : 1 };
+        hear({ type, position, moved });
+        if (entry.progress && type !== "speed") send(entry, type, position, moved);
+    };
+    const hear = (given) => {
+        const { id, kind, title, line, group } = state.current;
+        const event = Object.assign({ item: { id, kind, title, line, group }, details: now.details, position: state.position, length: state.length, chapter: state.chapter, speed: state.speed, moved: false }, given);
         listeners.forEach((fn) => { try { fn(event); } catch (err) { console.error("What a page does with the player's progress failed", err); } });
     };
+
+    // ---- progress to the path that an entry has for it ----
+
+    // the place's revision that this page last read or wrote, by what it is kept for
+    const revisions = new Map();
+    // what waits to be sent, for each the newest, but for an end, which stays. One is under way at a time
+    let waiting = [], isSending = false, sentAt = 0, left = "";
+    const send = (entry, event, position, moved) => {
+        const whole = wholeOf(entry), last = waiting[waiting.length - 1], isLeaving = event === "leave";
+        if (event === "progress" && Date.now() - sentAt < TIMES.sendMs - 1000) return;
+        // a page that is closed is hidden first
+        if (isLeaving && left === entry.key + "@" + Math.floor(position)) return;
+        left = isLeaving ? entry.key + "@" + Math.floor(position) : "";
+        sentAt = Date.now();
+        const params = { id: entry.id, kind: entry.kind, event, position, length: state.length, speed: state.speed, groupId: entry.group ? entry.group.id : "", at: sentAt, moved };
+        const one = { whole, path: entry.progress, parameters: entry.parameters, params };
+        if (last && last.whole === whole && last.params.event !== "end") { params.moved = moved || last.params.moved; waiting.pop(); }
+        waiting = waiting.concat(one).slice(-50);
+        if (isLeaving) flush(); else sendNext();
+    };
+    const post = async (one, keepalive) => {
+        const revision = revisions.get(one.whole);
+        const { json } = await moqui.request(one.path, { method: "POST", params: Object.assign({}, one.params, revision != null ? { revision } : {}), pageParameters: one.parameters, keepalive });
+        const isCurrent = !!state.current && wholeOf(state.current) === one.whole, conflict = json && json.conflict;
+        if (!conflict) { if (json && json.revision != null) revisions.set(one.whole, json.revision); return; }
+        if (!isCurrent) return;
+        // Not taken, as the person was elsewhere since: until they say which, this page's revision stays the old one
+        state.conflict = { id: String(conflict.id != null ? conflict.id : one.params.id), position: number(conflict.position), text: String(conflict.text || L("You were at another place on another device")), revision: json.revision };
+        hear({ type: "conflict", conflict: state.conflict });
+    };
+    const sendNext = async () => {
+        if (isSending || !waiting.length) return;
+        const one = waiting.shift();
+        isSending = true;
+        let isKept = false;
+        try { await post(one); } catch (err) {
+            isKept = isLater(err);
+            if (isKept && !waiting.some((other) => other.whole === one.whole && one.params.event !== "end")) waiting.unshift(one);
+        }
+        isSending = false;
+        if (isKept) later("send", TIMES.sendMs, sendNext); else sendNext();
+    };
+    // the page may go: what waits is sent at once, by requests that outlive it
+    const flush = () => { waiting.splice(0).forEach((one) => post(one, true).catch((err) => { if (isLater(err) && !waiting.some((other) => other.whole === one.whole)) { waiting.push(one); later("send", TIMES.sendMs, sendNext); } })); };
+
     // it sounded, and does not any more
     const leave = () => { if (now.isTold) { now.isTold = false; tell("pause"); } };
-    const onHidden = () => { if (state.current && now.isTold) tell("leave"); keepPlace(); };
+    const onHidden = () => { if (state.current && now.isTold) tell("leave"); flush(); keepPlace(); };
 
     // ---- the sleep timer ----
 
@@ -524,7 +664,7 @@
         const sleep = state.sleep, position = state.position;
         if (!sleep) return null;
         if (sleep.at === "time") return Math.max(0, (sleep.until - Date.now()) / 1000);
-        return Math.max(0, ((sleep.end || state.length) - position) / (isSpeech(state.current) ? state.speed : 1));
+        return Math.max(0, ((sleep.end || state.length) - position) / state.speed);
     };
     const doSleep = (el) => {
         const sleep = state.sleep;
@@ -535,13 +675,18 @@
             if (sleep.end && left < 0.5 && !timers.nap) later("nap", left * 1000, () => { if (state.isPlaying && state.sleep === sleep) asleep(sleep.end); });
             return false;
         }
-        if (left <= 0) { asleep(isSpeech(state.current) ? Math.max(0, el.currentTime - TIMES.sleepBack) : null); return true; }
-        el.volume = left < TIMES.fade ? state.volume * left / TIMES.fade : state.volume;
+        if (left <= 0) {
+            const [index, at] = placeInWhole(state.wholePosition - TIMES.sleepBack);
+            if (isSpeech(state.current) && index !== state.index) { asleep(); const words = state.message; turnTo(index, at); say(words); tell("seek"); toSystem(); keepPlace(); }
+            else asleep(isSpeech(state.current) ? at : null);
+            return true;
+        }
+        el.volume = volumeNow();
         return false;
     };
     const asleep = (to) => {
         state.sleep = null;
-        if (to != null && now.el) { now.el.currentTime = to; state.position = to; }
+        if (to != null && now.el) { now.el.currentTime = to; setPosition(to); }
         halt("person");
         say(L("The sleep timer stopped it"));
     };
@@ -559,13 +704,12 @@
     let isHosted = false, shown = null;
     const toSystem = () => {
         const entry = state.current, app = host(), controls = session();
-        const speed = isSpeech(entry) ? state.speed : 1;
-        const chapter = state.chapters[state.chapter];
+        const speed = state.speed;
         if (app) {
             if (!entry) { if (isHosted) { isHosted = false; app.stop(); } return; }
             if (!isHosted && !state.isPlaying) return;
-            const info = { title: media.nameOf(entry), artist: [chapter && chapter.title, entry.line].filter(Boolean).join(" · "), artworkUrl: isPath(entry.artwork) ? entry.artwork : null, playing: state.isPlaying,
-                position: state.position, duration: state.length || null, rate: speed, hasNext: canNext(), hasPrevious: true };
+            const info = { title: titleOf(entry), artist: lineOf(entry), artworkUrl: isPath(entry.artwork) ? entry.artwork : null, playing: state.isPlaying,
+                position: state.wholePosition, duration: state.wholeLength || null, rate: speed, hasNext: canNext(), hasPrevious: true };
             const text = JSON.stringify(info);
             if (isHosted && text === shown) return;
             shown = text;
@@ -581,14 +725,14 @@
             Object.keys(ACTIONS).forEach((name) => { try { controls.setActionHandler(name, null); } catch (err) { /* not one of this browser's */ } });
             return;
         }
-        const text = JSON.stringify([entry.key, entry.title, entry.line, entry.artwork, chapter && chapter.title]);
+        const text = JSON.stringify([titleOf(entry), lineOf(entry), entry.artwork]);
         if (text !== shown && root.MediaMetadata) {
             if (!shown) Object.keys(ACTIONS).forEach((name) => { try { controls.setActionHandler(name, ACTIONS[name]); } catch (err) { /* not one of this browser's */ } });
             shown = text;
-            controls.metadata = new root.MediaMetadata({ title: media.nameOf(entry), artist: entry.line, album: (chapter && chapter.title) || "", artwork: entry.artwork ? [{ src: new URL(entry.artwork, root.location.href).href }] : [] });
+            controls.metadata = new root.MediaMetadata({ title: titleOf(entry), artist: lineOf(entry), artwork: entry.artwork ? [{ src: new URL(entry.artwork, root.location.href).href }] : [] });
         }
         controls.playbackState = state.isPlaying ? "playing" : "paused";
-        if (controls.setPositionState && state.length) try { controls.setPositionState({ duration: state.length, playbackRate: speed, position: clamp(state.position, 0, state.length) }); } catch (err) { /* a length that is not known yet */ }
+        if (controls.setPositionState && state.wholeLength) try { controls.setPositionState({ duration: state.wholeLength, playbackRate: speed, position: clamp(state.wholePosition, 0, state.wholeLength) }); } catch (err) { /* a length that is not known yet */ }
     };
     const canNext = () => (isSpeech(state.current) && state.chapter + 1 < state.chapters.length) || nextIndex(false) >= 0;
     media.canNext = canNext;
@@ -598,7 +742,7 @@
     let order = null;
     const changed = () => { checkStandby(); toSystem(); keepList(); };
     // Another entry is the current one, not loaded yet
-    const turnTo = (index) => {
+    const turnTo = (index, at = null) => {
         leave();
         settle();
         dropStandby();
@@ -607,7 +751,31 @@
         now.details = null;
         state.status = "";
         state.message = "";
-        show(index, null);
+        show(index, at);
+    };
+    // The entry and the place in it of a place in the whole that plays
+    const placeInWhole = (seconds) => {
+        const [from, to] = unitAt(state.index), at = clamp(Number(seconds) || 0, 0, state.wholeLength || Infinity);
+        if (!state.current.group) return [state.index, at];
+        let index = from;
+        while (index + 1 < to && state.items[index + 1].group.offset <= at) index++;
+        return [index, at - state.items[index].group.offset];
+    };
+    // To a place of an entry, another one or that which plays, by the person or not
+    const seekIn = (index, seconds, moved = true) => {
+        const isHere = index === state.index;
+        never("swap", "nap");
+        if (!isHere) { failures = 0; open(index, { at: Math.max(0, seconds) }); tell("seek", { moved }); return; }
+        const at = clamp(seconds, 0, state.length || Infinity);
+        if (state.status === "ended") state.status = "";
+        wanted = at;
+        setPosition(at);
+        if (now.key === state.current.key) { if (now.el.readyState > 0) now.el.currentTime = at; else now.at = at; }
+        findChapter();
+        findSleepEnd();
+        tell("seek", { moved });
+        toSystem();
+        keepPlace();
     };
     const drop = (keys) => {
         const gone = new Set(keys), at = state.current ? state.current.key : 0;
@@ -632,7 +800,10 @@
         if (els) els.audio.concat(els.video).forEach(release);
         order = null;
         failures = 0;
-        Object.assign(state, { items: [], index: -1, current: null, status: "", message: "", pausedBy: "", position: 0, length: 0, chapters: [], chapter: -1, isShuffled: false, sleep: null, on: false, isQueueShown: false });
+        revisions.clear();
+        lastParts.clear();
+        dropTracks();
+        Object.assign(state, { items: [], index: -1, current: null, status: "", message: "", pausedBy: "", position: 0, length: 0, wholePosition: 0, wholeLength: 0, conflict: null, speed: 1, chapters: [], chapter: -1, isShuffled: false, sleep: null, on: false, isQueueShown: false });
         placeVideo();
         toSystem();
     };
@@ -651,11 +822,10 @@
             failures = 0;
             tries = freshTries();
             const index = typeof options.start === "number" ? clamp(options.start, 0, items.length - 1) : Math.max(0, items.findIndex((entry) => entry.id === String(options.start)));
-            if (options.speed) state.speed = clamp(Number(options.speed) || 1, 0.5, 3);
             if (options.repeat) state.repeat = options.repeat;
             Object.assign(state, { items, isShuffled: false, sleep: null, on: true, isPlaying: false });
-            turnTo(index);
-            state.position = number(options.position);
+            turnTo(index, placeOf(options.position));
+            isMoved = placeOf(options.position) != null;
             if (options.shuffle) media.shuffle(true);
             const isPlaying = go();
             keepList();
@@ -665,9 +835,9 @@
         add(given, options = {}) {
             const items = entriesOf(Array.isArray(given) ? given : [given], options);
             if (!items.length) return 0;
-            const isFirst = !state.items.length, after = options.next ? state.index + 1 : state.items.length;
+            const isFirst = !state.items.length, after = options.next && !isFirst ? unitAt(state.index)[1] : state.items.length;
             if (order) {
-                const at = options.next && state.current ? order.indexOf(state.current.key) + 1 : order.length;
+                const at = options.next && !isFirst ? order.indexOf(state.items[after - 1].key) + 1 : order.length;
                 order.splice(at, 0, ...items.map((entry) => entry.key));
             }
             state.items = state.items.slice(0, after).concat(items, state.items.slice(after));
@@ -678,6 +848,11 @@
         resume: () => go(),
         pause() { if (state.isPlaying) halt("person"); else if (claim) { dropClaim(); state.pausedBy = ""; state.message = ""; } },
         toggle() { if (state.isPlaying) media.pause(); else media.resume(); },
+        /** Play a group of the queue, by the place of its first entry: from the part that was the last to play here */
+        jumpGroup(index) {
+            const [from, to] = unitAt(index), key = state.items[from].group && lastParts.get(state.items[from].group.id), at = state.items.findIndex((entry) => entry.key === key);
+            if (at === state.index) media.resume(); else media.jump(at >= from && at < to ? at : from);
+        },
         /** To an entry of the queue, by its place, and play it */
         jump(index) {
             if (!state.items[index]) return;
@@ -687,39 +862,57 @@
             go();
         },
         next() {
-            if (isSpeech(state.current) && state.chapter + 1 < state.chapters.length) { media.seek(state.chapters[state.chapter + 1].start); return; }
+            if (!state.current) return;
+            if (isSpeech(state.current) && state.chapter + 1 < state.chapters.length) { seekIn(state.index, state.chapters[state.chapter + 1].start); return; }
             const next = nextIndex(false);
-            if (next >= 0) { failures = 0; if (next === state.index) media.seek(0); else open(next); }
+            if (next < 0) return;
+            if (next === state.index || isSameUnit(state.index, next)) seekIn(next, 0); else { failures = 0; open(next); }
         },
         previous() {
-            const chapter = isSpeech(state.current) ? state.chapters[state.chapter] : null, begin = chapter ? chapter.start : 0;
-            if (state.position - begin > TIMES.previous) { media.seek(begin); return; }
-            if (chapter && state.chapter > 0) { media.seek(state.chapters[state.chapter - 1].start); return; }
-            const before = state.index > 0 ? state.index - 1 : state.repeat === "all" ? state.items.length - 1 : state.index;
-            failures = 0;
-            if (before === state.index) media.seek(0); else open(before, { at: 0 });
-        },
-        seek(seconds) {
             if (!state.current) return;
-            const at = clamp(Number(seconds) || 0, 0, state.length || Infinity), isLoaded = now.key === state.current.key && now.el;
-            if (state.status === "ended") state.status = "";
-            never("swap", "nap");
-            state.position = at;
-            if (isLoaded && now.el.readyState > 0) now.el.currentTime = at; else now.at = at;
-            findChapter();
-            findSleepEnd();
-            tell("seek");
-            toSystem();
-            keepPlace();
+            const chapter = isSpeech(state.current) ? state.chapters[state.chapter] : null, begin = chapter ? chapter.start : 0;
+            if (state.position - begin > TIMES.previous) { seekIn(state.index, begin); return; }
+            if (chapter && state.chapter > 0) { seekIn(state.index, state.chapters[state.chapter - 1].start); return; }
+            const before = state.index > 0 ? state.index - 1 : state.repeat === "all" ? state.items.length - 1 : state.index;
+            // the last chapter of the part before
+            if (before < state.index && isSameUnit(state.index, before)) { const chapters = state.items[before].chapters; seekIn(before, chapters.length ? chapters[chapters.length - 1].start : 0); return; }
+            seekIn(before, 0);
         },
-        skip(by) { media.seek(state.position + by); },
+        /** To a place in what plays, of a group in all of it */
+        seek(seconds) { if (state.current) seekIn(...placeInWhole(seconds)); },
+        /** To a place in the file of an entry of the queue, as an event or a bookmark has it. False when it is not in the queue */
+        seekEntry(id, position, moved = true) {
+            const index = state.items.findIndex((entry) => entry.id === String(id));
+            if (index >= 0) seekIn(index, number(position), moved);
+            return index >= 0;
+        },
+        skip(by) { media.seek(state.wholePosition + by); },
+        /** The answer to state.conflict: go to the other device's place, or stay here, which is the one from then on */
+        settleConflict(isGoing) {
+            const conflict = state.conflict;
+            if (!conflict) return;
+            state.conflict = null;
+            if (conflict.revision != null) revisions.set(wholeOf(state.current), conflict.revision);
+            if (!isGoing) tell("seek", { moved: true });
+            else media.seekEntry(conflict.id, conflict.position, false);
+        },
         /** how far back and forward go: 30 seconds of a book, 10 of the rest */
         skipSeconds: () => (state.current && state.current.kind === "book" ? 30 : 10),
-        setSpeed(speed) { state.speed = clamp(Number(speed) || 1, 0.5, 3); if (now.el && state.current) tune(now.el); if (standby) dropStandby(); toSystem(); keepList(); },
+        /** Of the book or film that plays, all its parts; music has none */
+        setSpeed(speed) {
+            if (!isSpeech(state.current)) return;
+            noteSpeed(state.index, speedIn(speed) || 1, true);
+            state.speed = speedOf(state.current);
+            if (now.el) tune(now.el);
+            if (standby) dropStandby();
+            tell("speed");
+            toSystem();
+            keepList();
+        },
         setVolume(volume, isMuted = false) {
             state.volume = clamp(Number(volume) || 0, 0, 1);
             state.isMuted = !!isMuted;
-            if (els) els.audio.concat(els.video).forEach((el) => { el.volume = state.volume; el.muted = state.isMuted; });
+            if (els) els.audio.concat(els.video).forEach((el) => { el.volume = volumeNow(); el.muted = state.isMuted; });
             try { root.localStorage.setItem(VOLUME_KEY, String(state.volume)); } catch (err) { /* no storage */ }
         },
         /** "off", "all" or "one" */
@@ -730,9 +923,11 @@
             if (isOn) {
                 if (state.items.some(isSpeech)) return;
                 order = state.items.map((entry) => entry.key);
-                const rest = state.items.filter((entry) => entry !== state.current);
+                // a group stays together
+                const all = units().map((unit) => state.items.slice(...unit));
+                const first = all.find((unit) => unit.includes(state.current)), rest = all.filter((unit) => unit !== first);
                 for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(root.Math.random() * (i + 1)); [rest[i], rest[j]] = [rest[j], rest[i]]; }
-                state.items = [state.current].concat(rest);
+                state.items = first.concat(...rest);
             } else {
                 const places = new Map(order.map((key, at) => [key, at]));
                 state.items = state.items.slice().sort((a, b) => places.get(a.key) - places.get(b.key));
@@ -742,16 +937,19 @@
             state.index = state.items.indexOf(state.current);
             changed();
         },
+        /** The entry at a place to that of another, each with all of its group */
         move(from, to) {
-            const items = state.items.slice(), [entry] = items.splice(from, 1);
-            if (!entry) return;
-            items.splice(clamp(to, 0, items.length), 0, entry);
+            if (!state.items[from] || !state.items.length) return;
+            const items = state.items.slice(), [first, end] = unitAt(from), [before, after] = unitAt(clamp(to, 0, items.length - 1));
+            if (first === before) return;
+            const moved = items.splice(first, end - first);
+            items.splice(first < before ? after - moved.length : before, 0, ...moved);
             state.items = items;
             state.index = items.indexOf(state.current);
             changed();
         },
-        /** Take the entry at a place out */
-        remove(index) { if (state.items[index]) drop([state.items[index].key]); },
+        /** Take the entry at a place out, with all of its group */
+        remove(index) { if (state.items[index]) drop(state.items.slice(...unitAt(index)).map((entry) => entry.key)); },
         /** The player ends, and nothing of it is kept */
         clear() { leave(); clearAll(); forget(); },
         /** {minutes}, {at: "chapter"} or {at: "track"}, or null for none */
@@ -760,10 +958,10 @@
             findSleepEnd();
             never("nap");
             if (state.sleep && state.sleep.at === "track") dropStandby();
-            if (now.el) now.el.volume = state.volume;
+            if (now.el) now.el.volume = volumeNow();
         },
         /** Minutes more on a sleep timer that counts them */
-        sleepMore(minutes = 5) { if (state.sleep && state.sleep.at === "time") { state.sleep = { at: "time", until: Math.max(Date.now(), state.sleep.until) + minutes * 60000 }; if (now.el) now.el.volume = state.volume; } },
+        sleepMore(minutes = 5) { if (state.sleep && state.sleep.at === "time") { state.sleep = { at: "time", until: Math.max(Date.now(), state.sleep.until) + minutes * 60000 }; if (now.el) now.el.volume = volumeNow(); } },
         /** Show the video in an element of a page. Answers what gives it back to the bar, small, where it goes on; with {pause: true} it stops. */
         showVideo(box) {
             elements();
@@ -773,6 +971,7 @@
                 if (boxes.page !== box) return;
                 if (pause && state.current && state.current.kind === "video") media.pause();
                 boxes.page = null;
+                dropTracks();
                 placeVideo();
             };
         },
@@ -790,50 +989,71 @@
     const keyOf = (name) => moqui.scopedKey("moqui.media." + media.account + name);
     // whether what is kept is this tab's to write: the one that played last
     let isOwner = false, isSignedOut = false, keptFrom = 0;
-    const keep = (name, value) => {
+    // Not once the person signed out or somebody else signed in, in any tab. Nor in an app, whose pages of all servers share one storage: another
+    // server's could write a queue there whose paths this account would then ask
+    const mayKeep = () => !!media.account && isOwner && !isSignedOut && moqui.keepsUnsent();
+    const keep = (name, text) => {
         try {
-            const key = keyOf(name);
-            if (value) root.localStorage.setItem(key, JSON.stringify(value)); else root.localStorage.removeItem(key);
+            if (text) root.localStorage.setItem(keyOf(name), text); else root.localStorage.removeItem(keyOf(name));
         } catch (err) { /* no storage, or full: nothing is kept */ }
     };
+    let keptTurn = 0;
     const keepList = () => { if (!timers.keep) later("keep", 200, writeList); };
-    const writeList = () => {
-        if (!media.account || !isOwner || isSignedOut) return;
+    // the list, sealed as drafts are, since a title says something of the person
+    const writeList = async () => {
+        if (!mayKeep()) return;
+        const mine = ++keptTurn, account = media.account;
         const from = Math.max(0, state.index - 50), items = state.items.slice(from, from + KEPT_MOST);
         if (!items.length || !items.every((entry) => isPath(entry.source))) { forget(); return; }
         const places = order && from === 0 && items.length === state.items.length ? new Map(order.map((key, at) => [key, at])) : null;
+        const text = JSON.stringify({ from, items: items.map(({ id, kind, title, length, group, source, progress, page, parameters, speed, isSpeedByHand }) => ({ id, kind, title, length, group, source, progress, page, parameters, speed, isSpeedByHand })),
+            order: places ? items.map((entry) => places.get(entry.key)) : null, repeat: state.repeat });
+        let sealed = null;
+        try { sealed = await moqui.sealUnsent(text); } catch (err) { return; }
+        // cleared, changed or signed out while it was sealed
+        if (mine !== keptTurn || account !== media.account || !mayKeep()) return;
         keptFrom = from;
-        keep("", { from, items: items.map(({ id, kind, title, length, source, page }) => ({ id, kind, title, length, source, page })), order: places ? items.map((entry) => places.get(entry.key)) : null,
-            repeat: state.repeat, speed: state.speed });
+        keep("", sealed);
         keepPlace();
     };
     const keepPlace = () => {
-        if (!media.account || !isOwner || isSignedOut || !state.current || !isPath(state.current.source)) return;
+        if (!mayKeep() || !state.current || !isPath(state.current.source)) return;
         // near the end of the part of a long queue that is kept
         if (state.index < keptFrom || state.index - keptFrom > KEPT_MOST - 100) keepList();
-        keep(".place", { id: state.current.id, index: state.index, position: Math.floor(state.position) });
+        const at = here(), revision = revisions.get(wholeOf(state.current));
+        keep(".place", JSON.stringify({ id: state.current.id, index: state.index, position: at == null ? null : Math.floor(at), revision }));
     };
-    const forget = () => { never("keep"); if (isOwner) { keep("", null); keep(".place", null); } };
-    const read = (name) => { try { return JSON.parse(root.localStorage.getItem(keyOf(name))); } catch (err) { return null; } };
+    const forget = () => { never("keep"); keptTurn++; if (mayKeep()) { keep("", null); keep(".place", null); } };
+    const read = async () => {
+        try {
+            const text = root.localStorage.getItem(keyOf("")), place = JSON.parse(root.localStorage.getItem(keyOf(".place"))) || {};
+            return text ? [JSON.parse(await moqui.openUnsent(text)), place] : [];
+        } catch (err) { return []; }
+    };
     /** Show, paused, what this account had here before the page was loaded, unless another tab has it */
     media.restore = async () => {
-        const kept = read(""), place = read(".place") || {};
-        if (!kept || !Array.isArray(kept.items) || state.items.length || (await askTabs()) || state.items.length) return;
+        const account = media.account;
+        if (!moqui.keepsUnsent()) return;
+        const [kept, place] = await read();
+        if (!kept || !Array.isArray(kept.items) || state.items.length || (await askTabs()) || state.items.length || account !== media.account || !moqui.keepsUnsent()) return;
         const items = entriesOf(kept.items, {}).filter((entry) => isPath(entry.source));
         if (!items.length) return;
         const index = clamp((Number(place.index) || 0) - (Number(kept.from) || 0), 0, items.length - 1), isIt = items[index].id === String(place.id);
         if (Array.isArray(kept.order) && kept.order.length === items.length) order = items.map((entry, at) => [Number(kept.order[at]), entry.key]).sort((a, b) => a[0] - b[0]).map((one) => one[1]);
-        Object.assign(state, { items, isShuffled: !!order, repeat: ["all", "one"].includes(kept.repeat) ? kept.repeat : "off", speed: clamp(Number(kept.speed) || 1, 0.5, 3), on: true });
+        Object.assign(state, { items, isShuffled: !!order, repeat: ["all", "one"].includes(kept.repeat) ? kept.repeat : "off", on: true });
         isOwner = true;
         tries = freshTries();
-        show(index, isIt ? number(place.position) : 0);
+        show(index, isIt ? placeOf(place.position) : null);
+        if (isIt && place.revision != null) revisions.set(wholeOf(state.current), place.revision);
         keepList();
         // its picture and line, and whether it is still theirs
         const entry = state.current;
         try {
             const details = await ask(entry);
-            if (state.items.includes(entry)) describe(entry, details);
-        } catch (err) { if (!isLater(err) && state.items.includes(entry) && !state.isPlaying) drop([entry.key]); }
+            if (!state.items.includes(entry)) return;
+            describe(entry, details);
+            if (state.current.key === entry.key && here() == null) setPosition(startOf(entry, details));
+        } catch (err) { if (err && err.status === 404 && state.items.includes(entry) && !state.isPlaying) drop([entry.key]); }
     };
 
     // ---- the account's other tabs ----
@@ -872,7 +1092,7 @@
     if (root.addEventListener) {
         root.document.addEventListener("visibilitychange", () => { if (root.document.hidden) onHidden(); else if (timers.retry) again(); });
         root.addEventListener("pagehide", () => { onHidden(); if (timers.keep) writeList(); });
-        root.addEventListener("online", () => { if (timers.retry) again(); });
+        root.addEventListener("online", () => { if (timers.retry) again(); if (timers.send) { never("send"); sendNext(); } });
         // the media keys of a keyboard where the browser gives them to nobody else
         const KEYS = { MediaPlayPause: "toggle", MediaTrackNext: "next", MediaTrackPrevious: "previous", MediaStop: "pause" };
         if (!root.navigator.mediaSession && !host()) root.addEventListener("keydown", (event) => { if (state.on && KEYS[event.key]) { event.preventDefault(); media[KEYS[event.key]](); } });
@@ -880,7 +1100,7 @@
     if (host() && host().on) host().on((event) => { if (!state.on) return; if (ACTIONS[event.action]) ACTIONS[event.action](event); else if (event.action === "audio-output-lost") media.pause(); });
     try { const volume = root.localStorage.getItem(VOLUME_KEY); if (volume !== null) state.volume = clamp(Number(volume) || 0, 0, 1); } catch (err) { /* no storage */ }
     // a sign-out, in this tab or another: moqui.media of every page removes what is kept
-    const signOut = () => { leave(); isSignedOut = true; never("keep"); clearAll(); };
+    const signOut = () => { leave(); waiting = []; isSignedOut = true; never("keep", "send"); clearAll(); };
     moqui.beforeLogoutHooks = moqui.beforeLogoutHooks || new Set();
     moqui.beforeLogoutHooks.add(signOut);
 
@@ -920,19 +1140,19 @@
             }
         },
         render() {
-            const s = this.s, at = this.dragged != null ? this.dragged : s.position, all = Math.max(s.length, at), chapter = s.chapters[s.chapter];
-            const words = L("{at} of {length}", { at: media.timeText(at), length: s.length ? media.timeText(s.length) : "?" });
+            const s = this.s, at = this.dragged != null ? this.dragged : s.wholePosition, length = s.wholeLength, all = Math.max(length, at), chapter = s.chapters[s.chapter];
+            const words = L("{at} of {length}", { at: media.timeText(at), length: length ? media.timeText(length) : "?" });
             // sound runs from the left to the right in every language
             return h("div", { class: "m-media-place", dir: "ltr" }, [
                 h("span", { "aria-hidden": "true" }, media.timeText(at)),
-                h("input", { type: "range", min: 0, max: Math.max(1, all), step: "any", value: at, disabled: !s.length, "aria-label": L("Position"), "aria-valuetext": (chapter && chapter.title ? chapter.title + ", " : "") + words,
+                h("input", { type: "range", min: 0, max: Math.max(1, all), step: "any", value: at, disabled: !length, "aria-label": L("Position"), "aria-valuetext": (chapter && chapter.title ? chapter.title + ", " : "") + words,
                     style: { "--m-media-share": (all ? at / all * 100 : 0) + "%" }, "data-media-seek": "", onKeydown: this.onKeydown,
                     onInput: (event) => { this.dragged = Number(event.target.value); }, onChange: (event) => { this.dragged = null; media.seek(Number(event.target.value)); } }),
-                h("span", { "aria-hidden": "true" }, s.length ? media.timeText(s.length) : "–:––")
+                h("span", { "aria-hidden": "true" }, length ? media.timeText(length) : "–:––")
             ]);
         }
     };
-    const Line = { name: "mMediaLine", render: () => h("div", { class: "m-media-progress", "aria-hidden": "true", dir: "ltr" }, [h("div", { style: { width: (state.length ? clamp(state.position / state.length, 0, 1) * 100 : 0) + "%" } })]) };
+    const Line = { name: "mMediaLine", render: () => h("div", { class: "m-media-progress", "aria-hidden": "true", dir: "ltr" }, [h("div", { style: { width: (state.wholeLength ? clamp(state.wholePosition / state.wholeLength, 0, 1) * 100 : 0) + "%" } })]) };
     const Sleep = {
         name: "mMediaSleep",
         render() {
@@ -942,7 +1162,7 @@
                 isLast ? h(part("q-btn"), { flat: true, dense: true, noCaps: true, color: "primary", noWrap: true, label: L("5 more minutes"), "data-media-sleep-more": "", onClick: () => media.sleepMore(5) }) : null,
                 h(part("q-btn"), { flat: true, dense: true, noCaps: true, round: !sleep, icon: "sym_o_bedtime", label: text || undefined, color: sleep ? "primary" : undefined, "aria-label": L("Sleep timer") + (text ? ": " + text : ""), title: L("Sleep timer"), "aria-haspopup": "menu", "data-media-sleep": "" },
                     { default: () => menu(() => [choice("off", L("Off"), !sleep, () => media.setSleep(null))].concat([5, 15, 30, 60].map((minutes) => choice(minutes, minutesText(minutes), false, () => media.setSleep({ minutes }))),
-                        state.chapters.length ? [choice("chapter", L("End of the chapter"), isAt("chapter"), () => media.setSleep({ at: "chapter" }))] : [], [choice("track", L("At the end of this one"), isAt("track"), () => media.setSleep({ at: "track" }))])) })
+                        state.chapters.length ? [choice("chapter", L("End of the chapter"), isAt("chapter"), () => media.setSleep({ at: "chapter" }))] : [], [choice("track", state.current && state.current.group ? L("At the end of this part") : L("At the end of this one"), isAt("track"), () => media.setSleep({ at: "track" }))])) })
             ]);
         }
     };
@@ -964,7 +1184,7 @@
     const drawOrder = () => {
         const s = state, repeats = { off: L("Repeat is off"), all: L("Repeats all"), one: L("Repeats this one") };
         return [
-            s.items.some(isSpeech) ? null : button("shuffle", s.isShuffled ? L("Back to the order of before") : L("Mix the order"), () => media.shuffle(!s.isShuffled), { "aria-pressed": String(s.isShuffled), color: s.isShuffled ? "primary" : undefined, "data-media-shuffle": "" }),
+            s.items.some(isSpeech) && !s.isShuffled ? null : button("shuffle", s.isShuffled ? L("Back to the order of before") : L("Mix the order"), () => media.shuffle(!s.isShuffled), { "aria-pressed": String(s.isShuffled), color: s.isShuffled ? "primary" : undefined, "data-media-shuffle": "" }),
             button(s.repeat === "one" ? "repeat_one" : "repeat", repeats[s.repeat], () => media.setRepeat({ off: "all", all: "one", one: "off" }[s.repeat]), { color: s.repeat === "off" ? undefined : "primary", "data-media-repeat": s.repeat })
         ];
     };
@@ -977,29 +1197,46 @@
     const artOf = (entry, size) => h("span", { class: "m-media-art", style: { width: size + "px", height: size + "px" }, "aria-hidden": "true" },
         [entry.artwork ? h("img", { src: entry.artwork, alt: "", loading: "lazy", onError: (event) => { event.target.hidden = true; }, onLoad: (event) => { event.target.hidden = false; } }) : null, icon({ book: "menu_book", video: "movie" }[entry.kind] || "music_note")]);
 
-    // The queue: each entry with a button that plays it and a menu; Alt with the up and down arrows moves it, as its handle does
+    // The queue: each entry with a button that plays it and a menu; Alt with the up and down arrows moves it, as its handle does. A group
+    // is one line, with its parts below. Places here are of these lines (units), not of entries
     const Queue = {
         name: "mMediaQueue",
-        data: () => ({ s: state, from: -1, over: -1, said: "" }),
+        data: () => ({ s: state, from: -1, over: -1, said: "", opened: {} }),
+        computed: {
+            units() { return this.s.items.length ? units() : []; },
+            rows() {
+                const items = this.s.items, out = [];
+                this.units.forEach(([from, to], unit) => {
+                    const entry = items[from], isGroup = to - from > 1, isOpen = isGroup && this.isOpen(unit);
+                    out.push({ key: isGroup ? "g" + entry.key : entry.key, entry, index: from, unit, isGroup, isOpen });
+                    if (isOpen) for (let i = from; i < to; i++) out.push({ key: items[i].key, entry: items[i], index: i, unit, isPart: true });
+                });
+                return out;
+            }
+        },
         methods: {
+            isCurrent(unit) { const [from, to] = this.units[unit]; return this.s.index >= from && this.s.index < to; },
+            isOpen(unit) { const { group } = this.s.items[this.units[unit][0]], isOpen = this.opened[group.id]; return isOpen === undefined ? this.isCurrent(unit) : isOpen; },
+            nameOf(unit) { return titleOf(this.s.items[this.units[unit][0]]); },
+            keyOf(unit) { const [from, to] = this.units[unit]; return (to - from > 1 ? "g" : "") + this.s.items[from].key; },
             move(from, to) {
-                if (to < 0 || to >= this.s.items.length || from === to) return;
-                const key = this.s.items[from].key;
-                media.move(from, to);
-                this.said = L("{name} is now number {place} of {count}", { name: media.nameOf(this.s.items[to]), place: to + 1, count: this.s.items.length });
+                if (to < 0 || to >= this.units.length || from === to) return;
+                const key = this.keyOf(from), name = this.nameOf(from);
+                media.move(this.units[from][0], this.units[to][0]);
+                this.said = L("{name} is now number {place} of {count}", { name, place: to + 1, count: this.units.length });
                 this.$nextTick(() => this.focus(key));
             },
-            remove(index) {
-                const next = this.s.items[index + 1] || this.s.items[index - 1];
-                this.said = L("{name} is taken out", { name: media.nameOf(this.s.items[index]) });
-                media.remove(index);
-                if (next) this.$nextTick(() => this.focus(next.key));
+            remove(unit) {
+                const other = this.units[unit + 1] ? unit + 1 : unit - 1, next = other >= 0 ? this.keyOf(other) : null;
+                this.said = L("{name} is taken out", { name: this.nameOf(unit) });
+                media.remove(this.units[unit][0]);
+                if (next) this.$nextTick(() => this.focus(next));
             },
             focus(key) { const el = this.$el.querySelector && this.$el.querySelector("[data-media-key='" + key + "'] .m-media-row-name"); if (el) el.focus(); },
-            onKeydown(event, index) {
+            onKeydown(event, unit) {
                 const by = { ArrowUp: -1, ArrowDown: 1 }[event.key];
-                if (by && event.altKey) { event.preventDefault(); this.move(index, index + by); }
-                else if (event.key === "Delete") { event.preventDefault(); this.remove(index); }
+                if (by && event.altKey) { event.preventDefault(); this.move(unit, unit + by); }
+                else if (event.key === "Delete") { event.preventDefault(); this.remove(unit); }
             },
             onHandle(event, index) {
                 if (event.type === "pointerdown") { if (event.button) return; event.preventDefault(); event.target.setPointerCapture(event.pointerId); this.from = this.over = index; return; }
@@ -1015,28 +1252,41 @@
                 this.from = this.over = -1;
                 if (event.type === "pointerup") this.move(from, over);
             },
-            drawRow(entry, index) {
-                const s = this.s, isCurrent = index === s.index, name = media.nameOf(entry);
-                const act = (key, name, text, run) => closing(h(part("q-item"), { key, clickable: true, dense: true, onClick: run }, { default: () => [h(part("q-item-section"), { avatar: true }, { default: () => icon(name) }), h(part("q-item-section"), null, { default: () => text })] }));
-                return h("div", { key: entry.key, class: ["m-media-row", isCurrent ? "is-current" : "", this.from >= 0 && this.over === index ? (this.over > this.from ? "is-over-after" : "is-over") : ""], role: "listitem", "data-media-row": index, "data-media-key": entry.key }, [
-                    h("span", { class: "m-media-handle", "aria-hidden": "true", onPointerdown: (event) => this.onHandle(event, index), onPointermove: (event) => this.onHandle(event, index), onPointerup: (event) => this.onHandle(event, index), onPointercancel: (event) => this.onHandle(event, index) }, [icon("drag_indicator")]),
-                    h("button", { type: "button", class: "m-media-row-name", "aria-current": isCurrent ? "true" : undefined, "aria-keyshortcuts": "Alt+ArrowUp Alt+ArrowDown Delete", onClick: () => media.jump(index), onKeydown: (event) => this.onKeydown(event, index) }, [
-                        h("span", { class: "ellipsis" }, name), entry.problem ? h("span", { class: "ellipsis m-media-row-line text-negative" }, entry.problem) : entry.line ? h("span", { class: "ellipsis m-media-row-line" }, entry.line) : null]),
-                    isCurrent ? icon("equalizer", "text-primary") : entry.length ? h("span", { class: "m-media-row-line" }, media.timeText(entry.length)) : null,
+            drawPart({ key, entry, index }) {
+                const isCurrent = index === this.s.index;
+                return h("div", { key, class: ["m-media-row is-part", isCurrent ? "is-current" : ""], role: "listitem", "data-media-part": index, "data-media-key": key }, [
+                    h("button", { type: "button", class: "m-media-row-name", "aria-current": isCurrent ? "true" : undefined, onClick: () => media.jump(index) }, [
+                        h("span", { class: "ellipsis" }, media.nameOf(entry)), entry.problem ? h("span", { class: "ellipsis m-media-row-line text-negative" }, entry.problem) : null]),
+                    isCurrent ? icon("equalizer", "text-primary") : entry.length ? h("span", { class: "m-media-row-line" }, media.timeText(entry.length)) : null]);
+            },
+            drawRow(row) {
+                if (row.isPart) return this.drawPart(row);
+                const { key, entry, index, unit, isGroup, isOpen } = row, isCurrent = this.isCurrent(unit), name = titleOf(entry), last = this.units.length - 1;
+                const now = this.units.findIndex((one, i) => this.isCurrent(i)), length = isGroup ? entry.group.length : entry.length, line = !isGroup && entry.problem ? entry.problem : entry.line;
+                const act = (id, name, text, run) => closing(h(part("q-item"), { key: id, clickable: true, dense: true, onClick: run }, { default: () => [h(part("q-item-section"), { avatar: true }, { default: () => icon(name) }), h(part("q-item-section"), null, { default: () => text })] }));
+                return h("div", { key, class: ["m-media-row", isCurrent ? "is-current" : "", this.from >= 0 && this.over === unit ? (this.over > this.from ? "is-over-after" : "is-over") : ""], role: "listitem", "data-media-row": unit, "data-media-key": key }, [
+                    h("span", { class: "m-media-handle", "aria-hidden": "true", onPointerdown: (event) => this.onHandle(event, unit), onPointermove: (event) => this.onHandle(event, unit), onPointerup: (event) => this.onHandle(event, unit), onPointercancel: (event) => this.onHandle(event, unit) }, [icon("drag_indicator")]),
+                    h("button", { type: "button", class: "m-media-row-name", "aria-current": isCurrent && !isOpen ? "true" : undefined, "aria-keyshortcuts": "Alt+ArrowUp Alt+ArrowDown Delete", onClick: () => { if (isGroup) media.jumpGroup(index); else media.jump(index); }, onKeydown: (event) => this.onKeydown(event, unit) }, [
+                        h("span", { class: "ellipsis" }, name), line ? h("span", { class: ["ellipsis m-media-row-line", line === entry.problem ? "text-negative" : ""] }, line) : null]),
+                    isCurrent && !isOpen ? icon("equalizer", "text-primary") : length ? h("span", { class: "m-media-row-line" }, media.timeText(length)) : null,
+                    isGroup ? button(isOpen ? "expand_less" : "expand_more", L("Parts of {name}", { name }), () => { this.opened[entry.group.id] = !isOpen; }, { dense: true, "aria-expanded": String(isOpen), "data-media-parts": "" }) : null,
                     h(part("q-btn"), { flat: true, round: true, dense: true, icon: "sym_o_more_vert", "aria-label": L("What to do with {name}", { name }), "aria-haspopup": "menu" }, { default: () => h(part("q-menu"), null, { default: () => h(part("q-list"), null, { default: () => [
-                        !isCurrent && s.index !== index - 1 ? act("next", "playlist_play", L("Play next"), () => this.move(index, index > s.index ? s.index + 1 : s.index)) : null,
-                        index > 0 ? act("up", "arrow_upward", L("Move up"), () => this.move(index, index - 1)) : null,
-                        index < s.items.length - 1 ? act("down", "arrow_downward", L("Move down"), () => this.move(index, index + 1)) : null,
-                        act("out", "playlist_remove", L("Take out"), () => this.remove(index))] }) }) })
+                        !isCurrent && now !== unit - 1 ? act("next", "playlist_play", L("Play next"), () => this.move(unit, unit > now ? now + 1 : now)) : null,
+                        unit > 0 ? act("up", "arrow_upward", L("Move up"), () => this.move(unit, unit - 1)) : null,
+                        unit < last ? act("down", "arrow_downward", L("Move down"), () => this.move(unit, unit + 1)) : null,
+                        act("out", "playlist_remove", L("Take out"), () => this.remove(unit))] }) }) })
                 ]);
             },
             /** to the entry that plays */
-            showCurrent() { if (this.$refs.list && this.s.index > 3) this.$refs.list.scrollTo(this.s.index, "center-force"); }
+            showCurrent() {
+                const at = this.rows.findIndex((row) => row.index === this.s.index && (row.isPart || !row.isOpen));
+                if (this.$refs.list && at > 3) this.$refs.list.scrollTo(at, "center-force");
+            }
         },
         mounted() { this.$nextTick(() => this.showCurrent()); },
         render() {
             return h("div", { class: "m-media-queue" }, [
-                h(part("q-virtual-scroll"), { ref: "list", items: this.s.items, virtualScrollItemSize: 52, class: "m-media-queue-list", role: "list", "aria-label": L("Queue") }, { default: ({ item, index }) => this.drawRow(item, index) }),
+                h(part("q-virtual-scroll"), { ref: "list", items: this.rows, virtualScrollItemSize: 52, class: "m-media-queue-list", role: "list", "aria-label": L("Queue") }, { default: ({ item }) => this.drawRow(item) }),
                 h("div", { class: "m-visually-hidden", role: "status", "aria-live": "polite" }, this.said)
             ]);
         }
@@ -1076,15 +1326,15 @@
             },
             queueButton() { return button("queue_music", L("Queue"), () => { state.isQueueShown = !state.isQueueShown; }, { "aria-haspopup": "dialog", "aria-expanded": String(this.s.isQueueShown), "data-media-queue": "" }); },
             drawName(entry) {
-                const s = this.s, chapter = s.chapters[s.chapter], line = s.message || [chapter && chapter.title, entry.line].filter(Boolean).join(" · ");
-                return h("button", { type: "button", class: "m-media-name", title: media.nameOf(entry), "data-media-name": "", onClick: this.openPage }, [
-                    h("span", { class: "ellipsis m-media-title" }, media.nameOf(entry)),
+                const s = this.s, line = s.message || lineOf(entry);
+                return h("button", { type: "button", class: "m-media-name", title: titleOf(entry), "data-media-name": "", onClick: this.openPage }, [
+                    h("span", { class: "ellipsis m-media-title" }, titleOf(entry)),
                     line ? h("span", { class: ["m-media-line", s.message ? "is-word" : "ellipsis", s.status === "failed" ? "text-negative" : ""], "data-media-message": s.message ? "" : undefined }, line) : null]);
             },
             drawPanel(entry) {
                 const s = this.s;
                 return h(part("q-card"), { class: "m-media-panel", "data-media-panel": "" }, { default: () => [
-                    h("div", { class: "m-media-panel-head row items-center no-wrap" }, [h("div", { class: "col text-subtitle1 ellipsis" }, L("Queue") + " · " + s.items.length),
+                    h("div", { class: "m-media-panel-head row items-center no-wrap" }, [h("div", { class: "col text-subtitle1 ellipsis" }, L("Queue") + " · " + units().length),
                         button("close", L("Close"), () => { state.isQueueShown = false; }, { "data-media-panel-close": "" })]),
                     h("div", { class: "m-media-panel-now" }, [h("div", { class: "row items-center no-wrap" }, [artOf(entry, 56), this.drawName(entry)]), h(Place), drawTransport(),
                         h("div", { class: "row items-center justify-center" }, [drawOrder(), drawSpeed(), h(Sleep), drawVolume()])]),
@@ -1109,6 +1359,11 @@
                 h("div", { class: "m-media-more" }, [this.isWide ? drawOrder() : null, drawSpeed(), h(Sleep), this.isWide ? drawVolume() : null, this.queueButton(), button("close", L("End the player"), () => media.clear(), { "data-media-close": "" })]));
             return h(part("q-footer"), { class: ["m-media-foot", this.isNarrow ? "m-media-foot--narrow" : ""], role: "region", "aria-label": L("Player"), "data-page-foot": "", "data-media-bar": "", "data-assist-self": "" }, { default: () => [
                 this.isNarrow ? h(Line) : null,
+                // the server has a later place of this one, from another device
+                s.conflict ? h("div", { class: "m-media-ask", role: "group", "aria-label": L("Another place"), "data-media-conflict": "" }, [
+                    h("span", { class: "m-media-ask-text", role: "status" }, s.conflict.text),
+                    h("span", { class: "row no-wrap" }, [s.items.some((one) => one.id === s.conflict.id) ? h(part("q-btn"), { flat: true, noCaps: true, color: "primary", label: L("Go there"), "data-media-go-there": "", onClick: () => media.settleConflict(true) }) : null,
+                    h(part("q-btn"), { flat: true, noCaps: true, label: L("Stay here"), "data-media-stay-here": "", onClick: () => media.settleConflict(false) })])]) : null,
                 h("div", { class: "m-media-foot-row" }, parts),
                 h("div", { class: "m-visually-hidden", role: "status", "aria-live": "polite", "data-media-said": "" }, s.message),
                 h(part("q-dialog"), { modelValue: s.isQueueShown, "onUpdate:modelValue": (isShown) => { state.isQueueShown = isShown; }, position: this.isNarrow ? "bottom" : "right", fullHeight: !this.isNarrow, "aria-label": L("Player") }, { default: () => (state.current ? this.drawPanel(state.current) : null) })

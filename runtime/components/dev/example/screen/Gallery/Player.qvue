@@ -17,7 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
         <q-btn unelevated no-caps color="primary" icon="sym_o_album" label="An album" data-play="album" @click="album()"></q-btn>
         <q-btn outline no-caps icon="sym_o_playlist_add" label="Add a track" data-play="add" @click="add(false)"></q-btn>
         <q-btn outline no-caps icon="sym_o_playlist_play" label="Play a track next" data-play="next" @click="add(true)"></q-btn>
-        <q-btn outline no-caps icon="sym_o_menu_book" label="A book with chapters" data-play="book" @click="book()"></q-btn>
+        <q-btn outline no-caps icon="sym_o_menu_book" label="A book of two files" data-play="book" @click="book()"></q-btn>
         <q-btn outline no-caps icon="sym_o_movie" label="A film" data-play="film" @click="film()"></q-btn>
         <q-btn outline no-caps icon="sym_o_history" label="Tracks kept over a reload" data-play="kept" @click="kept()"></q-btn>
         <q-btn outline no-caps icon="sym_o_error" label="Files that are gone or not ready" data-play="broken" @click="broken()"></q-btn>
@@ -69,7 +69,9 @@ module.exports = {
         album() { return moqui.media.play({ items: TRACKS.map((title, n) => this.track(n)), start: 0 }); },
         add(next) { return moqui.media.add(Object.assign(this.track(6 + last++), { line: next ? 'Played next' : 'Added at the end' }), { next }); },
         book() {
-            return moqui.media.play({ items: [1, 2].map((part) => ({ id: 'part-' + part, kind: 'book', title: 'A made-up book, part ' + part, line: 'Sam Jones', artwork: cover(9), length: 180,
+            // two files of three minutes that are one book. Its progress goes to a path, which says once that another device was elsewhere
+            return moqui.media.play({ progress: '/apps/gallery/Player/progress', items: [1, 2].map((part) => ({ id: 'part-' + part, kind: 'book', title: 'Part ' + part, line: 'Sam Jones', artwork: cover(9), length: 180,
+                group: { id: 'book', title: 'A made-up book', index: part - 1, count: 2, offset: (part - 1) * 180, length: 360 },
                 chapters: [0, 40, 100].map((start, n) => ({ title: 'Chapter ' + (part * 3 - 2 + n), start })), source: () => (urls['book' + part] = urls['book' + part] || tone(0, 180, true)) })) });
         },
         film() { return moqui.media.play({ items: [{ id: 'film', kind: 'video', title: 'A ball by the sea', line: 'Twelve seconds', length: 12, source: () => '/apps/gallery/Player/film' }] }); },

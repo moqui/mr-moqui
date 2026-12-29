@@ -7185,7 +7185,7 @@ const messageTemplate = `
                     <!-- a voice note or other sound plays here (an encrypted room's once decrypted) -->
                     <div v-else-if="room.isAudio(file)" class="column q-mt-xs m-chat-audio" :data-file="file.chatAttachmentId" @click.stop>
                         <div class="row items-center no-wrap">
-                            <audio v-if="room.mediaUrl(file) && !room.unplayable[file.chatAttachmentId]" :src="room.mediaUrl(file)" controls preload="metadata" :aria-label="file.fileName" style="max-width:min(300px, 100%);height:40px"
+                            <audio v-if="room.mediaUrl(file) && !room.unplayable[file.chatAttachmentId]" data-sound="voice" :src="room.mediaUrl(file)" controls preload="metadata" :aria-label="file.fileName" style="max-width:min(300px, 100%);height:40px"
                                     @error="room.unplayable[file.chatAttachmentId] = true"></audio>
                             <!-- one the browser cannot play (AMR while its copy is made, Media §2.5): its download -->
                             <q-btn v-else-if="room.unplayable[file.chatAttachmentId]" flat dense no-caps icon="sym_o_download" class="m-tonal" :label="file.fileName" @click="room.download(file)"></q-btn>
@@ -9096,7 +9096,7 @@ const roomTemplate = `
                         <q-item-section style="min-width:0"><q-item-label class="ellipsis">{{file.fileName || t('File')}}</q-item-label>
                             <q-item-label caption class="ellipsis">{{sizeText(file.fileSize)}} · {{nameOf(file.senderUserId, file.senderName)}} · {{shortWhen(file.sentDate)}}</q-item-label>
                             <div v-if="side === 'voice'" class="q-mt-xs m-chat-audio" :data-file="file.chatAttachmentId">
-                                <audio v-if="mediaUrl(file)" :src="mediaUrl(file)" controls preload="metadata" :aria-label="file.fileName" style="width:100%;height:36px"></audio>
+                                <audio v-if="mediaUrl(file)" data-sound="voice" :src="mediaUrl(file)" controls preload="metadata" :aria-label="file.fileName" style="width:100%;height:36px"></audio>
                                 <q-btn v-else flat dense no-caps size="sm" color="primary" icon="sym_o_play_arrow" :label="t('Play the voice note')" @click="openMedia(file)"></q-btn>
                             </div></q-item-section>
                         <q-item-section side top><div class="row no-wrap">
@@ -9410,7 +9410,7 @@ const roomTemplate = `
             </div>
             <div class="col row items-center justify-center" style="min-height:0">
                 <img v-if="onceView.url && onceView.kind === 'photo'" :src="onceView.url" alt="" draggable="false" style="max-width:100%;max-height:100%;object-fit:contain;pointer-events:none">
-                <video v-else-if="onceView.url" :src="onceView.url" autoplay playsinline controls controlslist="nodownload noplaybackrate" disablepictureinpicture
+                <video v-else-if="onceView.url" data-sound="video" :src="onceView.url" autoplay playsinline controls controlslist="nodownload noplaybackrate" disablepictureinpicture
                         style="max-width:100%;max-height:100%" @ended="closeViewOnce"></video>
                 <q-spinner v-else size="40px"></q-spinner>
             </div>
@@ -9487,7 +9487,7 @@ const roomTemplate = `
             <div class="col relative-position row items-center justify-center" style="min-height:0">
                 <m-image-markup v-if="markingImage" :key="viewerFile.chatAttachmentId" :src="mediaUrl(viewerFile)" :name="viewerFile.fileName" :busy="markupBusy" @save="saveMarkup" @close="markingImage=false"/>
                 <img v-if="isImage(viewerFile) && mediaUrl(viewerFile)" :src="mediaUrl(viewerFile)" :alt="viewerFile.fileName" style="max-width:100%;max-height:100%;object-fit:contain">
-                <video v-else-if="isVideo(viewerFile) && mediaUrl(viewerFile)" :key="viewerFile.chatAttachmentId" :src="mediaUrl(viewerFile)" controls playsinline style="max-width:100%;max-height:100%"></video>
+                <video v-else-if="isVideo(viewerFile) && mediaUrl(viewerFile)" data-sound="video" :key="viewerFile.chatAttachmentId" :src="mediaUrl(viewerFile)" controls playsinline style="max-width:100%;max-height:100%"></video>
                 <q-spinner v-else size="40px"></q-spinner>
                 <q-btn v-if="viewer.index > 0" round flat icon="sym_o_chevron_left" size="lg" class="absolute-left q-my-auto m-chat-viewer-prev" style="height:56px;top:0;bottom:0"
                         :aria-label="t('Previous')" @click="viewerStep(-1)"></q-btn>
@@ -18084,6 +18084,7 @@ module.exports = {
                                                             (_ctx.mediaUrl(file))
                                                               ? (_openBlock(), _createElementBlock("audio", {
                                                                   key: 0,
+                                                                  "data-sound": "voice",
                                                                   src: _ctx.mediaUrl(file),
                                                                   controls: "",
                                                                   preload: "metadata",
@@ -19873,6 +19874,7 @@ module.exports = {
                               : (_ctx.onceView.url)
                                 ? (_openBlock(), _createElementBlock("video", {
                                     key: 1,
+                                    "data-sound": "video",
                                     src: _ctx.onceView.url,
                                     autoplay: "",
                                     playsinline: "",
@@ -20267,6 +20269,7 @@ module.exports = {
                                     }, null, 8, ["src", "alt"]))
                                   : (_ctx.isVideo(_ctx.viewerFile) && _ctx.mediaUrl(_ctx.viewerFile))
                                     ? (_openBlock(), _createElementBlock("video", {
+                                        "data-sound": "video",
                                         key: _ctx.viewerFile.chatAttachmentId,
                                         src: _ctx.mediaUrl(_ctx.viewerFile),
                                         controls: "",
@@ -23008,6 +23011,7 @@ module.exports = {
                                                   (_ctx.room.mediaUrl(file) && !_ctx.room.unplayable[file.chatAttachmentId])
                                                     ? (_openBlock(), _createElementBlock("audio", {
                                                         key: 0,
+                                                        "data-sound": "voice",
                                                         src: _ctx.room.mediaUrl(file),
                                                         controls: "",
                                                         preload: "metadata",
@@ -31185,7 +31189,7 @@ module.exports = {
                       ? (_openBlock(), _createElementBlock("div", {
                           key: 0,
                           class: _normalizeClass(["fixed-bottom-right row items-end no-wrap", _ctx.isPhone ? '' : 'q-pr-md']),
-                          style: {"z-index":"3000","pointer-events":"none"}
+                          style: {"z-index":"3000","pointer-events":"none","bottom":"var(--m-foot, 0px)"}
                         }, [
                           (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.docks, (dock) => {
                             return (_openBlock(), _createElementBlock("div", {
@@ -33102,8 +33106,8 @@ module.exports = {
             emits: ['minimize', 'popout', 'popin', 'close'],
             computed: {
                 dockStyle() {
-                    if (this.phone) return { width: '100vw', height: this.minimized ? 'auto' : '100vh' };
-                    return this.minimized ? { width: '280px' } : { width: '540px', height: 'min(600px, 82vh)' };
+                    if (this.phone) return { width: '100vw', height: this.minimized ? 'auto' : 'calc(100vh - var(--m-foot, 0px))' };
+                    return this.minimized ? { width: '280px' } : { width: '540px', height: 'min(600px, 82vh - var(--m-foot, 0px))' };
                 }
             },
             methods: { t },

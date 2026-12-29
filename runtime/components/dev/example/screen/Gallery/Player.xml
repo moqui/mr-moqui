@@ -13,7 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- The player of the shell (moqui.media, docs/ui/Qvt-Client.md, The player) with sounds made on the page (Player.qvue) and a film of
-    twelve seconds (PlayerFilm.webm): an album without a gap, a book with chapters, the film in the page and in the bar, a queue that is
+    twelve seconds (PlayerFilm.webm): an album without a gap, a book of two files with chapters, the film in the page and in the bar, a queue that is
     kept over a reload, and files that are gone or still being made. Not in the menu: /qapps/gallery/Player. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Player" default-menu-include="false" render-modes="qvue,tui">
@@ -24,6 +24,17 @@ along with this software (see the LICENSE.md file). If not, see
             const id = String(ec.web?.requestParameters?.id || '')
             if (/^kept-[1-5]$/.test(id)) ec.web.sendJsonResponse({url: '/apps/gallery/Player/film?part=' + id, length: 12, line: 'Bob Jones'})
             else ec.web.sendJsonError(404, 'Not available')
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- the progress of the book: nothing is saved. A pause in its first ten seconds is answered as if another device had been in the
+        second file since -->
+    <transition name="progress" read-only="true">
+        <actions><script><![CDATA[
+            const {event, id, position, revision} = ec.web?.requestParameters || {}, next = Number(revision || 0) + 1
+            if (event === 'pause' && id === 'part-1' && Number(position) < 10)
+                ec.web.sendJsonResponse({revision: next, conflict: {id: 'part-2', position: 41, text: 'On your phone you were in chapter 5'}})
+            else ec.web.sendJsonResponse({revision: next})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>

@@ -8,6 +8,9 @@
 .m-media-foot--narrow .m-media-foot-row { gap:2px; padding:4px 4px 4px 8px; min-height:56px; }
 .m-media-foot .q-btn { min-width:40px; min-height:40px; }
 .m-media-foot--narrow .q-btn { min-width:44px; min-height:44px; }
+/* a question over it, of two lines on a phone */
+.m-media-ask { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:0 8px; padding:2px 12px; border-bottom:1px solid var(--m-border); }
+.m-media-ask-text { flex:1 1 200px; min-width:0; }
 
 .m-media-art { position:relative; flex:none; display:inline-grid; place-items:center; overflow:hidden; border-radius:6px; background:color-mix(in srgb, var(--m-text, #000) 10%, transparent); color:var(--m-text-muted); font-size:24px; }
 .m-media-art img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
@@ -67,6 +70,7 @@
 .m-media-handle { flex:none; width:32px; height:44px; display:grid; place-items:center; font-size:20px; color:var(--m-text-muted); cursor:grab; touch-action:none; }
 .m-media-row-name { flex:1 1 0; min-width:0; height:44px; display:flex; flex-direction:column; justify-content:center; text-align:start; background:none; border:0; border-radius:6px; padding:0 6px; color:inherit; font:inherit; line-height:1.25; cursor:pointer; }
 .is-current .m-media-row-name { font-weight:600; }
+.m-media-row.is-part { padding-inline-start:36px; }
 .m-media-row-line { font-size:calc(.8125rem * var(--m-fs-small-scale, 1)); font-weight:400; color:var(--m-text-muted); font-variant-numeric:tabular-nums; }
 
 @media (prefers-reduced-motion: reduce) { .m-media-play.is-busy { animation:none; opacity:.7; } }

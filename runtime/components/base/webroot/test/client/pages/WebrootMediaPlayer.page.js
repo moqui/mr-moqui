@@ -31,6 +31,7 @@ app.use(Quasar);
 ["m-media-bar", "m-media-queue"].forEach((name) => app.component(name, moqui.qvt.components[name]));
 const host = document.createElement("div");
 document.body.appendChild(host);
+moqui.claimUnsent("BOB");
 media.bindAccount("BOB");
 app.mount(host);
 
@@ -39,7 +40,6 @@ const fresh = async () => {
     media.clear();
     Object.assign(media.TIMES, { retryMs: 20, skipMs: 20, prepareMs: 60000, ahead: 20, sleepBack: 30 });
     media.setRepeat("off");
-    media.setSpeed(1);
     told = [];
 };
 
@@ -135,6 +135,92 @@ test("the sleep timer: at the end of the chapter, and after minutes with the las
     assert.equal(audios()[0].volume, 1);
 });
 
+test("a book goes on where it was, or where its source says, and an explicit start is the start", async () => {
+    await fresh();
+    let answer = null;
+    const start = () => ({ url: long, start: 20, speed: 1.5 });
+    media.play({ items: [{ id: "a", kind: "book", source: start }, { id: "b", kind: "book", source: () => new Promise((resolve) => { answer = resolve; }) }, { id: "m", source: () => long }] });
+    await until(() => state.position > 20, "the place of its source");
+    assert.equal(state.speed, 1.5);
+    media.seek(33);
+    media.jump(1);
+    await until(() => answer, "the second to be asked");
+    media.seek(7);
+    answer(start());
+    await until(() => state.position > 7, "the second");
+    assert.ok(state.position < 9, "the seek made while it was asked holds: " + state.position);
+    media.jump(0);
+    await until(() => state.position > 33, "the first again");
+    assert.ok(state.position < 35, "where it was");
+    media.setSleep({ at: "track" });
+    media.seek(59.8);
+    await until(() => !state.isPlaying, "the end of it");
+    assert.equal([state.current.id, state.status, state.message].join("|"), "b||The sleep timer stopped it");
+    media.jump(2);
+    assert.equal(state.speed, 1);
+    media.play({ items: [{ id: "a", kind: "book", source: start }], position: 0 });
+    await until(() => state.position > 0, "the start");
+    assert.ok(state.position < 5);
+});
+
+test("it is still during a call, also when its element is played by itself", async () => {
+    await fresh();
+    media.play({ items: tracks(1) });
+    await until(() => state.position > 0, "it to play");
+    const call = moqui.sound.claim({ kind: "call", pause: () => {}, resume: () => {} });
+    try {
+        assert.equal(state.isPlaying, false);
+        const el = audios().find((one) => one.hasAttribute("src"));
+        await el.play().catch(() => {});
+        await until(() => el.paused, "it to be still");
+        assert.equal(state.isPlaying + " " + state.message, "false This does not play during a call");
+    } finally { call.release(false); }
+});
+
+test("the parts of a book are one, and its progress goes to its path", async () => {
+    await fresh();
+    const request = moqui.request, sent = [], page = moqui.pageParameters;
+    let answer = { revision: 5 };
+    moqui.pageParameterNames.x = ["householdPartyId"];
+    moqui.pageParameters = { householdPartyId: "JONES_HH" };
+    moqui.request = async (url, { params, pageParameters }) => {
+        if (url === "/apps/x/source") return { json: { url: long, revision: 4 } };
+        sent.push(Object.assign({ url, pageParameters }, params));
+        return { json: answer };
+    };
+    try {
+        const part = (index) => ({ id: "p" + index, kind: "book", title: "Part " + (index + 1), length: 60, group: { id: "book", title: "The sea", index, count: 3, offset: index * 60, length: 180 } });
+        media.play({ items: [0, 1, 2].map(part).concat({ id: "m" }), source: "/apps/x/source", progress: "/apps/x/progress" });
+        await until(() => sent.length, "the start");
+        assert.deepEqual([sent[0].url, sent[0].event, sent[0].id, sent[0].groupId, sent[0].revision, sent[0].pageParameters.householdPartyId], ["/apps/x/progress", "start", "p0", "book", 4, "JONES_HH"]);
+        media.seek(130);
+        assert.deepEqual([state.current.id, state.position, state.wholePosition, state.wholeLength], ["p2", 10, 130, 180]);
+        media.skip(-30);
+        assert.equal(state.current.id + " " + state.position, "p1 40");
+        const seek = await until(() => sent.find((one) => one.event === "seek" && one.id === "p1"), "the place");
+        assert.deepEqual([seek.position, seek.moved, seek.revision], [40, true, 5]);
+        media.setSpeed(2);
+        assert.ok(state.items.slice(0, 3).every((entry) => entry.speed === 2));
+        media.move(3, 0);
+        assert.equal(ids(), "m p0 p1 p2");
+        await until(() => state.position > 40, "the second part to play");
+        // another device was at another place since
+        answer = { conflict: { id: "p0", position: 12, text: "On your phone you were in part 1" }, revision: 9 };
+        media.pause();
+        const there = await until(() => $("[data-media-go-there]"), "the question");
+        assert.ok($("[data-media-conflict]").textContent.startsWith("On your phone you were in part 1"));
+        answer = { revision: 10 };
+        there.click();
+        assert.equal(state.current.id + " " + state.position, "p0 12");
+        await until(() => sent.some((one) => one.revision === 9), "the place that was chosen");
+        $("[data-media-queue]").click();
+        await until(() => document.querySelectorAll("[data-media-part]").length === 3, "the parts");
+        assert.equal(document.querySelectorAll("[data-media-row]").length, 2);
+        $("[data-media-row='1'] [data-media-parts]").click();
+        await until(() => !$("[data-media-part]"), "the parts to be folded");
+    } finally { media.clear(); moqui.request = request; moqui.pageParameters = page; }
+});
+
 test("the bar is the foot of the page, says what plays, and its queue is moved by keys", async () => {
     await fresh();
     media.play({ items: tracks(3) });
@@ -158,31 +244,40 @@ test("the bar is the foot of the page, says what plays, and its queue is moved b
     assert.equal(moqui.footHeight, 0);
 });
 
-test("kept over a reload are ids, titles and the place, for this account alone, and nothing after a sign-out", async () => {
+test("kept over a reload are ids, titles and the place, sealed, for this account alone, and nothing after a sign-out", async () => {
     await fresh();
-    const request = moqui.request;
-    moqui.request = async (url, { params }) => ({ json: { url: long, line: "Of " + params.id } });
+    const request = moqui.request, page = moqui.pageParameters, asked = [], KEY = "moqui.media.BOB";
+    let refusal = null;
+    moqui.pageParameterNames.x = ["householdPartyId"];
+    moqui.request = async (url, { params, pageParameters }) => { asked.push(pageParameters.householdPartyId); if (refusal) throw refusal; return { json: { url: long, line: "Of " + params.id } }; };
     try {
-        media.play({ items: tracks(3), start: 1, source: "/apps/x/source" });
-        media.clear();
-        const kept = () => JSON.parse(localStorage.getItem("moqui.media.BOB"));
+        moqui.pageParameters = { householdPartyId: "JONES_HH" };
         media.play({ items: tracks(3).map(({ id, title, line }) => ({ id, title, line })), start: 1, source: "/apps/x/source" });
-        await until(() => state.position > 0 && kept(), "it to be kept");
+        await until(() => state.position > 0 && localStorage.getItem(KEY), "it to be kept");
         media.seek(30);
         media.pause();
-        assert.deepEqual(kept().items[1], { id: "t1", kind: "music", title: "Track 1", length: 0, source: "/apps/x/source", page: "" });
-        assert.equal(localStorage.getItem("moqui.media.BOB.place"), '{"id":"t1","index":1,"position":30}');
-        // as a page that loads: nothing is here yet
-        const stored = ["", ".place"].map((name) => ["moqui.media.BOB" + name, localStorage.getItem("moqui.media.BOB" + name)]);
-        media.clear();
-        assert.equal(kept(), null);
-        stored.forEach(([key, value]) => localStorage.setItem(key, value));
-        await media.restore();
+        assert.ok(!localStorage.getItem(KEY).includes("Track"), "a title is not in the clear");
+        const list = JSON.parse(await moqui.openUnsent(localStorage.getItem(KEY)));
+        assert.deepEqual(list.items[1], { id: "t1", kind: "music", title: "Track 1", length: 0, group: null, source: "/apps/x/source", progress: "", page: "", parameters: { householdPartyId: "JONES_HH" }, speed: 0, isSpeedByHand: false });
+        assert.equal(localStorage.getItem(KEY + ".place"), '{"id":"t1","index":1,"position":30}');
+        // as a page that loads, of another household: nothing is here yet
+        const stored = ["", ".place"].map((name) => [KEY + name, localStorage.getItem(KEY + name)]);
+        moqui.pageParameters = { householdPartyId: "OTHER_HH" };
+        const reload = async () => { media.clear(); stored.forEach(([key, value]) => localStorage.setItem(key, value)); await media.restore(); };
+        refusal = { status: 403 };
+        await reload();
+        assert.equal(ids(), "t0 t1 t2");
+        refusal = { status: 404 };
+        await reload();
+        assert.equal(ids(), "t0 t2");
+        refusal = null;
+        await reload();
         assert.equal([state.current.id, state.current.line, state.position, state.isPlaying].join(" "), "t1 Of t1 30 false");
+        assert.deepEqual(Array.from(new Set(asked)), ["JONES_HH"]);
         media.bindAccount("CAROL");
-        assert.equal(kept(), null);
+        assert.equal(localStorage.getItem(KEY), null);
         localStorage.setItem("moqui.media.CAROL", "{}");
         moqui.beforeLogoutHooks.forEach((hook) => hook());
         assert.equal(state.on + " " + Object.keys(localStorage).filter((key) => key.startsWith("moqui.media.")).length, "false 0");
-    } finally { moqui.request = request; }
+    } finally { moqui.request = request; moqui.pageParameters = page; }
 });

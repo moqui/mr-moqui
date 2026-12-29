@@ -100,7 +100,7 @@ of it before it reaches a network. Without the seal the encrypted fields do not 
 | **Vault device memory, delivery, recovery session** | By the person's app; by a sender for one recipient; by a holder of a recovery share | The memory's half in an encrypted field, the other half on the device; the others sealed to one key | Memory 8 hours, at most 24. Recovery session one day. A delivery has no end date | Memory: Lock, sign-out, a new personal key. Session: its holder or any member | A filed delivery, still sealed |
 
 What a browser keeps by itself is the pages' settings, sealed drafts, unsent messages, the chat's keys and the queue of the
-[player](../ui/Qvt-Client.md#the-player) (ids and titles, not sealed): no password, login key or session id beside the cookie.
+[player](../ui/Qvt-Client.md#the-player) (ids, titles and paths, sealed as drafts are; the current id and place beside it in the clear): no password, login key or session id beside the cookie.
 Signing out clears the queue, the drafts and the unsent messages, and asks first when there are some of the last two.
 
 ## Links and codes given to someone
