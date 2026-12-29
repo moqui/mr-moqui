@@ -389,6 +389,28 @@ fn a_username_holds_its_quota() {
     let _ = net.start;
 }
 
+/// The server takes RFC 8489's USERHASH for a name it was given, which says nothing of whose it is: such a request is
+/// refused, so it gets no relay past the leg's quota.
+#[test]
+fn a_hashed_username_gets_no_relay() {
+    let mut net = Net::new(1);
+    let (user, pass) = credential(SECRET, "LEG1", unix_now() + 600);
+    let mut named = net.client(5000, &user, &pass);
+    net.run(&mut [&mut named], Duration::from_secs(1));
+    assert!(named.allocated().is_some());
+    let relays = net.next_relay;
+    let mut config = ClientConfig::new(TurnCredentials::new(&user, &pass));
+    config.set_anonymous_username(turn_server_proto::stun::auth::Feature::Required);
+    let mut hashed = Client {
+        client: TurnClientUdp::allocate(addr(2, 5001), listen(), config),
+        events: Vec::new(),
+        received: Vec::new(),
+    };
+    net.run(&mut [&mut hashed], Duration::from_secs(2));
+    assert!(hashed.allocated().is_none());
+    assert_eq!(net.next_relay, relays, "no relay was asked for");
+}
+
 /// SEC-COM-17: the quota is the leg's, whatever username of it asks: each request for ICE servers gives the leg a new
 /// username, which must not bring a fresh quota.
 #[test]
@@ -444,6 +466,41 @@ fn allocate(username: &str, protocol: u8, signed: Option<(&str, &str, &str)>) ->
         request.add_message_integrity(&key, IntegrityAlgorithm::Sha1).unwrap();
     }
     request.finish()
+}
+
+/// The server reads the last USERNAME of a request and [`Turn`] one: a request with two could name a leg with no quota
+/// left, or a revoked one, behind another name, so it is refused.
+#[test]
+fn a_request_with_two_usernames_is_refused() {
+    let mut net = Net::new(1);
+    let (user, pass) = credential(SECRET, "LEG1", unix_now() + 600);
+    let mut client = net.client(5000, &user, &pass);
+    net.run(&mut [&mut client], Duration::from_secs(1));
+    assert!(client.allocated().is_some());
+
+    let from = addr(3, 7000);
+    let request = allocate("nobody", RequestedTransport::UDP, None);
+    net.turn.handle_client(net.now, Proto::Udp, from, listen(), &request);
+    let answer = answers_to(&mut net, from).pop().expect("a 401");
+    let answer = Message::from_bytes(&answer).unwrap();
+    let realm = answer.attribute::<Realm>().unwrap().realm().to_string();
+    let nonce = answer.attribute::<Nonce>().unwrap().nonce().to_string();
+    let mut request = Message::builder_request(ALLOCATE, MessageWriteVec::new());
+    for name in ["nobody", user.as_str()] {
+        request.add_attribute(&Username::new(name).unwrap()).unwrap();
+    }
+    request
+        .add_attribute(&RequestedTransport::new(RequestedTransport::UDP))
+        .unwrap();
+    request.add_attribute(&Realm::new(&realm).unwrap()).unwrap();
+    request.add_attribute(&Nonce::new(&nonce).unwrap()).unwrap();
+    let key: MessageIntegrityCredentials = LongTermKeyCredentials::new(user, pass, realm).into();
+    request.add_message_integrity(&key, IntegrityAlgorithm::Sha1).unwrap();
+    let both = request.finish();
+    net.turn.handle_client(net.now, Proto::Udp, from, listen(), &both);
+    let asked =
+        std::iter::from_fn(|| net.turn.poll_output()).any(|out| matches!(out, TurnOutput::AllocateRelay { .. }));
+    assert!(!asked, "no relay is asked for");
 }
 
 /// The server's answers to `to` since the last call.

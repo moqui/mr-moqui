@@ -362,7 +362,8 @@ lasts until it expires (5 minutes). Its rules:
 - **Limits:** two allocations per credential, `media-server/turn-server@max-allocations` in all, and `media-server/turn-server@max-kbps` each way per
   allocation; excess data is dropped. A stream buffers at most 64 KiB without a whole message. No TCP relays to
   peers are offered.
-  The two allocations are counted by the request's leg, over all of its usernames. A username is given to the server's
+  The two allocations are counted by the request's leg, over all of its usernames. `turn-server-proto` also takes
+  RFC 8489's USERHASH, and the last of two USERNAMEs, so a request with either is dropped before it (SEC-COM-269). A username is given to the server's
   user table only when the request's MESSAGE-INTEGRITY holds for that name's password (`admit_message`,
   `Message::validate_integrity`); any other request gets the server's 401, as an unknown name does (plans/archive/Security-Review.md
   SEC-COM-13, fixed). turn-server-proto has no removal, so names that proved their password stay for the life of the

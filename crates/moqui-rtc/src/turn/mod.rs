@@ -36,8 +36,10 @@
 //!   from then on and closes its
 //!   relays, with no new `media-server/turn-server@auth-secret`. A leg of a pairing is never an XMPP user's own.
 //! - **Quotas:** allocations per leg (whatever username of it asks) and in all, and a bandwidth per allocation, past
-//!   which data is dropped. The servers are given a username only for a request whose MESSAGE-INTEGRITY holds for it,
-//!   and an ALLOCATE is remembered only from such a request, until the server allocates for it or answers it otherwise.
+//!   which data is dropped. A request that names its user by a hash (USERHASH) or by two names is dropped: whose it
+//!   is cannot be told as the server tells it. The servers are given a username only for a request whose
+//!   MESSAGE-INTEGRITY holds for it, and an ALLOCATE is remembered only from such a request, until the server allocates
+//!   for it or answers it otherwise.
 //! - **Revocation** ([`Turn::revoke_leg`]): the leg's username is refused from then on, its allocations' relay sockets
 //!   close, and nothing more is relayed for them.
 //!
@@ -59,10 +61,11 @@ use turn_server_proto::api::{
 use turn_server_proto::server::TurnServer;
 use turn_server_proto::types::attribute::XorPeerAddress;
 use turn_server_proto::types::message::{ALLOCATE, CHANNEL_BIND, CREATE_PERMISSION, REFRESH};
-use turn_server_proto::types::stun::attribute::Username;
+use turn_server_proto::types::stun::attribute::{Userhash, Username};
 use turn_server_proto::types::stun::message::{
     LongTermKeyCredentials, Message, MessageClass, MessageIntegrityCredentials,
 };
+use turn_server_proto::types::stun::prelude::{Attribute, AttributeFromRaw, AttributeStaticType};
 use turn_server_proto::types::{AddressFamily, TransportType};
 
 use crate::sfu::Proto;
@@ -553,6 +556,13 @@ impl Turn {
         if message.class() != MessageClass::Request {
             return true;
         }
+        // the quota and a revocation go by the one name read here. The server would also take RFC 8489's USERHASH of a
+        // name it was given, and of two names the last
+        let count = |kind| message.iter_attributes().filter(|(_, a)| a.get_type() == kind).count();
+        if count(Userhash::TYPE) > 0 || count(Username::TYPE) > 1 {
+            tracing::debug!("TURN request refused: a hashed username, or more than one");
+            return false;
+        }
         let username = message.attribute::<Username>().ok().map(|u| u.username().to_string());
         let mut request_leg = None;
         let mut proven = false;
@@ -604,14 +614,19 @@ impl Turn {
         } else if method == CREATE_PERMISSION || method == CHANNEL_BIND {
             let transaction = message.transaction_id();
             let leg = self.allocations.get(&(listen, from)).map(|a| Arc::clone(&a.leg));
-            let mut n = 0;
-            while let Ok(peer) = message.nth_attribute::<XorPeerAddress>(n) {
+            for (_, peer) in message
+                .iter_attributes()
+                .filter(|(_, a)| a.get_type() == XorPeerAddress::TYPE)
+            {
+                // one that cannot be read refuses the request: the server may pass over it and take the next
+                let Ok(peer) = XorPeerAddress::from_raw(peer) else {
+                    return false;
+                };
                 let peer = peer.addr(transaction);
                 if !self.peer_allowed(peer, method == CREATE_PERMISSION, leg.as_deref()) {
                     tracing::debug!("TURN permission refused for {peer}: not a media node's media port");
                     return false;
                 }
-                n += 1;
             }
         } else if method == REFRESH {
             if let Some(a) = self.allocations.get(&(listen, from)) {
