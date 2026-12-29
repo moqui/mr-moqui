@@ -2300,28 +2300,44 @@ fn unmapped(address: std::net::IpAddr) -> std::net::IpAddr {
     }
 }
 
-/// Whether a call to `target` stays inside this organization's network as far as its address tells: each endpoint it may
-/// go to (its own, or those of its pool) is in this process, or is marked local and has an address that resolves only to
-/// those of the own network ([`moqui_lib::net::inside_address`]), but for link-local ones beside them, which no call reaches.
-/// A name that does not resolve is not inside. The call holds its own lookup to the same ([`EndpointConf::direct`]). What a
-/// program at such an address does with the words is not known here.
-pub(crate) fn inside_only(target: &Target) -> bool {
-    let inside = |endpoint: &EndpointConf| {
+/// Why a call to `target` may leave this organization's network as far as its address tells, for the log; none when it stays
+/// inside: each endpoint it may go to (its own, or those of its pool) is in this process, or is marked local and has an
+/// address that resolves only to those of the own network ([`moqui_lib::net::inside_address`]), but for link-local ones beside
+/// them, which no call reaches. A name that does not resolve is not inside. The call holds its own lookup to the same
+/// ([`EndpointConf::direct`]). What a program at such an address does with the words is not known here.
+pub(crate) fn not_inside(target: &Target) -> Option<String> {
+    let away = |endpoint: &EndpointConf| {
         if endpoint.protocol.in_process() {
-            return true;
+            return None;
+        }
+        if !endpoint.local {
+            return Some(format!("endpoint {} is not marked local", endpoint.id));
         }
         let url = endpoint.request_url();
         let addresses = match moqui_lib::http::host_address(&url) {
             Some(address) => vec![address],
             None => resolved(&url),
         };
-        let mut reached = addresses
+        let (beside, reached): (Vec<_>, Vec<_>) = addresses
             .into_iter()
-            .filter(|address| !moqui_lib::net::link_local_address(*address))
-            .peekable();
-        endpoint.local && reached.peek().is_some() && reached.all(moqui_lib::net::inside_address)
+            .partition(|address| moqui_lib::net::link_local_address(*address));
+        let named = |addresses: &[std::net::IpAddr]| {
+            let addresses: Vec<String> = addresses.iter().map(ToString::to_string).collect();
+            Some(format!("endpoint {} is at {}", endpoint.id, addresses.join(", ")))
+        };
+        let outside: Vec<_> = reached
+            .iter()
+            .copied()
+            .filter(|address| !moqui_lib::net::inside_address(*address))
+            .collect();
+        match (outside.is_empty(), reached.is_empty(), beside.is_empty()) {
+            (false, ..) => named(&outside),
+            (_, false, _) => None,
+            (_, _, false) => named(&beside),
+            _ => Some(format!("endpoint {} has no address", endpoint.id)),
+        }
     };
-    goes_to(target).all(inside)
+    goes_to(target).find_map(away)
 }
 
 /// The endpoints a call to `target` may go to: the members of its pool, or its own where it has none.

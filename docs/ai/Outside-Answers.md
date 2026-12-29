@@ -38,7 +38,9 @@ By default only inside the organization's network. The endpoint must be marked l
 helper of a pool, must resolve only to addresses of a network of one's own: loopback, `10.0.0.0/8`, `172.16.0.0/12`,
 `192.168.0.0/16`, `100.64.0.0/10` (a private overlay network) and `fc00::/7`. A name that does not resolve is refused. The
 built-in engine is inside. The call goes there directly, past any proxy of the environment, and is held to the same: it looks the
-name up again and connects to no other address.
+name up again and connects to no other address. Some container hosts are reached at an address that is not on the list
+(`198.18.0.0/15`, `169.254.0.0/16`, `240.0.0.0/4` or `0.0.0.0/8`), as those also lead elsewhere. Such an endpoint is refused, and the
+log names the address: give the model's server an address of the list.
 
 To use a model elsewhere, name its origin: `remote-origin="https://api.example.com"`. Only the conf can do that, so somebody who
 edits an endpoint on the Models page cannot send the questions to another place. The person is told the host first: when the page
@@ -70,7 +72,9 @@ what a title says, so the rows that end with `noArticle` tell which articles or 
 
 An answer is shown only when the model says that the articles answer the question, and names one of them. Web addresses, mail
 addresses and phone numbers it writes are taken out, and so are the ids of its sources, where it lists them. The links are this
-server's own. The words can still be wrong, also because an article is, so the page that shows them says that they are no promise.
+server's own. Amounts, times, dates and abbreviations stay in English, Spanish, German and French; a name with a last part that is
+not known (`Tagen.danach`) is taken for words. The words can still be wrong, also because an article is, so the page that shows
+them says that they are no promise.
 
 | State | Meaning |
 | --- | --- |

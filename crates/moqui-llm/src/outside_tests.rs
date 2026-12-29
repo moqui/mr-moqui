@@ -974,13 +974,18 @@ fn every_member_of_a_pool_is_inside_and_called_directly() {
         member.endpoint.local = true;
     }
     assert_eq!(pooled.endpoint.members.len(), 3);
-    assert!(provider::inside_only(&pooled));
+    assert!(provider::not_inside(&pooled).is_none());
     let mut one_outside = pooled.clone();
     one_outside.endpoint.members[2].endpoint.url = "https://93.184.216.34".to_string();
-    assert!(!provider::inside_only(&one_outside));
+    assert!(provider::not_inside(&one_outside).is_some());
     let mut one_unmarked = pooled.clone();
     one_unmarked.endpoint.members[0].endpoint.local = false;
-    assert!(!provider::inside_only(&one_unmarked));
+    assert!(provider::not_inside(&one_unmarked).is_some());
+    // the log tells which address, as some a container's host has are not taken for inside
+    pooled.endpoint.members[1].endpoint.url = "https://198.19.249.3:9".to_string();
+    let why = provider::not_inside(&pooled).unwrap_or_default();
+    assert!(why.ends_with(" is at 198.19.249.3"), "{why}");
+    pooled.endpoint.members[1].endpoint.url = "https://10.0.0.8:9".to_string();
 
     pooled.endpoint.direct = true;
     let member = pooled.endpoint.members[0].endpoint.clone();

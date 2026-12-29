@@ -261,7 +261,7 @@ pub struct EndpointConf {
     pub local: bool,
     pub disabled: bool,
     /// Never set by the conf or a row: this call uses no proxy and connects only inside this organization's network, as its
-    /// target was accepted for where its address is ([`crate::provider::inside_only`]): a name may answer another by now.
+    /// target was accepted for where its address is ([`crate::provider::not_inside`]): a name may answer another by now.
     pub(crate) direct: bool,
 }
 
