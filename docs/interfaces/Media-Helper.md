@@ -374,9 +374,11 @@ for who may play it and not see where it was made. For photos see [`copy#ImageWi
   codec is made anew of what is known of it, and what FFmpeg has beside a packet is dropped, but for how much of its sound is silence.
 - **Sound is held to its frames.** MP3, AAC with ADTS headers, FLAC, AC-3 and AMR say how long each frame is (FLAC by its checksum), and what is no frame, as a tag
   between two joined files, is left out. Of Opus, Vorbis, ALAC, WMA, PCM and the AAC of an MP4 the container says it, so the copy has each packet as it was. A WAV that
-  does not say how long its sound is ends where the chunks after it begin.
+  does not say how long its sound is, or says it wrong, ends where the chunks after it begin. In a file of nothing but frames (MP3, ADTS, AMR) a frame that no other
+  and not the file's end follows goes too, as one that was cut off takes a part of the tag after it along: the last frame before a tag, some hundredths of a second. The end of an AMR file, and the last frame of an MP3 or ADTS file,
+  may lose what could be text.
 - **A trimmed film** still has what was cut away, and the copy has less of it: nothing after the end but a picture or two that the last ones need, which are then shown,
-  and before the start the pictures from the last whole one on, up to some seconds, **marked as not shown but there** for who looks into the file. To begin at the
+  and before the start the pictures from the last whole one on, often up to 5 seconds or more, and up to 0.1 second of sound, **marked as not shown but there** for who looks into the file. To begin at the
   start itself the film would have to be coded again.
 - **What a copy still says**: that FFmpeg wrote it, but no version; the file's name, which the caller gives; how it was coded, which can hint at a kind of
   camera; a clock's time of day where a stream's timing has one (H.264 picture timing, the groups of MPEG-2), without a date; the name of an MPEG-4, ProRes, MP3 or
@@ -384,9 +386,9 @@ for who may play it and not see where it was made. For photos see [`copy#ImageWi
   to tell; closed captions; and what is seen and heard.
 - **Read again**: the helper reads the finished copy to its end by the same rules. One that says more, is turned another way, shows what was not shown, lacks a stream or a part, or ends
   at another time is removed and the job is `unsupported`.
-- **Not made** (`unsupported`): of a codec that nobody has looked into, such as DV, whose tapes have the date and place in each picture, or DTS; of a film made of
-  several pieces of its file, or trimmed at the start where the copy cannot be an MP4; of one that changes how it is coded on the way; of a WAV without a length over 64 MiB, or
-  whose end cannot be told; of files joined to one whose times begin anew (Ogg). Never made
+- **Not made** (`unsupported`): of a codec that nobody has looked into, such as DV, whose tapes have the date and place in each picture, or DTS; of an old QuickTime film whose index is compressed; of a film made of
+  several pieces of its file, or trimmed at the start where the copy cannot be an MP4; of one that changes how it is coded on the way; of a WAV without a length whose
+  end cannot be told, or that has over 64 MiB and no chunks after its sound; of files joined to one whose times begin anew (Ogg). Never made
   is a copy of a file over the store's limit (`refused`), or without a helper, or with one older than protocol 4 (`notAvailable`).
 
 **It never waits.** The answer is `copyLocation`, or `preparing` while a thread of the server has the copy made (one for a file, however many ask), so a page asks

@@ -960,6 +960,9 @@ interface MoquiResourceFacade {
      * and size to give sendPinnedResourceResponse. On disk:// its size and modification time. Null for a file:// one or
      * nothing there. */
     getContentAddress(location: string): { kind: "git-lfs" | "git-object" | "content-blob" | "digest" | "file-time"; id: string; size: number; tag: string } | null;
+    /** What a page's address or an ETag has in place of a content's tag: for a disk:// file, or what was made of one, a name
+     * by the server's key, as its tag says its size and time, the same on every server of an installation; else the tag. */
+    getPublicTag(tag: string): string;
     /** A page of the files under a location (dbresource://, git://, disk://), a folder's files before its folders, by name in
      * the order of their UTF-8 bytes. `after` of a page asks for the next one, and only a null `after` is the end: a page may
      * be short or empty. `limit` is 500 and at most 5000. With `sinceVersion` on git:// (the `versionName` of an earlier

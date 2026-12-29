@@ -387,6 +387,11 @@ fn a_changed_file_of_the_same_size_is_another_content() {
             .set_modified(time)
     };
     set_time(scratch.at("a.txt"), past).unwrap();
+    let _lock = crate::user::session::cookie_property_lock();
+    moqui_lib::env::set_property(
+        "moqui_conf__webapp_list__webapp__WEBROOT__session_config__cookie_key",
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [7; 32]),
+    );
     let context = world(&scratch);
     let resources = context.factory().resource();
     let location = "disk://box/a.txt";
@@ -402,11 +407,10 @@ fn a_changed_file_of_the_same_size_is_another_content() {
         let file = resources.open(location).unwrap().unwrap();
         let sent = send_pinned_response(&file, "a.txt", FileDisposition::Inline, &address.tag, address.size).unwrap();
         let response = crate::web::take_response();
-        // which names the content, and not its size and time
-        let etag = response
-            .header("ETag")
-            .map(|tag| (tag.len(), tag.starts_with("\"file-")));
-        assert!(etag.is_none_or(|etag| etag == (39, true)), "{etag:?}");
+        // the name that an address has too, and not its size and time
+        let name = super::public_tag(&address.tag).unwrap();
+        assert!(name.starts_with("file-") && name.len() == 37, "{name}");
+        assert!(response.header("ETag").is_none_or(|etag| etag == format!("\"{name}\"")));
         (sent, response.status)
     };
     assert_eq!(pinned("GET"), (Pinned::Sent, 200));

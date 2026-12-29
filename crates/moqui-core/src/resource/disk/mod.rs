@@ -242,12 +242,29 @@ fn millis(modified: i128) -> Option<i64> {
 }
 
 /// How the tag of a file of this storage begins.
-pub(crate) const TAG: &str = "disk-";
+const TAG: &str = "disk-";
 
 /// The strong tag of a file: the same size and time are the same content here. It is for the server's own records; a
-/// response has a digest of it ([`crate::web::send_pinned_response`]).
+/// response and an address have [`public_tag`] of it.
 fn tag_of(meta: &Meta) -> String {
     format!("{TAG}{}-{}", meta.len, meta.modified)
+}
+
+/// What a browser is told in place of a content's tag, in an `ETag` or an address: for a file of this storage, or what was
+/// made of one, a name by the server's key, since its size and the time it was changed say when a photo was taken; for
+/// other storage the tag.
+///
+/// # Errors
+///
+/// The server has no key ([`crate::user::keyed_name`]).
+pub fn public_tag(tag: &str) -> Result<String, moqui_lib::error::Error> {
+    if !tag.starts_with(TAG) {
+        return Ok(tag.to_string());
+    }
+    Ok(format!(
+        "file-{}",
+        crate::user::keyed_name("moqui.resource.disk.tag", tag)?
+    ))
 }
 
 fn stat_of(meta: &Meta) -> Option<ResourceStat> {

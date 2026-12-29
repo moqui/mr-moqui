@@ -2088,8 +2088,7 @@ fn refuse_method() {
 }
 
 /// `checksum` as a strong `ETag`, quoted: the characters of an entity tag (RFC 9110 §8.8.3), visible ASCII without
-/// `"`, and not weak. One made of a `disk://` file's tag, which is its size and the time it was changed, goes out as a
-/// digest: when a photo was taken is not said by the way.
+/// `"`, and not weak. One made of a `disk://` file's tag goes out as [`crate::resource::disk::public_tag`].
 fn pinned_tag(checksum: &str) -> Result<String, Error> {
     let checksum = checksum.trim();
     let valid = !checksum.is_empty()
@@ -2101,11 +2100,7 @@ fn pinned_tag(checksum: &str) -> Result<String, Error> {
             "a pinned response's checksum must be a strong entity tag: visible ASCII, no quote, not W/",
         ));
     }
-    if checksum.starts_with(crate::resource::disk::TAG) {
-        let digest = moqui_lib::codec::hex_encode(&<sha2::Sha256 as sha2::Digest>::digest(checksum.as_bytes()));
-        return Ok(format!("\"file-{}\"", &digest[..32]));
-    }
-    Ok(format!("\"{checksum}\""))
+    Ok(format!("\"{}\"", crate::resource::disk::public_tag(checksum)?))
 }
 
 /// `ec.web.sendPinnedResourceResponse(location, checksum, size, inline, fileName)`: the file at `location#versionName`
