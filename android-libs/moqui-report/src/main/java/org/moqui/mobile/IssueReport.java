@@ -27,6 +27,9 @@ import org.json.JSONObject;
 /**
  * Shared native anonymous issue reporter with parameterized route and default action.
  * Diagnostics are off by default and require explicit user opt-in.
+ *
+ * Each app gives the public key of its own issue service, in its manifest ({@link #META_PUBLIC_KEY}) or its
+ * {@link Config}: there is none by default, and without one nothing is sent.
  */
 public final class IssueReport {
     public static final String META_REPORT_ROUTE = "org.moqui.mobile.REPORT_ROUTE";
@@ -40,8 +43,13 @@ public final class IssueReport {
 
     private static final String ALIAS = "issue-report-v1";
     private static final String ENABLED = "report-telemetry";
-    private static final String DEFAULT_PUBLIC_KEY =
-        "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1a0rZjpP0sU4HszMGSI9/uIGE9y/8uDs5VYInbc26b9U8pxDKL7JTnawm3cZGreVMx7iLWHNJ8sRhhvqduqZGA==";
+    private static final String TAG = "IssueReport";
+    static final String NO_KEY_LOG = "No reports are sent: this app gives no usable public key of its issue service. Set the "
+        + "manifest meta-data " + META_PUBLIC_KEY + " (or IssueReport.Config publicKey) to an EC public key, X.509 in base64.";
+    static final String NO_KEY_TEXT = "This app is not set up to send reports.";
+    static final String NO_ROUTE_TEXT = "Issue service unavailable. Update your apps and reopen this form.";
+    /** Where the developer is told; a test's own. */
+    static java.util.function.Consumer<String> log = text -> android.util.Log.e(TAG, text);
 
     /** Four distinct delivery outcomes for anonymous report submission. */
     public enum DeliveryOutcome {
@@ -60,10 +68,12 @@ public final class IssueReport {
         public final String reportRoute;
         public final String defaultAction;
         public final String directoryAction;
+        /** The issue service's EC public key (X.509, base64), empty for none: then nothing is sent. */
         public final String publicKey;
 
+        /** With no key, so for an app whose manifest gives it. */
         public Config(String reportRoute, String defaultAction) {
-            this(reportRoute, defaultAction, DEFAULT_DIRECTORY_ACTION, DEFAULT_PUBLIC_KEY);
+            this(reportRoute, defaultAction, DEFAULT_DIRECTORY_ACTION, "");
         }
 
         public Config(String reportRoute, String defaultAction, String directoryAction, String publicKey) {
@@ -71,8 +81,7 @@ public final class IssueReport {
             this.defaultAction = normalizeAction(defaultAction);
             this.directoryAction = (directoryAction == null || directoryAction.trim().isEmpty())
                 ? DEFAULT_DIRECTORY_ACTION : directoryAction.trim();
-            this.publicKey = (publicKey == null || publicKey.trim().isEmpty())
-                ? DEFAULT_PUBLIC_KEY : publicKey.trim();
+            this.publicKey = publicKey == null ? "" : publicKey.trim();
         }
 
         private static String normalizeRouteSlug(String value) {
@@ -318,7 +327,7 @@ public final class IssueReport {
                 if (!dialog.isShowing()) return;
                 destination = route;
                 if (route == null) {
-                    status.setText("Issue service unavailable. Update your apps and reopen this form.");
+                    status.setText(unavailable(config));
                     return;
                 }
                 status.setText("Anonymous report to " + Uri.parse(route).getHost());
@@ -347,6 +356,25 @@ public final class IssueReport {
     static String subject(String detail) {
         String first = detail.split("[\\r\\n]", 2)[0];
         return first.substring(0, first.offsetByCodePoints(0, Math.min(80, first.codePointCount(0, first.length()))));
+    }
+
+    /** Why the form cannot send, as the person reads it. */
+    static String unavailable(Config cfg) { return publicKey(cfg.publicKey) == null ? NO_KEY_TEXT : NO_ROUTE_TEXT; }
+
+    /** The key of the issue service, null for none or one that is no EC public key. */
+    private static java.security.PublicKey publicKey(String key) {
+        if (key == null || key.trim().isEmpty()) return null;
+        try {
+            return java.security.KeyFactory.getInstance("EC").generatePublic(
+                new java.security.spec.X509EncodedKeySpec(java.util.Base64.getDecoder().decode(key.trim())));
+        } catch (Exception invalid) { return null; }
+    }
+
+    /** Whether the app gave its issue service's key; the developer is told when it did not. */
+    private static boolean keyed() {
+        if (publicKey(config.publicKey) != null) return true;
+        log.accept(NO_KEY_LOG);
+        return false;
     }
 
     static String outcomeMessage(DeliveryOutcome outcome) {
@@ -463,6 +491,7 @@ public final class IssueReport {
     }
 
     static DeliveryOutcome deliver(String endpoint, String json, String id, long token) {
+        if (!keyed()) return DeliveryOutcome.UNREACHABLE;
         HttpURLConnection connection = null;
         try {
             java.net.URL parsed = new java.net.URL(endpoint);
@@ -538,10 +567,10 @@ public final class IssueReport {
         try {
             if (base == null || base.length() > 512 || proof == null || proof.length() > 128) return null;
             if (reportRoute == null || reportRoute.trim().isEmpty()) return null;
-            String key = (publicKey == null || publicKey.trim().isEmpty()) ? DEFAULT_PUBLIC_KEY : publicKey.trim();
+            java.security.PublicKey key = publicKey(publicKey);
+            if (key == null) return null;
             java.security.Signature verifier = java.security.Signature.getInstance("SHA256withECDSA");
-            verifier.initVerify(java.security.KeyFactory.getInstance("EC").generatePublic(
-                new java.security.spec.X509EncodedKeySpec(java.util.Base64.getDecoder().decode(key))));
+            verifier.initVerify(key);
             verifier.update(base.getBytes(StandardCharsets.UTF_8));
             if (!verifier.verify(java.util.Base64.getDecoder().decode(proof))) return null;
             String normalizedBase = base.endsWith("/") ? base : base + "/";
@@ -555,6 +584,7 @@ public final class IssueReport {
     }
 
     private static String bundled(Context context) {
+        if (!keyed()) return null;
         String local = asset(context);
         if (local != null) return local;
         Config cfg = config;

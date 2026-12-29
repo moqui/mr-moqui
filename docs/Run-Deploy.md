@@ -2632,6 +2632,9 @@ all types there adds `confirmDemoData=true`. Development and test instances load
 - The vault module's calls for a large file are other ones: `stream_encrypt_start`, `_update` and `_finish`, and the same for
   `stream_decrypt`, in place of `stream_header_new`, `stream_encrypt_chunk` and `stream_decrypt_chunk`; `stream_decrypt_range` reads
   a part. The format is the same ([Chunked streaming cipher](security/Vaults.md#chunked-streaming-cipher)).
+- An Android app that compiles in `android-libs/moqui-report` gives its issue service's public key itself, in its
+  manifest or its `IssueReport.Config`: the library has none any more, and without one it sends no reports and says so
+  ([The reporter's key](../android-libs/README.md#the-reporters-key)).
 - A dataset's fields and conditions of a data document made before keep no mark that the dataset added them, so the dataset
   no longer changes or removes them: edit those in Tools › Data Document.
 

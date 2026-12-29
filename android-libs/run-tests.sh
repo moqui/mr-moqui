@@ -23,7 +23,9 @@ fi
 
 compiler=$(ls "$jars"/kotlin-compiler-embeddable-*.jar | head -n 1)
 stdlib=$(ls "$jars"/kotlin-stdlib-*.jar 2>/dev/null | head -n 1 || true)
-json_jar=$(ls "$jars"/json-*.jar 2>/dev/null | head -n 1 || find "${XDG_CACHE_HOME:-$HOME/.cache}" "$HOME/.gradle" -name 'json-*.jar' 2>/dev/null | head -n 1)
+# org.json:json, whose jar is named by its date; not json-smart and the like, which Gradle's cache has too
+json_jar=$(ls "$jars"/json-[0-9]*.jar 2>/dev/null | head -n 1 || true)
+[ -n "$json_jar" ] || json_jar=$(find "${XDG_CACHE_HOME:-$HOME/.cache}" "$HOME/.gradle" -name 'json-[0-9]*.jar' 2>/dev/null | head -n 1 || true)
 for needed in "$stdlib" "$json_jar"; do
     [ -f "$needed" ] || { echo "KOTLIN_JARS needs kotlin-stdlib-*.jar and json-*.jar (org.json:json) beside the compiler" >&2; exit 2; }
 done
