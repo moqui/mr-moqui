@@ -1626,6 +1626,11 @@ module.exports = {
             return this.view === start.view && moqui.objToSearch(start.parameters || {}) === this.currentSearch;
         },
         commsRel() { return String(this.commsPath || '/apps/BasicComms').replace(/^\/apps\/?/, ''); },
+        // that and the person's other comms apps (the clientConfig's calls.appRoots)
+        commsRels() {
+            const others = (this.config.calls && this.config.calls.appRoots) || [];
+            return [this.commsRel].concat(others.map((root) => String(root.path).replace(/^\/q?apps\//, '')));
+        },
         commsLink() { return this.linkBasePath + '/' + this.commsRel; },
         currentPath() { return this.basePath + (this.currentPathList.length ? '/' + this.currentPathList.join('/') : ''); },
         currentLinkPath() { return this.linkBasePath + (this.currentPathList.length ? '/' + this.currentPathList.join('/') : ''); },
@@ -1971,9 +1976,11 @@ module.exports = {
             // Maps' Offline screen: the bundled offline Maps screen (the device's packages), online or not
             if (match && match[1] === MAPS_OFFLINE_PATH && this.componentOf('maps'))
                 return { view: 'maps', pathList: MAPS_OFFLINE_PATH.split('/'), parameters: moqui.searchToObj(quest >= 0 ? text.slice(quest + 1) : '') };
+            // a link under any comms app the person may open, shown under this shell's
             const comms = this.commsRel;
-            if (!match || match[1].indexOf(comms + '/') !== 0) return null;
-            const view = SHELL_ROUTES[match[1].slice(comms.length + 1)];
+            const linked = match && this.commsRels.find((root) => match[1].indexOf(root + '/') === 0);
+            if (!linked) return null;
+            const view = SHELL_ROUTES[match[1].slice(linked.length + 1)];
             if (!view || !this.componentOf(view)) return null;
             return { view, pathList: comms.split('/').concat(VIEW_PATHS[view]), parameters: moqui.searchToObj(quest >= 0 ? text.slice(quest + 1) : '') };
         },

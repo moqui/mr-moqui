@@ -19,7 +19,8 @@ const timeline = { eventList: [{ eventSeq: 1, type: "message", senderUserId: "bo
     body: "<p>hello</p>", bodyText: "hello", reactions: [], attachments: [] }], hasMoreBefore: false, hasMoreAfter: false };
 const answers = {
     "/qapps/clientConfig": () => ({ userId: "ann", username: "ann", userFullName: "Ann", locale: "en", server: { name: "Test Server", clientApi: 4 },
-        calls: { appRoot: "/qapps/BasicComms" }, notificationEndpoint: "/notws", darkMode: false }),
+        // a person who may open a second Comms app
+        calls: { appRoot: "/qapps/BasicComms", appRoots: [{ path: "/qapps/BasicComms", suite: "" }, { path: "/qapps/HomeComms", suite: "home" }] }, notificationEndpoint: "/notws", darkMode: false }),
     "/shellData": () => ({ apps: [{ name: "Other", path: "/apps/other", label: "Other app" }], counts: {} }),
     "/apps/l10nCatalog": () => ({}),
     "/apps/BasicComms/Chat/chatData": () => ({ me: { userId: "ann" }, prefs: {}, roomList: [room] }),
@@ -80,6 +81,16 @@ test("a link at a cold start has the start screen under it: Back goes to the sta
     await Vue.nextTick();
     assert.ok(!backButton(), "no Back in the header at the start screen");
     assert.deepEqual(host.remotes, [], "no server page opened");
+});
+
+test("a link under another Comms app the person may open shows here, under the shell's own; one to an app that is none does not", async () => {
+    await mount();
+    const target = root.route("/qapps/HomeComms/Chat?chatRoomId=R1");
+    assert.equal(target.view, "chat");
+    assert.equal(target.pathList[0], "BasicComms");
+    assert.equal(target.parameters.chatRoomId, "R1");
+    assert.equal(root.route("/qapps/OtherComms/Chat?chatRoomId=R1"), null);
+    assert.equal(moqui.call ? moqui.call.appRoot() : "/qapps/BasicComms", "/qapps/BasicComms");
 });
 
 test("the shell is light or dark as the user chose, whatever the system says", async () => {

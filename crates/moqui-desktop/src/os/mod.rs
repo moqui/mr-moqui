@@ -162,7 +162,7 @@ pub(crate) fn opened(app: &AppHandle, links: Vec<Url>) {
         }
         // the app's own webview, which with web tabs open is one of the main window's several
         if let Some(main) = app.get_webview("main") {
-            if let Err(err) = main.eval(shell_script(&page)) {
+            if let Err(err) = main.eval(shell_script(&page, &comms_root())) {
                 tracing::warn!("A {}: link did not open: {err}", link.scheme());
             }
         }
@@ -170,11 +170,17 @@ pub(crate) fn opened(app: &AppHandle, links: Vec<Url>) {
 }
 
 /// What the app's page runs to go to `page`: a page with the shell goes there through it, as by a link in it, so a call
-/// goes on; any other (the login page) loads it.
-pub(crate) fn shell_script(page: &Url) -> String {
+/// goes on, and to the Comms app of the person and of the suite they are in (`moqui.call.appRoot`) in place of the node's at
+/// `comms_root`; any other (the login page) loads it.
+pub(crate) fn shell_script(page: &Url, comms_root: &str) -> String {
     format!(
-        "((page) => window.moqui && moqui.openLink ? moqui.openLink(page) : location.assign(page))({})",
-        serde_json::json!(page.as_str())
+        "((page, root) => {{ if (!window.moqui || !moqui.openLink) return location.assign(page); \
+         const url = new URL(page); \
+         if (moqui.call && moqui.call.appRoot && url.pathname.startsWith(root + '/')) \
+         url.pathname = moqui.call.appRoot() + url.pathname.slice(root.length); \
+         moqui.openLink(url.href); }})({}, {})",
+        serde_json::json!(page.as_str()),
+        serde_json::json!(comms_root.trim().trim_end_matches('/'))
     )
 }
 

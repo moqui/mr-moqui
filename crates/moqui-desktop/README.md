@@ -122,7 +122,7 @@ origin (and on a client's, [Client of a server](#client-of-a-server)), and the w
   `secure_screen` (screen protection), `capture_page` (a picture of the asking page's own webview, for Assist; none while
   its window is protected), and on the node in process the sockets. The Comms app the OS's `mailto:` and
   `tel:` links open is the node's `comms@app-root`, which the host reads from the node's conf, never from a page
-  (`os::conf_comms_root`).
+  (`os::conf_comms_root`); a page of the node opens them in the Comms app of its user and suite (`moqui.call.appRoot`).
 - **ACL:** the commands are in the app manifest (`build.rs`), so each is checked; the only capability that grants them
   is the one added at run time for the node's exact origin on the main window (in a client, the shell's on it; the
   node in process's, whose scheme pages Tauri counts as local, names the main window). `restart_node` is granted only
