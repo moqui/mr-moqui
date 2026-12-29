@@ -26,7 +26,7 @@ fn answer(
 ) -> (String, Result<u64, Refused>) {
     let mut headers = vec![("ETag".to_string(), "\"a\"".to_string())];
     headers.extend(range.map(|range| ("Content-Range".to_string(), range.to_string())));
-    let read = read(status, &mut headers, length, body).map(|body| body.len() as u64);
+    let read = read(status, &mut headers, length, true, body).map(|body| body.len() as u64);
     (header(&headers, "content-range").unwrap_or("").to_string(), read)
 }
 
@@ -72,6 +72,23 @@ fn a_part_says_what_it_has() {
     assert_eq!(broken, ("bytes 0-29/100".to_string(), Ok(30)));
     let none = answer(206, Some("bytes 0-99/100"), None, &mut std::io::empty());
     assert!(matches!(none.1, Err(Refused::CutOff(_))));
+}
+
+/// A range with its end comes whole, or is an error.
+#[test]
+fn a_range_that_says_its_end_is_whole() {
+    let is_open = |range: &str| bound(&mut [("range".to_string(), range.to_string())]);
+    assert!(is_open("bytes=9-") && !is_open("bytes=9-19") && !is_open("bytes=-9"));
+    let tile = |body: &mut dyn Read| {
+        let mut headers = vec![("Content-Range".to_string(), "bytes 100-499/900".to_string())];
+        let read = read(206, &mut headers, None, false, body).map(|body| body.len());
+        (headers.remove(0).1, read)
+    };
+    assert_eq!(
+        tile(&mut std::io::repeat(1)),
+        ("bytes 100-499/900".to_string(), Ok(400))
+    );
+    assert!(matches!(tile(&mut Cursor::new([1; 30])).1, Err(Refused::CutOff(_))));
 }
 
 /// Over a slow connection a part ends before it is whole, though not before there is something to play.

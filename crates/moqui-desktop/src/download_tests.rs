@@ -45,11 +45,16 @@ fn a_window_s_attachment_or_large_file_is_saved_by_the_host() {
     assert_eq!(saved_by_host(true, 200, &inline, small, "/a.pdf"), None);
 
     let large = Some(STREAM_OVER + 1);
-    let video = headers(&[("Content-Type", "video/mp4")]);
+    let archive = headers(&[("Content-Type", "application/zip")]);
     assert_eq!(
-        saved_by_host(true, 200, &video, large, "/content/Film%201.mp4?x=1").as_deref(),
-        Some("Film%201.mp4")
+        saved_by_host(true, 200, &archive, large, "/content/All%201.zip?x=1").as_deref(),
+        Some("All%201.zip")
     );
+    // what the window shows is its own while it can take it, as a preview in a page's frame
+    let pdf = headers(&[("Content-Type", "application/pdf")]);
+    assert_eq!(saved_by_host(true, 200, &pdf, large, "/a.pdf"), None);
+    assert_eq!(saved_by_host(true, 200, &pdf, huge, "/a.pdf").as_deref(), Some("a.pdf"));
+    let video = headers(&[("Content-Type", "video/mp4")]);
     assert_eq!(saved_by_host(false, 200, &video, huge, "/a.mp4"), None);
     let page = headers(&[("Content-Type", "text/html")]);
     assert_eq!(

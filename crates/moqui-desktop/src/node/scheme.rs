@@ -163,9 +163,7 @@ fn answer(app: &AppHandle, request: tauri::http::Request<Vec<u8>>) -> Response<V
         headers.push(("Cookie".to_string(), cookie));
     }
     let method = request.method().as_str().to_string();
-    if method == "GET" {
-        ranges::bound(&mut headers);
-    }
+    let is_open = method == "GET" && ranges::bound(&mut headers);
     let answer = match node.request(&method, &path, &headers, request.into_body()) {
         Ok(answer) => answer,
         Err(err) => return plain(StatusCode::SERVICE_UNAVAILABLE, &err.to_string()),
@@ -201,7 +199,7 @@ fn answer(app: &AppHandle, request: tauri::http::Request<Vec<u8>>) -> Response<V
     }
     let status = answer.status;
     let mut shown = page_headers(&answer.headers);
-    let body = match ranges::read(status, &mut shown, length, &mut answer.into_reader()) {
+    let body = match ranges::read(status, &mut shown, length, is_open, &mut answer.into_reader()) {
         Ok(body) => body,
         Err(refused) => return plain(StatusCode::BAD_GATEWAY, &refused.to_string()),
     };

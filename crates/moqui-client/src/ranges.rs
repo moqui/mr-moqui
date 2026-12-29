@@ -17,7 +17,9 @@
 //! - **A media file in parts.** `<video>` and `<audio>` ask for a file from a place to its end (`Range: bytes=N-`). The
 //!   server is asked for at most [`PART_MOST`] from there, and the page is given what came, with the `Content-Range` that says so (206);
 //!   it asks again from where that ends. Over a slow network a part ends sooner ([`PART_SOON`]), so playing begins before
-//!   megabytes have come. A range of the last bytes (`bytes=-N`) is asked as it is, as only the server knows where it begins, and cut the same way.
+//!   megabytes have come, and one that breaks off ends there.
+//! - **A range that says its end** (a map's tile, `bytes=N-M`), or of the last bytes (`bytes=-N`), is what a script reads as it is: it comes
+//!   whole, or as an error when it breaks off, at most [`PART_MOST`].
 //! - **Everything else** is whole up to [`WHOLE_MOST`], and past it refused with the reason. That is also the file that
 //!   changed since the page had its first part (`If-Range`), and that of a server that gives no parts. A download never comes here: the hosts write it to
 //!   a file as it comes ([`crate::proxy::Upstream::copy_to`]).
@@ -82,15 +84,19 @@ impl Asked {
     }
 }
 
-/// The headers of a page's request with its range bounded.
-pub fn bound(headers: &mut [(String, String)]) {
+/// The headers of a page's request with its range bounded. Whether the page asked to the end, and so takes a part as short as
+/// [`read`] makes it.
+pub fn bound(headers: &mut [(String, String)]) -> bool {
+    let mut is_open = false;
     for (name, value) in headers {
         if name.eq_ignore_ascii_case("range") {
             if let Some(asked) = Asked::of(value) {
                 *value = asked.header();
+                is_open = matches!(asked, Asked::From(_, None));
             }
         }
     }
+    is_open
 }
 
 /// Why a page gets no body.
@@ -116,7 +122,8 @@ impl std::fmt::Display for Refused {
 }
 
 /// The body that the page is given of an answer of `status` with `headers`, whose body of `length`, where that is known, is read of
-/// `from`: a part of a file, which the `Content-Range` then says, or the whole of a small answer.
+/// `from`: a part of a file, which the `Content-Range` then says, or the whole of a small answer. `is_open` is what [`bound`] said
+/// of the request.
 ///
 /// # Errors
 ///
@@ -125,6 +132,7 @@ pub fn read(
     status: u16,
     headers: &mut [(String, String)],
     length: Option<u64>,
+    is_open: bool,
     from: &mut dyn Read,
 ) -> Result<Vec<u8>, Refused> {
     let cut_off = |err: std::io::Error| Refused::CutOff(crate::http::reading(err));
@@ -142,7 +150,14 @@ pub fn read(
         }
         return Ok(body);
     };
-    let body = part(from, (last - first).saturating_add(1).min(PART_MOST), Instant::now).map_err(cut_off)?;
+    let most = (last - first).saturating_add(1).min(PART_MOST);
+    let body = if is_open {
+        part(from, most, Instant::now).map_err(cut_off)?
+    } else {
+        let mut body = vec![0; usize::try_from(most).unwrap_or(0)];
+        from.read_exact(&mut body).map_err(cut_off)?;
+        body
+    };
     let end = first + body.len() as u64 - 1;
     for (name, value) in headers {
         if name.eq_ignore_ascii_case("content-range") {

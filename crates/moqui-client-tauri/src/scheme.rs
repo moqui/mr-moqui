@@ -393,9 +393,7 @@ fn answer_by_path(
             .collect(),
         body: request.into_body(),
     };
-    if get {
-        ranges::bound(&mut forwarded.headers);
-    }
+    let is_open = get && ranges::bound(&mut forwarded.headers);
     let sent = if state.shell.network_ready() {
         state
             .core
@@ -453,7 +451,7 @@ fn answer_by_path(
     let status = upstream.status;
     let over_lan = upstream.lan;
     let (mut headers, length) = (upstream.headers.clone(), upstream.length);
-    let body = match ranges::read(status, &mut headers, length, &mut *upstream.into_reader()) {
+    let body = match ranges::read(status, &mut headers, length, is_open, &mut *upstream.into_reader()) {
         Ok(body) => body,
         Err(refused) => {
             tracing::info!("{}: {refused}", account.server);

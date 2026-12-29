@@ -1082,17 +1082,26 @@ pub(crate) fn media_session(
     let path = crate::media::artwork_to_ask(&mut moqui_lib::sync::lock(&ASKED), action, &state);
     if let Some(path) = path {
         let app = webview.app_handle().clone();
-        moqui_client_tauri::scheme::run(Box::new(move || show_artwork(&app, &path)));
+        let account = moqui_client_tauri::state(&app)?.account_of(crate::host::MAIN);
+        let Some((account, key)) = account else {
+            return Err("No account is signed in".to_string());
+        };
+        moqui_client_tauri::scheme::run(Box::new(move || show_artwork(&app, &account, key.as_deref(), &path)));
     }
     Ok(())
 }
 
-/// The picture at `path` of the page's account's server, for the media notification that is shown already.
-fn show_artwork(app: &AppHandle, path: &str) {
+/// The picture at `path` of `account`'s server, for the media notification that is shown already: not once the page went on to
+/// another account, whose media may have the same path.
+fn show_artwork(app: &AppHandle, account: &moqui_client::account::Account, key: Option<&str>, path: &str) {
     let fetched = moqui_client_tauri::state(app).and_then(|state| {
-        let (account, key) = state.account_of(crate::host::MAIN).ok_or("No account is signed in")?;
         let wait = crate::media::ARTWORK_WAIT;
-        crate::media::fetch_artwork(state.core.proxy(), &account.server, key.as_deref(), path, wait)
+        let bytes = crate::media::fetch_artwork(state.core.proxy(), &account.server, key, path, wait)?;
+        let page = state.account_of(crate::host::MAIN);
+        if page.is_none_or(|(now, _)| now.id != account.id) {
+            return Err("the page's account changed".to_string());
+        }
+        Ok(bytes)
     });
     #[cfg(target_os = "android")]
     let fetched = fetched.and_then(|bytes| crate::android::media_artwork(path, &bytes));

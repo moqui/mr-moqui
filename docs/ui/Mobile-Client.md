@@ -97,6 +97,8 @@ the Kotlin `Downloads`):
   204 and stays as it is, its call and its sockets with it (`PageState::stayed`).
 - **A link with `download`** to a path on the page's server: the bridge hands it to the host (`download_url`), which asks
   the account's server for it with the account's key, as a fetch of the page's. A link to another site is not taken.
+- **An attachment over 64 MiB that a page's own fetch asked for** (a form's export): the page could not be given it whole, so
+  the fetch is answered 204 and the host saves the file, as the desktop's does.
 - **A file the page made** (a blob or `data:` link, `moqui.saveBlob`): the bridge sends it in parts (`download_blob`).
 
 **Whose download it is** (`src/download_ask.rs`). A tap, or Enter, Space or a pad's press, allows one download with no
