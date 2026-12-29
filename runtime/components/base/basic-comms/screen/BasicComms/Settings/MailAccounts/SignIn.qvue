@@ -138,7 +138,10 @@ module.exports = {
             this.error = result.status === 'cancelled' && !result.message ? t('The sign-in was not finished.') : (result.message || t('The sign-in did not work.'));
         },
         // the user stops waiting for the window (the popup's cancel() closes it and answers cancelled)
-        cancel() { if (this.popup && this.popup.cancel) this.popup.cancel(); }
+        cancel() { if (this.popup && this.popup.cancel) this.popup.cancel(); },
+        // the page it is in was drawn again in place after a save: nothing here is read from the server, and a component made
+        // anew would end a sign-in that is under way
+        shellRefresh() {}
     },
     beforeUnmount() { this.gone = true; this.cancel(); }
 };
