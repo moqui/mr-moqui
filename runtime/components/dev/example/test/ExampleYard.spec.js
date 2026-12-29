@@ -28,17 +28,19 @@ feature("a reading of the yard is the number of rows of the list it opens, and n
                     readings: [reading]
                 }
             ] = Array.from(results),
-            page = ec.screen
-                .makeTest()
-                .baseScreenPath("apps/exampleYard")
-                .render("Work", {...reading.parameters, renderMode: "csv"}, null),
+            [page, shown] = ["csv", "html"].map(renderMode =>
+                ec.screen
+                    .makeTest()
+                    .baseScreenPath("apps/exampleYard")
+                    .render("Work", {...reading.parameters, renderMode}, null)
+            ),
             mine = sources()
         login("joe@public.com")
         const theirs = sources()
         login("john.doe")
-        return {reading, page: page.output, mine, theirs}
+        return {reading, page: page.output, all: /<a [^>]*>\s*Show all/.exec(shown.output)?.[0], mine, theirs}
     },
-    then({reading, page, mine, theirs}) {
+    then({reading, page, all, mine, theirs}) {
         assert.deepEqual(
             mine,
             ["door", "room", "hud"].map(place => `exampleyard.${place}.open`)
@@ -48,6 +50,9 @@ feature("a reading of the yard is the number of rows of the list it opens, and n
         assert.equal(reading.value, page.trim().split("\n").length - 1)
         assert.equal(reading.rows.length, 3)
         assert.ok(!page.includes("Legacy import"))
+        // the way out of the filter does not take it along
+        assert.match(all, /href="[^"]*Work/)
+        assert.ok(!all.includes("isOpen=Y"), all)
     }
 })
 
