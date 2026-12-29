@@ -1732,7 +1732,10 @@ fn a_run_of_an_account_in_no_group_reads_the_references_of_its_constitution() {
         own.update(&bed.facade).unwrap();
     }
     run::submit_started(&bed.factory, &started).unwrap();
-    assert_eq!(run::wait_for(&bed.factory, &started.run_id, WAIT).unwrap(), RunState::Completed);
+    assert_eq!(
+        run::wait_for(&bed.factory, &started.run_id, WAIT).unwrap(),
+        RunState::Completed
+    );
     let results = results(&bed);
     assert!(
         results[0].contains("\"ok\":true") && results[0].contains("\"C03-R01\""),
