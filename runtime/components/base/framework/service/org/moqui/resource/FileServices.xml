@@ -2586,6 +2586,9 @@ along with this software (see the LICENSE.md file). If not, see
             const isDirectory = change == null || !change.isFile
             if (permissionEnumId === 'RspUpload' && !isDirectory) { ec.message.addError(ec.l10n.localize('Upload only is for a folder')); return }
             if (permissionEnumId !== 'RspView' && access.drive.readOnly) { ec.message.addError(ec.l10n.localize('This drive is read only')); return }
+            // what comes by a link is nobody's, which such a drive does not take (get#DriveAccess)
+            if (permissionEnumId !== 'RspView' && link && ec.user.isOutsideAccount(access.drive.ownerUserId)) {
+                ec.message.addError(ec.l10n.localize('Whoever made this drive is from outside now, so nothing comes in by a link')); return }
             const row = ec.entity.makeValue('moqui.resource.ResourceShare')
             row.setSequencedIdPrimary()
             shareId = row.resourceShareId

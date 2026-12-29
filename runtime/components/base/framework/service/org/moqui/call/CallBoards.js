@@ -87,8 +87,8 @@ function create(p) {
     const session=actor.session
     if (session.chatRoomId) return invoke(rooms+'create#RoomBoard',{chatRoomId:session.chatRoomId,pageName:p.pageName,numberDuplicates:p.numberDuplicates === true})
     // The starter owns the notes space. Only someone with existing update access can create a file there.
+    // Refused for a starter from outside, and with that error the board is not made either.
     const space=invoke(wiki+'ensure#UserNotesSpace',{userId:session.startedByUserId})
-    if (ec.message.hasError()) return {}
     return invoke(wiki+'create#WikiBoard',{wikiSpaceId:space.wikiSpaceId,pageName:p.pageName,numberDuplicates:p.numberDuplicates === true})
 }
 function drawing(p, engine) {

@@ -164,13 +164,19 @@ feature("the drive of somebody who is from outside now is read and emptied and t
 feature("so are the shared drives that somebody made who is from outside now, kept as files or in git, and a colleague writes in them", {
     when() {
         const drives = ["folder", "gitDb"].map(storage => {
-            const made = as(MAKER, "create#Drive", {driveName: "Made as " + storage, storage, memberList: [{userId: STAFF, permissionEnumId: "RdpEdit"}, {userId: CUSTOMER, permissionEnumId: "RdpEdit"}]})
+            const made = as(MAKER, "create#Drive", {driveName: "Made as " + storage, storage, memberList: [{userId: STAFF, permissionEnumId: "RdpManage"}, {userId: CUSTOMER, permissionEnumId: "RdpEdit"}]})
             return {storage, driveId: made.driveId, error: made.error}
         })
         const put = (userId, driveId, path) => outcome(as(userId, "upload#Resource", {driveId, path: "", fileList: ["text"], relativePathList: [path]}), "uploadedList")
         const before = drives.map(({driveId}) => put(MAKER, driveId, "old.txt"))
+        const [{driveId: first}] = drives
+        // a colleague who manages the drive makes links
+        const link = permissionEnumId => as(STAFF, "share#Resource", {driveId: first, path: "", permissionEnumId, isLink: "Y"}).error
+        const links = [link("RspUpload")]
         all("moqui.security.UserGroupMember", {userId: MAKER}).deleteAll()
+        links.push(link("RspUpload"), link("RspView"))
         return {
+            links,
             made: drives.map(({error}) => error), before,
             after: drives.map(({driveId}) => {
                 const access = as(MAKER, "get#DriveAccess", {driveId})
@@ -179,7 +185,8 @@ feature("so are the shared drives that somebody made who is from outside now, ke
             })
         }
     },
-    then({made, before, after}) {
+    then({links, made, before, after}) {
+        links == ["", "Whoever made this drive is from outside now, so nothing comes in by a link", ""]
         made == ["", ""] && before == ["created", "created"]
         for (const {may, maker, customer, staff, trashed} of after) {
             assert.deepEqual([may, staff, trashed], [[3, false, false, true], "created", "trashed"])
