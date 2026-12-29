@@ -352,7 +352,7 @@ Off (`llm-facade/outside-answers@enabled` is `false`). The one way to a model fo
 - **Where to**: the model bound to `outside-answer` and no other, at an address inside the network or at the one https origin of `outside-answers@remote-origin` (`provider::inside_only`, checked for each helper of a pool). An `LlmEndpoint` row that moves an endpoint is refused. The name is looked up again for the call, which uses no proxy and no link-local address; a program inside may pass the words on.
 - **How often**: rows of `AgentOutsideQuestion` are counted under a lock of the whole cluster before anything is sent. A count that fails refuses. The limits are the control on misuse: an article's word in the question is enough to get a model call, and its answer may be on another matter.
 - **What comes back**: checked against a schema, addresses and phone numbers taken out, the links this server's own. A false statement can pass.
-- **Who reads it**: `get#Question` needs `AgentAudit`, logs each reading and refuses any agent. The generic data tools show the rows without a log.
+- **Who reads it**: `get#Question` needs `AgentAudit`, logs each reading and refuses any agent. The page `System/Llm/OutsideQuestions` answers a 403 without `AgentAudit`, for its transitions too; its list reads no word, takes a condition or an order on the state and the date alone, and shows of an article its title. The words are in a section with `ai-opt-out`, which an agent's render does not run. The generic data tools show the rows without a log.
 
 ### System › LLM, the content log and audit
 

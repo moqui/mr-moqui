@@ -82,6 +82,10 @@ because an article is, so the page that shows them says that they are no promise
 13 days, so a page can promise 14. This is no setting. A model call's `LlmCall` row has no account, no words and no error text,
 and the log has only the question's id and its state.
 
-`get#Question` gives staff with `AgentAudit` the words of one question, and writes a row of `AgentAuditLog`. It refuses an agent.
-There is no page for it yet. An administrator can list, export or delete the rows with the generic data tools, which log no
-reading.
+Staff read them on System › LLM and Agents › Outside Questions, which needs `AgentAudit` beside the `AgentAdmin` of everything
+there. As shipped no group has `AgentAudit`, so give it to one. The list has the date, the account, the state and the titles of
+the articles found, by state and date, and never the words. *Read* shows one question and its answer, by `get#Question`, which writes
+a row of `AgentAuditLog` each time, also when the page is loaded again. It refuses an agent, and the page is
+[kept from AI](Assist.md#ai-opt-out). Both leave out what is older than 14 days.
+
+An administrator can list, export or delete the rows with the generic data tools, which log no reading.
