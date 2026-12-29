@@ -186,10 +186,14 @@ object Measure {
         main.post { attempt = null }
         val old = rum ?: return
         rum = null
-        try {
-            old.shutdown()
-        } catch (err: Throwable) {
-            Log.w(TAG, "Telemetry did not stop cleanly", err)
+        // on the main thread as the start is: the library takes its lifecycle observer out there alone. Not waited for: the
+        // next start is posted after it. The library ends its queues on their own threads and waits for none.
+        main.post {
+            try {
+                old.shutdown()
+            } catch (err: Throwable) {
+                Log.w(TAG, "Telemetry did not stop cleanly", err)
+            }
         }
     }
 
@@ -235,12 +239,28 @@ object Measure {
             .build()
     }
 
+    /** An exporter's end, off the main thread, where Android lets no connection be closed. */
+    private fun offMain(end: () -> CompletableResultCode): CompletableResultCode {
+        if (Looper.myLooper() != Looper.getMainLooper()) return end()
+        val done = CompletableResultCode()
+        Native.work {
+            val ended = try {
+                end()
+            } catch (err: Throwable) {
+                Log.w(TAG, "A telemetry exporter did not end cleanly", err)
+                CompletableResultCode.ofFailure()
+            }
+            ended.whenComplete { if (ended.isSuccess) done.succeed() else done.fail() }
+        }
+        return done
+    }
+
     private class GatedLogs(private val sending: AtomicBoolean, private val delegate: LogRecordExporter) : LogRecordExporter {
         override fun export(logs: Collection<LogRecordData>): CompletableResultCode =
             if (sending.get()) delegate.export(logs) else CompletableResultCode.ofSuccess()
 
         override fun flush(): CompletableResultCode = if (sending.get()) delegate.flush() else CompletableResultCode.ofSuccess()
-        override fun shutdown(): CompletableResultCode = delegate.shutdown()
+        override fun shutdown(): CompletableResultCode = offMain { delegate.shutdown() }
     }
 
     private class GatedSpans(private val sending: AtomicBoolean, private val delegate: SpanExporter) : SpanExporter {
@@ -248,7 +268,7 @@ object Measure {
             if (sending.get()) delegate.export(spans) else CompletableResultCode.ofSuccess()
 
         override fun flush(): CompletableResultCode = if (sending.get()) delegate.flush() else CompletableResultCode.ofSuccess()
-        override fun shutdown(): CompletableResultCode = delegate.shutdown()
+        override fun shutdown(): CompletableResultCode = offMain { delegate.shutdown() }
     }
 
     /** A declared event with its attributes, when the level allows it. */
