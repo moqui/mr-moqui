@@ -42,6 +42,7 @@ const WAIT: Duration = Duration::from_secs(10);
 
 const CONF: &str = r#"<screen-facade><shell-providers>
     <socket-room name="gate" service="gate.Room.admit#Person"/>
+    <socket-room name="open" service="gate.Room.admit#Anybody"/>
 </shell-providers></screen-facade>"#;
 
 const SERVICES: &str = r#"<services>
@@ -57,11 +58,21 @@ const SERVICES: &str = r#"<services>
             admitted = true
             shown = true
             figure = {body: "round"}
+            publicName = "A chosen name"
             const chosen = ec.entity.find("moqui.security.UserStatus").condition("userId", ec.user.userId).disableAuthz().one()
             status = chosen && chosen.statusEnumId === "UpsDnd" ? "busy" : "available"
             bounds = [0, 0, 10, 10]
             zones = [{id: "all", boxes: [[0, 0, 10, 10]], sees: "full", enters: true, sound: "sound-q7x9"}]
         ]]></script></actions>
+    </service>
+    <service verb="admit" noun="Anybody">
+        <implements service="org.moqui.comms.ProviderInterfaces.socket#Room"/>
+        <actions><script>
+            admitted = shown = true
+            publicName = "Nobody's guest"
+            bounds = [0, 0, 10, 10]
+            zones = [{id: "all", boxes: [[0, 0, 10, 10]], sees: "full", enters: true}]
+        </script></actions>
     </service>
 </services>"#;
 
@@ -73,6 +84,11 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.ArtifactGroupMember artifactGroupId="ROOM_GATE" artifactName="gate.Room.admit#Person"
         artifactTypeEnumId="AT_SERVICE" nameIsPattern="N" inheritAuthz="Y"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="ROOM_GATE" userGroupId="ROOM_IN" artifactGroupId="ROOM_GATE"
+        authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
+    <moqui.security.ArtifactGroup artifactGroupId="ROOM_OPEN" description="A place that is everybody's"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ROOM_OPEN" artifactName="gate.Room.admit#Anybody"
+        artifactTypeEnumId="AT_SERVICE" nameIsPattern="N" inheritAuthz="Y"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="ROOM_OPEN" userGroupId="ALL_USERS" artifactGroupId="ROOM_OPEN"
         authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
 </entity-facade-xml>"#;
 
@@ -437,7 +453,8 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
         assert_eq!(left["why"], "refused", "{who}: {left}");
     }
 
-    // one from outside whom the service lets in is told of her, and not whether she is busy
+    // one from outside whom the service lets in is told of her, not what she is called, whose username they could be told where
+    // people edit a document, and not whether she is busy
     let (mut dee, _) = socket_of(address, "room.dee");
     send(&mut dee, &join(2.0));
     let hers = joined["me"].clone();
@@ -454,23 +471,54 @@ fn people_in_a_place_see_each_other_and_nothing_of_it_is_kept() {
     });
     let card = there(&told["people"]).or_else(|| there(&told["in"])).unwrap();
     assert_eq!(
-        (&card["figure"], &card["status"]),
-        (&json!({ "body": "round" }), &Json::Null)
+        card,
+        json!({ "id": hers, "name": null, "figure": { "body": "round" }, "status": null })
     );
+    // she is told that they are from outside and what they chose to be called, and not who they are
     let come = next(&mut ada, "people", is("people"));
-    assert_eq!(come["in"][0]["status"], "available");
+    let visitor = |id: &Json| json!({ "id": id, "name": "A chosen name", "figure": { "body": "round" }, "status": "available", "outside": true });
+    assert_eq!(come["in"][0], visitor(&come["in"][0]["id"]));
     drop(dee);
     next(&mut ada, "that they went", |frame| {
         is("people")(frame) && frame["out"] == json!([come["in"][0]["id"]])
     });
 
+    // so is one whom nobody gave anything, in a place that is everybody's
+    for ws in [&mut bob, &mut cy] {
+        send(ws, &join_in("open/hall-q7x9", 2.0));
+    }
+    let me = next(&mut cy, "joined", is("joined"));
+    assert_eq!((&me["outside"], &me["name"]), (&json!(true), &json!("Nobody's guest")));
+    let there = |people: &Json| {
+        people
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|one| one["id"] == me["me"])
+            .cloned()
+    };
+    let told = next(&mut bob, "cy", |frame| {
+        there(&frame["people"]).or_else(|| there(&frame["in"])).is_some()
+    });
+    let card = there(&told["people"]).or_else(|| there(&told["in"])).unwrap();
+    assert_eq!(
+        (&card["outside"], &card["name"]),
+        (&json!(true), &json!("Nobody's guest"))
+    );
+    send(&mut cy, r#"{"room":"leave"}"#);
+
     send(&mut bob, &join(3.0));
-    let his = next(&mut bob, "joined", is("joined"))["me"].clone();
+    let his = next(&mut bob, "joined", |frame| {
+        is("joined")(frame) && frame["place"] == PLACE
+    })["me"]
+        .clone();
     assert_eq!(his.as_u64().map(|_| ()), Some(()));
     let came = next(&mut ada, "people", |frame| {
         is("people")(frame) && frame["in"][0]["id"] == his
     });
     assert_eq!(came["in"][0]["figure"], json!({ "body": "round" }));
+    assert_eq!(came["in"][0].get("outside"), None);
+    assert_ne!(came["in"][0]["name"], "A chosen name", "that is for those from outside");
     // the notification comes between his steps
     for step in 0..10_u32 {
         let at = 3.0 + f64::from(step) * 0.1;
