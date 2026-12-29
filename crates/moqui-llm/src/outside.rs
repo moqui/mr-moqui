@@ -19,8 +19,9 @@
 //! fixed largest size is made to the model bound to [`FEATURE`], and what comes back is checked and given with this server's
 //! own links. The call to the provider is private to this file. Each check allows, so one that cannot be made refuses.
 //!
-//! The words of a question and its answer are in [`QUESTION`] alone, for [`KEPT_DAYS`]; no log line, call record or error of
-//! this file has them.
+//! The words of a question and its answer are kept in [`QUESTION`] alone, for [`KEPT_DAYS`]; no log line, call record or error
+//! of this file has them. What the page that asks does with the answer is its own: one that keeps it for its next request in
+//! the web session has it in the session's row until that ends.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Condvar, LazyLock, Mutex};
@@ -230,6 +231,13 @@ fn text(parameters: &Parameters, key: &str) -> String {
     value.map(to_plain_string).unwrap_or_default().trim().to_string()
 }
 
+/// `text` as its reader sees it: nothing hidden in it, and of the control characters the line break alone.
+fn seen(text: &str) -> String {
+    let (text, _) = moqui_lib::visible::visible_text(text);
+    let text: String = text.chars().filter(|ch| *ch == '\n' || !ch.is_control()).collect();
+    text.trim().to_string()
+}
+
 /// `ask#Question`: one question of the current user. Only who may not ask, and a transaction that is open, are errors.
 fn ask_question(parameters: &Parameters, facade: &EntityFacade) -> Out {
     // the whole of it would hold a connection while a model answers, and its row would not be counted by others
@@ -249,7 +257,7 @@ fn ask_question(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let outcome = ask(
         facade,
         &user_id,
-        &text(parameters, "question"),
+        &seen(&text(parameters, "question")),
         &text(parameters, "shownHost"),
     );
     Ok(outcome.into_map())
@@ -678,6 +686,8 @@ fn read_sources(found: &BTreeMap<String, Value>) -> Sources {
 }
 
 fn one_line(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = seen(&text);
     let words: Vec<&str> = text.split_whitespace().collect();
     words.join(" ").chars().take(TITLE_CHARS).collect()
 }
@@ -691,8 +701,12 @@ fn is_link_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 40 && id.chars().all(word) && !article
 }
 
-/// A path of this site, or an http or https address: what may be a link's.
+/// A path of this site, or an http or https address: what may be a link's. White space and control characters are in none: a
+/// browser drops some of them, and would read another address (`/<tab>/evil.example`).
 fn is_address(url: &str) -> bool {
+    if url.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
+        return false;
+    }
     if let Some(rest) = url.strip_prefix('/') {
         return !rest.starts_with(['/', '\\']);
     }
@@ -793,7 +807,8 @@ fn checked(reply: &str, schema: &Json, sources: &Sources) -> Outcome {
     if value["found"] != true || !ids.iter().any(|id| article(id).is_some()) {
         return Outcome::of(State::NotFound);
     }
-    let answer = without_addresses(value["answer"].as_str().unwrap_or_default());
+    let answer = value["answer"].as_str().unwrap_or_default();
+    let answer = without_addresses(&without_ids(answer, sources));
     if answer.is_empty() {
         return Outcome::of(State::NotFound);
     }
@@ -826,14 +841,34 @@ static ADDRESSES: LazyLock<Regex> = LazyLock::new(|| {
 static NUMBERS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\+?\d[\d\s().\-\u{2010}-\u{2015}/]{5,}\d").expect("the pattern of phone numbers"));
 static DATES: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-](?:19|20)\d{2})\b").expect("the pattern of dates")
+    Regex::new(concat!(
+        r"\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-](?:19|20)\d{2}",
+        // from one year to another
+        r"|(?:19|20)\d{2} ?[-\u{2010}-\u{2015}/] ?(?:19|20)\d{2})\b",
+    ))
+    .expect("the pattern of dates")
 });
 
-/// `text` as its reader sees it, with nothing hidden in it, and no web address, mail address or phone number the model wrote:
+/// `answer` without the ids of what it is from, which say nothing to its reader and which a model writes all the same: those in
+/// brackets, and a line that has nothing else but a word before them ("Links: a1, support").
+fn without_ids(answer: &str, sources: &Sources) -> String {
+    let articles = sources.articles.iter().map(|article| &article.link);
+    let ids: Vec<String> = articles
+        .chain(&sources.links)
+        .map(|link| regex::escape(&link.id))
+        .collect();
+    let ids = format!(r"(?:{0})(?:(?:[ ,;]|and|&)+(?:{0}))*", ids.join("|"));
+    let pattern = |pattern: String| Regex::new(&pattern).expect("a pattern of a question's ids");
+    let bracketed = pattern(format!(r":?[ \t]*\[[ \t]*{ids}[ \t]*\]"));
+    let alone = pattern(format!(r"(?m)^[ \t*-]*(?:[\p{{L}}]+:)?[ \t]*{ids}[ \t]*\.?[ \t]*$\n?"));
+    let answer = bracketed.replace_all(answer, "");
+    alone.replace_all(&answer, "").into_owned()
+}
+
+/// `text` as its reader sees it ([`seen`]), and no web address, mail address or phone number the model wrote:
 /// where to go is told by the links alone.
 fn without_addresses(text: &str) -> String {
-    let (text, _) = moqui_lib::visible::visible_text(text);
-    let text: String = text.chars().filter(|ch| *ch == '\n' || !ch.is_control()).collect();
+    let text = seen(text);
     let text = ADDRESSES.replace_all(&text, SEE_LINK);
     let text = NUMBERS.replace_all(&text, |found: &regex::Captures<'_>| {
         let number = &found[0];

@@ -343,6 +343,26 @@ fn a_name_that_resolves_internal_is_refused_by_the_resolver() {
 }
 
 #[test]
+fn an_inside_guard_connects_only_inside_the_network() {
+    let client = RestClient::new().only_inside_addresses();
+    for url in [
+        "http://93.184.216.34/",
+        "http://[2606:4700::1]/",
+        "http://[64:ff9b:1::1]/",
+        "http://169.254.169.254/latest",
+    ] {
+        let err = client.get(url).send(false).expect_err("not inside");
+        assert!(chain(&err).contains("no address inside"), "{url}: {}", chain(&err));
+    }
+    // a name goes through the resolver, which finds loopback: the connect is tried, and nothing listens
+    let open = client
+        .get("http://localhost:9/x")
+        .send(false)
+        .expect_err("nothing listens");
+    assert!(!chain(&open).contains("no address inside"), "{}", chain(&open));
+}
+
+#[test]
 fn a_link_local_guard_refuses_the_metadata_address_and_lets_loopback_through() {
     let client = RestClient::new().deny_link_local_addresses(true);
     for url in [

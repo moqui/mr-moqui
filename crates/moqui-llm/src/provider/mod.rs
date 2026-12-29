@@ -608,7 +608,8 @@ fn open_http(call: &HttpCall, target: &Target, timeout: Duration, abort: &pump::
 }
 
 /// Open `request` with this server's outbound client; one of a managed helper (`certificate`) or with `direct`
-/// ([`EndpointConf::direct`]) with a client that uses no proxy, follows no redirect and reaches no link-local address.
+/// ([`EndpointConf::direct`]) with a client that uses no proxy, follows no redirect and reaches no link-local address, and
+/// with `direct` none outside this organization's network either.
 fn open_endpoint(
     request: moqui_core::outbound::OpenRequest,
     certificate: Option<&str>,
@@ -624,6 +625,9 @@ fn open_endpoint(
         .deny_link_local_addresses(true)
         .redirects(0, false)
         .connect_timeout(request.connect_timeout.unwrap_or(Duration::from_secs(10)));
+    if direct {
+        client = client.only_inside_addresses();
+    }
     if let Some(cert) = certificate {
         client = client.https_only(true).only_root_certificates_pem(cert.as_bytes());
     }
@@ -1474,10 +1478,15 @@ fn call_unsuspended(target: &Target, request: &ModelRequest, options: &mut CallO
                         Some(format!("failover after {}", error.class.as_str()))
                     }
                     Some(wait) if options.deadline.is_none_or(|deadline| Instant::now() + wait < deadline) => {
+                        // the provider's own text may quote the request
+                        let what = if options.log_content {
+                            usage::redact(&error.to_string(), &[])
+                        } else {
+                            error.class.as_str().to_string()
+                        };
                         tracing::warn!(
-                            "the call to model {} failed ({}); attempt {} in {} ms",
+                            "the call to model {} failed ({what}); attempt {} in {} ms",
                             target.model.id,
-                            usage::redact(&error.to_string(), &[]),
                             error_attempts + 1,
                             wait.as_millis()
                         );
@@ -2293,8 +2302,9 @@ fn unmapped(address: std::net::IpAddr) -> std::net::IpAddr {
 
 /// Whether a call to `target` stays inside this organization's network as far as its address tells: each endpoint it may
 /// go to (its own, or those of its pool) is in this process, or is marked local and has an address that resolves only to
-/// loopback and internal addresses. A name that does not resolve is not inside. What a program at such an address does with
-/// the words is not known here, and the name is looked up again for the call ([`EndpointConf::direct`]).
+/// those of the own network ([`moqui_lib::net::inside_address`]), but for link-local ones beside them, which no call reaches.
+/// A name that does not resolve is not inside. The call holds its own lookup to the same ([`EndpointConf::direct`]). What a
+/// program at such an address does with the words is not known here.
 pub(crate) fn inside_only(target: &Target) -> bool {
     let inside = |endpoint: &EndpointConf| {
         if endpoint.protocol.in_process() {
@@ -2305,11 +2315,11 @@ pub(crate) fn inside_only(target: &Target) -> bool {
             Some(address) => vec![address],
             None => resolved(&url),
         };
-        endpoint.local
-            && !addresses.is_empty()
-            && addresses
-                .iter()
-                .all(|address| moqui_lib::net::internal_address(unmapped(*address)))
+        let mut reached = addresses
+            .into_iter()
+            .filter(|address| !moqui_lib::net::link_local_address(*address))
+            .peekable();
+        endpoint.local && reached.peek().is_some() && reached.all(moqui_lib::net::inside_address)
     };
     goes_to(target).all(inside)
 }

@@ -1047,6 +1047,32 @@ fn reply_json_text(reply: &Reply) -> Json {
     serde_json::from_str(&reply.text).unwrap()
 }
 
+/// The line of a retry has the provider's text, which may quote the request, only where the words may be logged.
+#[test]
+fn a_retry_is_logged_without_the_words_that_are_not_to_be_logged() {
+    let target = fake_target("fake-retry-log");
+    for (log_content, quoted) in [(true, true), (false, false)] {
+        fake::clear("fake-retry-log");
+        fake::script(
+            "fake-retry-log",
+            vec![
+                fake::Reply::status(503, r#"{"error":{"message":"input was: my zebra"}}"#).header("retry-after", "0"),
+                fake::Reply::text("Hello"),
+            ],
+        );
+        let lines = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let reply = tracing::subscriber::with_default(moqui_core::testing::LogSubscriber(Arc::clone(&lines)), || {
+            let mut options = fast(CallSource::Test);
+            options.log_content = log_content;
+            call(&target, &simple_request(), &mut options)
+        });
+        assert_eq!(reply.attempts, 2);
+        let lines = lines.lock().unwrap().join("\n");
+        assert!(lines.contains("attempt 2 in"), "{lines}");
+        assert_eq!(lines.contains("zebra"), quoted, "{lines}");
+    }
+}
+
 #[test]
 fn a_retryable_error_is_tried_again_and_the_attempts_end_at_three() {
     let target = fake_target("fake-retry");
