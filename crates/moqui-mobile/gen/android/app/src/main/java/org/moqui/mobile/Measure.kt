@@ -34,6 +34,7 @@ import io.opentelemetry.sdk.trace.export.SpanExporter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.SecureRandom
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
@@ -43,10 +44,10 @@ import org.json.JSONObject
  * ANRs and slow frames from opentelemetry-android, and for the native views attempts, rage and dead taps and undo, at
  * the level the server gives (`Native.telemetrySettings`, from get#BrowserSettings) and never above it. The pages in
  * the WebView measure themselves (WebrootRum.js). Nothing is created with the level `off`, without the build's ingest
- * key, or before the first frame; the SDK starts off the main thread. When the level becomes `off` the SDK is shut
- * down (its instrumentations uninstalled) and what it still holds is dropped, not sent; another level or another
- * account's server does the same and builds it again. No session id, no screen attributes, no device model, no text of
- * a view.
+ * key, or before the first frame; the level is read off the main thread, and the SDK starts on it. When the level
+ * becomes `off` the SDK is shut down (its instrumentations uninstalled) and what it still holds is dropped, not sent;
+ * another level or another account's server does the same and builds it again. No session id, no screen attributes, no
+ * device model, no text of a view.
  *
  * The records carry a random token of the account on this phone (`moqui.deletion.id`). When the user turned collection off
  * themselves (`optedOut`; not when an administrator lowered it) the server is asked to delete the token's records, again each
@@ -54,6 +55,7 @@ import org.json.JSONObject
  */
 object Measure {
     private const val TAG = "MoquiMeasure"
+    private const val ON_MAIN_SECONDS = 10L
 
     @Volatile
     private var level = MeasureRules.Level.OFF
@@ -168,7 +170,7 @@ object Measure {
         if (wanted == null) return
         val gate = AtomicBoolean(true)
         try {
-            rum = build(app, wanted, key, gate)
+            rum = onMain { build(app, wanted, key, gate) }
             sending = gate
             builtWith = wanted
         } catch (err: Throwable) {
@@ -188,6 +190,18 @@ object Measure {
             old.shutdown()
         } catch (err: Throwable) {
             Log.w(TAG, "Telemetry did not stop cleanly", err)
+        }
+    }
+
+    /** `work` done on the main thread, waited for: the ANR instrumentation watches the app's lifecycle, which takes an
+     * observer there alone, and the library only logs that it did not. Never called on the main thread. */
+    private fun <T> onMain(work: () -> T): T {
+        val task = FutureTask(work)
+        main.post(task)
+        try {
+            return task.get(ON_MAIN_SECONDS, TimeUnit.SECONDS)
+        } finally {
+            task.cancel(false)
         }
     }
 

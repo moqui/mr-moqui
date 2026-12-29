@@ -1049,9 +1049,10 @@ disappearing messages at their time as the desktop's does ([Desktop-Client](Desk
 The shell's own telemetry is `Measure.kt` (docs/tools/Monitoring.md, Client events). It collects at the level the
 current account's server gives, never above it: `Native.telemetrySettings` reads `clientTelemetry.level` of the kept
 client config (`/qapps/clientConfig`, from get#BrowserSettings) after the first frame, off the main thread, and again
-each time the app comes to the front. Nothing starts with the level `off` or without an ingest key in the build. Another
-level, or an account of another server, stops the SDK and builds it again, at that moment and not before: until the app next
-comes to the front it goes on as it was.
+each time the app comes to the front; the SDK itself starts on the main thread, as its ANR instrumentation needs.
+Nothing starts with the level `off` or without an ingest key in the build. Another level, or an account of another
+server, stops the SDK and builds it again, at that moment and not before: until the app next comes to the front it
+goes on as it was.
 
 - **What it sends.** opentelemetry-android 1.9.0 with its crash, ANR and slow rendering instrumentations only, no
   session id, no screen attributes and no device model. On native views: rage and dead taps. (`Measure` has members for
