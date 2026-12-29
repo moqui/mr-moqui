@@ -20,7 +20,8 @@
 //! - **Names.** An entry whose name is no plain path within the package ([`plain`]), or that is a link, is no member: nothing
 //!   can name it. Nothing is ever written to a disk by its name.
 //! - **Limits.** The file, the count of the entries, the directory, and for each member what it unpacks to and how many times its
-//!   packed size that is ([`Limits`]). A member is unpacked to the size the directory says and its checksum is compared.
+//!   packed size that is ([`Limits`]), or how much larger it is packed ([`Entry::is_padded`]), and the time of the call, asked at
+//!   each read. A member is unpacked to the size the directory says and its checksum is compared.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -43,6 +44,8 @@ const MOST_DIRECTORY: u64 = 32 << 20;
 const WINDOW: usize = 1 << 20;
 /// Under this size a member may be packed as well as it will.
 const SMALL: u64 = 1 << 20;
+/// What a member may be larger packed than unpacked, beside an eighth of it.
+const PADDING: u64 = 64 << 10;
 /// The longest name of a member, in bytes.
 const MOST_NAME: usize = 1024;
 /// The kind of file a Unix mode names, and that of a symbolic link; and the attribute of one Windows made.
@@ -58,6 +61,18 @@ pub(super) struct Entry {
     pub(super) size: u64,
     pub(super) crc: u32,
     method: u16,
+}
+
+impl Entry {
+    /// Whether it is far larger packed than unpacked, which no packing makes of a file: reading it would be work for nothing.
+    fn is_padded(&self) -> bool {
+        self.packed > self.size.saturating_add(self.size / 8).saturating_add(PADDING)
+    }
+
+    /// The bytes that reading it goes through, packed or unpacked.
+    pub(super) fn work(&self) -> u64 {
+        self.size.max(self.packed)
+    }
 }
 
 /// Whether `name` is a path within the package that nothing reads as something else: no scheme or drive, nothing above it or
@@ -84,10 +99,11 @@ fn length(bytes: &[u8], at: usize) -> usize {
     usize::try_from(number(bytes, at, 2)).unwrap_or(usize::MAX)
 }
 
-fn read_at(source: &dyn ByteSource, at: u64, size: u64) -> Result<Vec<u8>, Fault> {
+fn read_at(source: &dyn ByteSource, at: u64, size: u64, limits: &Limits) -> Result<Vec<u8>, Fault> {
     let wanted = usize::try_from(size).map_err(|_| Fault::TooLarge)?;
     let mut out = Vec::new();
     while out.len() < wanted {
+        limits.left()?;
         let part = source
             .read_at(at + out.len() as u64, (wanted - out.len()).min(WINDOW))
             .map_err(|err| Fault::Failed(err.message().to_string()))?;
@@ -106,10 +122,10 @@ struct Directory {
     count: u64,
 }
 
-fn directory(source: &dyn ByteSource) -> Result<Directory, Fault> {
+fn directory(source: &dyn ByteSource, limits: &Limits) -> Result<Directory, Fault> {
     let reach = source.len().min((END + usize::from(u16::MAX)) as u64);
     let from = source.len() - reach;
-    let tail = read_at(source, from, reach)?;
+    let tail = read_at(source, from, reach, limits)?;
     let at = tail
         .windows(END)
         .enumerate()
@@ -126,7 +142,7 @@ fn directory(source: &dyn ByteSource) -> Result<Directory, Fault> {
     };
     let mut disks = [number(record, 4, 2), number(record, 6, 2)];
     let locator = match end.checked_sub(LOCATOR) {
-        Some(at) => read_at(source, at, LOCATOR)?,
+        Some(at) => read_at(source, at, LOCATOR, limits)?,
         None => Vec::new(),
     };
     if locator.starts_with(b"PK\x06\x07") {
@@ -135,7 +151,7 @@ fn directory(source: &dyn ByteSource) -> Result<Directory, Fault> {
         if at.checked_add(LARGE_END).is_none_or(|record| record > end - LOCATOR) {
             return Err(Fault::Damaged);
         }
-        let large = read_at(source, at, LARGE_END)?;
+        let large = read_at(source, at, LARGE_END, limits)?;
         if !large.starts_with(b"PK\x06\x06") {
             return Err(Fault::Damaged);
         }
@@ -168,11 +184,11 @@ pub(super) fn members(source: &dyn ByteSource, limits: &Limits) -> Result<HashMa
     if head != b"PK\x03\x04" {
         return Err(Fault::Unsupported);
     }
-    let directory = directory(source)?;
+    let directory = directory(source, limits)?;
     if directory.count > limits.members as u64 || directory.size > MOST_DIRECTORY {
         return Err(Fault::TooLarge);
     }
-    let bytes = read_at(source, directory.at, directory.size)?;
+    let bytes = read_at(source, directory.at, directory.size, limits)?;
     let mut rest = bytes.as_slice();
     let mut found = HashMap::new();
     for _ in 0..directory.count {
@@ -246,7 +262,7 @@ fn sizes(entry: &[u8], mut extra: &[u8], method: u16) -> Result<Entry, Fault> {
 ///
 /// # Errors
 ///
-/// It is past a limit, damaged, or packed in a way that is not read; or the storage failed.
+/// It is past a limit or the time of the call, damaged, or packed in a way that is not read; or the storage failed.
 pub(super) fn member(
     source: &dyn ByteSource,
     name: &str,
@@ -257,8 +273,13 @@ pub(super) fn member(
     if entry.size > most || (entry.size > SMALL && entry.size / entry.packed.max(1) > limits.ratio) {
         return Err(Fault::TooLarge);
     }
+    if entry.is_padded() {
+        return Err(Fault::Damaged);
+    }
+    limits.left()?;
     let mut from = Windows {
         source,
+        limits,
         at: entry.at,
         // a small member comes with its header
         window: usize::try_from(entry.packed)
@@ -271,7 +292,7 @@ pub(super) fn member(
     };
     let unpacked = unpack(&mut from, name, entry);
     match from.failed {
-        Some(why) => Err(Fault::Failed(why)),
+        Some(why) => Err(why),
         None => unpacked,
     }
 }
@@ -312,20 +333,25 @@ fn unpack(from: &mut Windows<'_>, name: &str, entry: &Entry) -> Result<Vec<u8>, 
 /// The source from a place on, a window at a time.
 struct Windows<'a> {
     source: &'a dyn ByteSource,
+    limits: &'a Limits,
     at: u64,
     window: usize,
     held: Vec<u8>,
     taken: usize,
-    /// Why the storage gave nothing, which is no damage of the book.
-    failed: Option<String>,
+    /// Why no more was read, when that is no damage of the book: the storage gave nothing, or the time is over.
+    failed: Option<Fault>,
 }
 
 impl Read for Windows<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         if self.taken == self.held.len() {
-            self.held = self.source.read_at(self.at, self.window).map_err(|err| {
-                self.failed = Some(err.message().to_string());
-                std::io::Error::other("the storage failed")
+            let window = self.limits.left().and_then(|_| {
+                let window = self.source.read_at(self.at, self.window);
+                window.map_err(|err| Fault::Failed(err.message().to_string()))
+            });
+            self.held = window.map_err(|why| {
+                self.failed = Some(why);
+                std::io::Error::other("no more is read")
             })?;
             self.at += self.held.len() as u64;
             self.taken = 0;

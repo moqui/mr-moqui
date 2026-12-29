@@ -219,9 +219,13 @@ fn keep(element: &str, space: Space, attr: Attr, refs: &Refs) -> Option<Attr> {
     if element == "link" && lower == "rel" {
         return Some(plain_attr("rel", "stylesheet"));
     }
+    // the only one that stays, whatever else it is called
+    if element == "meta" && lower == "name" {
+        return Some(plain_attr("name", "viewport"));
+    }
     let of_one = match element {
         "link" => ["type", "media"].contains(&lower.as_str()),
-        "meta" => ["name", "content"].contains(&lower.as_str()),
+        "meta" => lower == "content",
         "a" | "map" => lower == "name",
         _ => false,
     };

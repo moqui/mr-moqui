@@ -26,7 +26,7 @@ use serde_json::{json, Value as Json};
 
 use super::contents::{self, Lists};
 use super::refs::{Kind, Refs};
-use super::search::{self, Hit};
+use super::search::{self, Hit, Room};
 use super::{opf, pages, Fault};
 use crate::apart::{self, Failed};
 
@@ -49,17 +49,20 @@ pub(super) enum Ask {
         kind: Kind,
         members: HashMap<String, Kind>,
     },
-    /// Pages to look for words in: a list of [`Hit`] for each.
+    /// Pages to look for words in, and how much may be found: [`Finds`].
     Find {
         query: String,
         pages: Vec<Kind>,
-        most: usize,
+        room: Room,
     },
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct Contents {
     pub(super) lists: Lists,
+    /// Whether the contents and the pages of print are those of the ncx, not of the page of lists.
+    pub(super) contents_of_ncx: bool,
+    pub(super) pages_of_ncx: bool,
     /// The size that the first page says.
     pub(super) size: Option<(u32, u32)>,
 }
@@ -67,6 +70,15 @@ pub(super) struct Contents {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct Cleaned {
     pub(super) size: Option<(u32, u32)>,
+}
+
+/// What was found in the pages of an [`Ask::Find`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(super) struct Finds {
+    /// The finds of each page, up to the last that was looked in.
+    pub(super) pages: Vec<Vec<Hit>>,
+    /// Whether the last page has another, for which there was no room.
+    pub(super) is_full: bool,
 }
 
 /// What an [`Ask`] is answered: what is said, and the text that it is of.
@@ -101,7 +113,7 @@ fn work(ask: Ask, members: &[&[u8]]) -> Result<Answer, Fault> {
             let ncx = next(ncx)?.and_then(|ncx| contents::of_ncx(&pages::text_of(ncx)).ok());
             let nav = nav.unwrap_or_default();
             let ncx = ncx.unwrap_or_default();
-            let or = |first: Vec<_>, second: Vec<_>| if first.is_empty() { second } else { first };
+            let (contents_of_ncx, pages_of_ncx) = (nav.contents.is_empty(), nav.pages.is_empty());
             let none = Refs::new("", HashMap::new());
             let size = match (next(page.is_some())?, page) {
                 (Some(bytes), Some(kind)) => pages::cleaned(bytes, kind, &none)
@@ -110,11 +122,16 @@ fn work(ask: Ask, members: &[&[u8]]) -> Result<Answer, Fault> {
                 _ => None,
             };
             let lists = Lists {
-                contents: or(nav.contents, ncx.contents),
-                pages: or(nav.pages, ncx.pages),
+                contents: if contents_of_ncx { ncx.contents } else { nav.contents },
+                pages: if pages_of_ncx { ncx.pages } else { nav.pages },
                 landmarks: nav.landmarks,
             };
-            said(serde_json::to_value(Contents { lists, size }))?
+            said(serde_json::to_value(Contents {
+                lists,
+                contents_of_ncx,
+                pages_of_ncx,
+                size,
+            }))?
         }
         Ask::Clean { path, kind, members } => {
             let bytes = next(true)?.unwrap_or_default();
@@ -127,17 +144,21 @@ fn work(ask: Ask, members: &[&[u8]]) -> Result<Answer, Fault> {
             };
             return Ok((said(serde_json::to_value(Cleaned { size }))?, Some(text)));
         }
-        Ask::Find { query, pages, most } => {
+        Ask::Find { query, pages, mut room } => {
             let none = Refs::new("", HashMap::new());
             let query = search::folded(&query);
-            let mut left = most;
-            let mut found: Vec<Vec<Hit>> = Vec::new();
+            let mut found = Finds::default();
             for kind in pages {
                 // a page that cannot be read has no words
                 let tree = next(true)?.and_then(|bytes| pages::cleaned(bytes, kind, &none).ok());
-                let hits = tree.map(|tree| search::find(&tree, &query, left)).unwrap_or_default();
-                left -= hits.len();
-                found.push(hits);
+                let hits = tree.map(|tree| search::find(&tree, &query, &mut room));
+                found.pages.push(hits.unwrap_or_default());
+                found.is_full = room.is_full;
+                if found.is_full {
+                    break;
+                }
+                // those given before are of the first page
+                room.skip = 0;
             }
             said(serde_json::to_value(found))?
         }

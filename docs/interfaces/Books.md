@@ -17,7 +17,7 @@ must know, and why it is so. The text of a book for the search of files and for 
   and the same limit: by the content where the storage has an address of it, else by location, size and time. It is a cache, to be
   deleted at any time. Clean members are not kept.
 - **Within `media/books`** ([Run-Deploy](../Run-Deploy.md)): the file, its count of members, what a page, a picture and a call of the
-  search unpack to, how many times its packed size a member may be, the time, and the calls at a time in all and of a user.
+  search unpack to, how many times its packed size a member may be, the time of a call from its first read to its last, and the calls at a time in all and of a user.
   Six more wait up to ten seconds, three of one user; the next is `busy`. So a page fetches its pictures two or three at a
   time, and asks again after `busy`.
 
@@ -38,7 +38,8 @@ did not replace loads nothing. Only files of the manifest are members. A place i
 
 **It is XML.** `text` of a page or a drawing is always well-formed and is to be parsed as `application/xhtml+xml`, never as
 `text/html` or by `innerHTML`: a parser of HTML would put elements in other places. The book's own page is read as XML when it is
-well formed (with the names of characters that HTML knows), else as a browser reads HTML.
+well formed (with the names of characters that HTML knows, and those that its own document type declares for a few plain characters),
+else as a browser reads HTML.
 
 **Positions stay.** An EPUB CFI counts the elements of each element, and the characters of the text between two. So no
 element is taken out or added, and no text of one that stays changes:
@@ -77,6 +78,8 @@ import each other in a circle: whoever puts them together stops at one it has se
    name.
 5. A position is `epubcfi(<cfi of the spine's page>!<steps in the page>)`. `search#Book` answers such ranges, as foliate-js' `epubcfi.js`
    reads and writes them.
+   An id of over 200 characters is not said beside its step. A page that the spine names twice is looked in once, where it is first. An
+   answer ends at its `limit` or at some 2 MB, and `after` says where the next goes on.
 
 A cover for a grid: write the bytes of `coverMemberId` to a file and ask `get#DerivedPicture` of it, or show them as they are.
 

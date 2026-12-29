@@ -40,18 +40,17 @@ mod tree;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Instant;
 
 use moqui_lib::json::from_json;
 use moqui_lib::object::{to_plain_string, Value};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
-use self::away::{ask, Ask, Cleaned};
+use self::away::{ask, Ask, Cleaned, Finds};
 use self::limits::{place, Limits};
 use self::package::Book;
 use self::refs::{type_of, Kind};
-use self::search::Hit;
+use self::search::Room;
 use super::derived::name::{open, tag_of, Name};
 use super::derived::store::{Store, FAILED_FOR};
 use super::derived::Why;
@@ -64,12 +63,14 @@ use crate::resource::source::ByteSource;
 pub(crate) use away::{work_apart, APART};
 
 /// The end of the name that a book's package is kept by. Raise the number when what is read of one changes.
-const KEPT: &str = ".book-1.json";
+const KEPT: &str = ".book-2.json";
 /// Raise this when what cleaning leaves of a member changes: a browser then asks for it anew.
-const CLEANED: u32 = 1;
+const CLEANED: u32 = 2;
 /// The longest words that are looked for, in characters, and the most finds of an answer.
 const MOST_QUERY: usize = 200;
 const MOST_FINDS: usize = 200;
+/// The most bytes of the finds of an answer.
+const MOST_ANSWER: usize = 2 << 20;
 /// How much of the pages one process is given to look in.
 const PAGES_AT_ONCE: u64 = 4 << 20;
 
@@ -108,6 +109,10 @@ enum Fault {
 
 impl From<Why> for Fault {
     fn from(why: Why) -> Self {
+        // it is in the log, and its words are of pictures
+        if why.code == "failed" {
+            return Self::Storage(Why::new("failed", "The book could not be read"));
+        }
         Self::Storage(why)
     }
 }
@@ -278,8 +283,8 @@ fn get_book_member(parameters: &Parameters, _facade: &EntityFacade) -> Out {
 }
 
 fn member(location: &str, id: &str, path: &str, tag: &str) -> Result<BTreeMap<String, Value>, Fault> {
-    let limits = Limits::now();
     let _place = place()?;
+    let limits = Limits::now();
     let Opened { source, book, key } = opened(location, &limits)?;
     if !tag.is_empty() && tag != book.tag {
         return Err(Fault::Changed);
@@ -302,7 +307,7 @@ fn member(location: &str, id: &str, path: &str, tag: &str) -> Result<BTreeMap<St
                 kind,
                 members: book.kinds(),
             };
-            let (cleaned, text): (Cleaned, _) = ask(question, &[bytes], limits.time)?;
+            let (cleaned, text): (Cleaned, _) = ask(question, &[bytes], limits.left()?)?;
             let (kind, content_type) = match kind {
                 Kind::Style => ("style", "text/css;charset=UTF-8"),
                 Kind::Drawing => ("drawing", "image/svg+xml;charset=UTF-8"),
@@ -326,13 +331,14 @@ fn member(location: &str, id: &str, path: &str, tag: &str) -> Result<BTreeMap<St
     ]))
 }
 
-/// Where a search goes on: a page of the spine, and how many finds of it were given.
+/// Where a search goes on: a page of the spine, and how many finds of it were given; none for what no answer gave.
 fn cursor(text: &str) -> Option<(usize, usize)> {
     if text.is_empty() {
         return Some((0, 0));
     }
     let (leaf, given) = text.split_once('.')?;
-    Some((leaf.parse().ok()?, given.parse().ok()?))
+    let given = given.parse().ok().filter(|given| *given <= search::MOST_TEXT)?;
+    Some((leaf.parse().ok()?, given))
 }
 
 /// `search#Book`: the places of the book that have some words.
@@ -365,72 +371,92 @@ fn find(
     (from, given): (usize, usize),
     limit: usize,
 ) -> Result<BTreeMap<String, Value>, Fault> {
-    let limits = Limits::now();
-    let until = Instant::now() + limits.time;
     let _place = place()?;
+    let limits = Limits::now();
     let Opened { source, book, .. } = opened(location, &limits)?;
     if !tag.is_empty() && tag != book.tag {
         return Err(Fault::Changed);
     }
     let labels = book.labels();
+    let first = book.first_leaves();
     let mut found = Vec::new();
     let mut unread = 0;
     let mut unpacked = 0;
+    let mut bytes = MOST_ANSWER;
     let mut leaf = from;
-    // the finds of the page `from` that were given before
-    let mut skipped = given;
     let mut after = None;
     while leaf < book.spine.len() {
-        let left = until.saturating_duration_since(Instant::now());
-        if unpacked >= limits.search_bytes || left.is_zero() {
-            after = Some((leaf, skipped));
+        if unpacked >= limits.search_bytes || limits.left().is_err() {
+            if leaf == from {
+                // no page was looked in, and another call would end here too
+                return Err(Fault::TooMuch);
+            }
+            after = Some((leaf, 0));
             break;
         }
+        let start = leaf;
         let mut leaves = Vec::new();
         let mut parts = Vec::new();
         let mut size = 0;
         while let Some(page) = book.spine.get(leaf).filter(|_| size < PAGES_AT_ONCE) {
+            let at = leaf;
             leaf += 1;
-            let Some(member) = page.member.map(|at| &book.members[at]) else {
+            // a page that the spine names again is looked in where it is first
+            let Some(member) = page.member.filter(|member| first[*member] == Some(at)) else {
                 continue;
             };
-            size += member.size().min(limits.text_bytes);
+            let member = &book.members[member];
+            size += member.work().min(limits.text_bytes);
             match book.bytes(&*source, member, &limits) {
                 Ok(bytes) => {
-                    leaves.push((leaf - 1, member));
+                    leaves.push((at, member));
                     parts.push(bytes);
                 }
                 Err(Fault::Failed(why)) => return Err(Fault::Failed(why)),
+                // the time is over: the next call begins with it
+                Err(Fault::TooMuch) if at > from => {
+                    leaf = at;
+                    break;
+                }
                 // the other pages are looked in
                 Err(_) => unread += 1,
             }
         }
         unpacked += size;
-        if parts.is_empty() {
+        let Some((at, _)) = leaves.first() else {
             continue;
-        }
-        let most = skipped + limit - found.len();
+        };
         let question = Ask::Find {
             query: query.to_string(),
             pages: leaves.iter().map(|(_, member)| member.kind).collect(),
-            most: most + 1,
+            room: Room {
+                // the finds of the page `from` that were given before
+                skip: if *at == from { given } else { 0 },
+                finds: limit - found.len(),
+                bytes,
+                is_full: false,
+            },
         };
-        let (hits, _): (Vec<Vec<Hit>>, _) = match ask(question, &parts, left) {
-            Ok(hits) => hits,
+        let answer = limits.left().and_then(|left| ask(question, &parts, left));
+        let (finds, _): (Finds, _) = match answer {
+            Ok(finds) => finds,
             Err(Fault::Failed(why)) => return Err(Fault::Failed(why)),
+            Err(Fault::TooMuch) if start > from => {
+                after = Some((start, 0));
+                break;
+            }
             Err(_) => {
                 unread += parts.len();
-                skipped = 0;
                 continue;
             }
         };
-        for ((at, member), hits) in leaves.into_iter().zip(hits) {
-            let before = if at == from { skipped } else { 0 };
-            for (count, hit) in hits.into_iter().enumerate().skip(before) {
-                if found.len() == limit {
-                    after = Some((at, count));
-                    break;
-                }
+        let last = finds.pages.len();
+        for (count, ((at, member), hits)) in leaves.into_iter().zip(finds.pages).enumerate() {
+            if finds.is_full && count + 1 == last {
+                after = Some((at, hits.len() + if at == from { given } else { 0 }));
+            }
+            for hit in hits.into_iter().take(limit - found.len()) {
+                bytes = bytes.saturating_sub(hit.size());
                 found.push(json!({
                     "spineIndex": at,
                     "memberId": member.id,
@@ -442,14 +468,10 @@ fn find(
                     "after": hit.after,
                 }));
             }
-            if after.is_some() {
-                break;
-            }
         }
         if after.is_some() {
             break;
         }
-        skipped = 0;
     }
     Ok(answer_of(json!({
         "matchList": found,

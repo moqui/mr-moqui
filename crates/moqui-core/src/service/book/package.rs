@@ -32,6 +32,8 @@ use crate::resource::source::ByteSource;
 /// Reads a member by its path; `None` where the book has no such one.
 type Reader<'a> = &'a dyn Fn(&str) -> Option<Result<Vec<u8>, Fault>>;
 
+/// The most bytes of names of members in what is said of a book ([`Book::names`]).
+const MOST_NAMES: usize = 16 << 20;
 const CONTAINER: &str = "META-INF/container.xml";
 const ENCRYPTION: &str = "META-INF/encryption.xml";
 const OPTIONS: &str = "META-INF/com.apple.ibooks.display-options.xml";
@@ -67,8 +69,9 @@ pub(super) struct Book {
     pub(super) members: Vec<Member>,
     pub(super) spine: Vec<Leaf>,
     contents: Contents,
-    /// The path that the addresses of its contents and those of its guide are from.
-    contents_path: String,
+    /// The paths that addresses are from: those of the page of lists, of the ncx and of the guide.
+    nav_path: String,
+    ncx_path: String,
     package_path: String,
     cover: Option<usize>,
     fixed: bool,
@@ -100,7 +103,7 @@ impl Book {
             options: options.is_some(),
         };
         parts.extend(encryption.into_iter().chain(options));
-        let (container, _): (Container, _) = ask(question, &parts, limits.time)?;
+        let (container, _): (Container, _) = ask(question, &parts, limits.left()?)?;
 
         let known = |path: &str| zip.contains_key(path);
         let package_path = located("", &container.package, known).ok_or(Fault::Damaged)?;
@@ -108,7 +111,7 @@ impl Book {
         let question = Ask::Package {
             most_items: limits.members,
         };
-        let (package, _): (Package, _) = ask(question, &[part], limits.time)?;
+        let (package, _): (Package, _) = ask(question, &[part], limits.left()?)?;
 
         let mut locked = HashMap::new();
         for (file, how) in &container.locked {
@@ -140,7 +143,8 @@ impl Book {
         let mut book = Self {
             spine: Vec::new(),
             contents: Contents::default(),
-            contents_path: package_path.clone(),
+            nav_path: String::new(),
+            ncx_path: String::new(),
             package_path,
             cover: None,
             fixed: package.fixed.unwrap_or(container.fixed),
@@ -152,7 +156,25 @@ impl Book {
         book.set_spine()?;
         book.cover = book.find_cover();
         book.read_contents(&text, limits)?;
+        if book.names() > MOST_NAMES {
+            return Err(Fault::TooLarge);
+        }
         Ok(book)
+    }
+
+    /// At most how many bytes of names an answer has: one for each place that is led to, and any may be the longest.
+    fn names(&self) -> usize {
+        fn count(places: &[Place]) -> usize {
+            places.iter().map(|place| 1 + count(&place.children)).sum()
+        }
+        let lists = &self.contents.lists;
+        let places = self.spine.len() + count(&lists.contents) + count(&lists.pages) + count(&lists.landmarks);
+        let longest = self
+            .members
+            .iter()
+            .map(|member| member.id.len() + member.path.len())
+            .max();
+        places.saturating_mul(longest.unwrap_or_default())
     }
 
     fn by_id(&self) -> HashMap<&str, usize> {
@@ -287,9 +309,10 @@ impl Book {
         }
         let from_nav = nav.map(|at| self.members[at].path.clone());
         let from_ncx = ncx.map(|at| self.members[at].path.clone());
-        let (contents, _) = ask(question, &parts, limits.time)?;
+        let (contents, _) = ask(question, &parts, limits.left()?)?;
         self.contents = contents;
-        self.contents_path = from_nav.or(from_ncx).unwrap_or_else(|| self.package_path.clone());
+        self.nav_path = from_nav.unwrap_or_default();
+        self.ncx_path = from_ncx.unwrap_or_default();
         Ok(())
     }
 
@@ -353,14 +376,14 @@ impl Book {
     }
 
     /// The page of the spine that an address in `from` leads to, and that address.
-    fn place(&self, place: &Place, from: &str, leaves: &HashMap<&str, usize>) -> Json {
+    fn place(place: &Place, from: &str, leaves: &HashMap<&str, Option<usize>>) -> Json {
         let href = place.href.as_deref().unwrap_or_default();
-        let path = located(from, href, |path| leaves.contains_key(path) || self.at(path).is_some());
+        let path = located(from, href, |path| leaves.contains_key(path));
         let fragment = fragment(href);
         let mut out = json!({ "label": place.label });
         if let Some(path) = path {
             out["href"] = json!(written(&path, fragment.as_deref()));
-            if let Some(leaf) = leaves.get(path.as_str()) {
+            if let Some(leaf) = leaves.get(path.as_str()).copied().flatten() {
                 out["spineIndex"] = json!(leaf);
             }
             out["path"] = json!(path);
@@ -372,20 +395,36 @@ impl Book {
         let children: Vec<Json> = place
             .children
             .iter()
-            .map(|child| self.place(child, from, leaves))
+            .map(|child| Self::place(child, from, leaves))
             .collect();
         out["children"] = Json::Array(children);
         out
     }
 
-    fn leaves(&self) -> HashMap<&str, usize> {
-        let mut leaves = HashMap::new();
+    /// The first page of the spine that each member is, by the member's place in the manifest.
+    pub(super) fn first_leaves(&self) -> Vec<Option<usize>> {
+        let mut first = vec![None; self.members.len()];
         for (at, leaf) in self.spine.iter().enumerate() {
             if let Some(member) = leaf.member {
-                leaves.entry(self.members[member].path.as_str()).or_insert(at);
+                first[member].get_or_insert(at);
             }
         }
-        leaves
+        first
+    }
+
+    /// [`Self::first_leaves`] by the members' paths.
+    fn leaves(&self) -> HashMap<&str, Option<usize>> {
+        let paths = self.members.iter().map(|member| member.path.as_str());
+        paths.zip(self.first_leaves()).collect()
+    }
+
+    /// The path that the addresses of the contents are from.
+    fn contents_path(&self) -> &str {
+        if self.contents.contents_of_ncx {
+            &self.ncx_path
+        } else {
+            &self.nav_path
+        }
     }
 
     /// The label in the contents for each page of the spine: that of the last place that leads to it or to one before it.
@@ -401,10 +440,12 @@ impl Book {
         each(&self.contents.lists.contents, &mut places);
         let mut first: Vec<Option<&str>> = vec![None; self.spine.len()];
         for place in places {
-            let path = located(&self.contents_path, place.href.as_deref().unwrap_or_default(), |path| {
-                leaves.contains_key(path)
-            });
-            if let Some(leaf) = path.and_then(|path| leaves.get(path.as_str()).copied()) {
+            let path = located(
+                self.contents_path(),
+                place.href.as_deref().unwrap_or_default(),
+                |path| leaves.contains_key(path),
+            );
+            if let Some(leaf) = path.and_then(|path| leaves.get(path.as_str()).copied().flatten()) {
                 first[leaf].get_or_insert(&place.label);
             }
         }
@@ -420,11 +461,13 @@ impl Book {
     pub(super) fn answer(&self) -> Json {
         let package = &self.package;
         let leaves = self.leaves();
-        let list = |places: &[Place]| -> Vec<Json> {
-            places
-                .iter()
-                .map(|place| self.place(place, &self.contents_path, &leaves))
-                .collect()
+        let list = |places: &[Place], from: &str| -> Vec<Json> {
+            places.iter().map(|place| Self::place(place, from, &leaves)).collect()
+        };
+        let pages_path = if self.contents.pages_of_ncx {
+            &self.ncx_path
+        } else {
+            &self.nav_path
         };
         let spine: Vec<Json> = self
             .spine
@@ -440,10 +483,10 @@ impl Book {
                 children: Vec::new(),
             });
             guide
-                .map(|place| self.place(&place, &self.package_path, &leaves))
+                .map(|place| Self::place(&place, &self.package_path, &leaves))
                 .collect()
         } else {
-            list(&self.contents.lists.landmarks)
+            list(&self.contents.lists.landmarks, &self.nav_path)
         };
         let size = package.viewport.or(self.contents.size).filter(|_| self.fixed);
         let isbn = package
@@ -476,8 +519,8 @@ impl Book {
             "flow": package.flow,
             "direction": package.direction,
             "spineList": spine,
-            "contentsList": list(&self.contents.lists.contents),
-            "pageList": list(&self.contents.lists.pages),
+            "contentsList": list(&self.contents.lists.contents, self.contents_path()),
+            "pageList": list(&self.contents.lists.pages, pages_path),
             "landmarkList": landmarks,
             "memberCount": self.files,
             "structureTag": self.tag,
@@ -532,7 +575,8 @@ fn uuid(text: &str) -> Option<Vec<u8>> {
 }
 
 impl Member {
-    pub(super) fn size(&self) -> u64 {
-        self.entry.size
+    /// The bytes that reading it goes through.
+    pub(super) fn work(&self) -> u64 {
+        self.entry.work()
     }
 }

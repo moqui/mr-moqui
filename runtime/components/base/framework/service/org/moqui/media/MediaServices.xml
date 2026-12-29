@@ -484,7 +484,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- E-books (HM-EPUB of IronStone HOME's Media; docs/interfaces/Books.md), in moqui-core (src/service/book) and so in every
         package. The source and the refusals are as above; a book that cannot be read answers reasonCode and message with no error:
         unsupported (no EPUB, or a member of a kind that is not given), encrypted (its zip has a password), protected (copy
-        protection), badInput (damaged), refused (past a limit of media/books), busy (others are being read; ask again in a second
+        protection), badInput (damaged), refused (past a limit of media/books, its time too), busy (others are being read; ask again in a second
         or two), notAvailable, failed. Those that are the book's own are answered again for six hours without another try. -->
     <service verb="read" noun="BookPackage" type="rust" location="moqui_core::service::book::read_book_package" transaction="ignore">
         <description>What an EPUB says of itself, for its page and for a reader. Read by range, so a book of any size up to the limit
@@ -583,7 +583,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="search" noun="Book" type="rust" location="moqui_core::service::book::search_book" transaction="ignore">
         <description>The places of an EPUB that have some words, in the order of its spine, from the same cleaned pages as
             get#BookMember. Capitals, accents, the shape of quotes, soft hyphens and the number of blanks make no difference; words of two
-            paragraphs are not found as one. A call ends at limit, at media/books@max-search-bytes or at the time limit, and
+            paragraphs are not found as one. A page that the spine names twice counts where it is first. A call ends at limit,
+            at some 2 MB of finds, at media/books@max-search-bytes or at the time limit, and
             after says where the next goes on; without it the whole book was looked in.</description>
         <in-parameters>
             <parameter name="driveId"/>

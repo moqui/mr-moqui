@@ -29,6 +29,8 @@ use super::Fault;
 /// The longest name, title or label, and the longest description, in characters.
 pub(super) const MOST_LABEL: usize = 500;
 const MOST_DESCRIPTION: usize = 20_000;
+/// The longest id of an item, in bytes; one with a longer is left out.
+const MOST_ID: usize = 1024;
 /// The most people, subjects or identifiers of a book.
 const MOST_OF_A_KIND: usize = 100;
 
@@ -532,6 +534,10 @@ pub(super) fn package(text: &str, most_items: usize) -> Result<Package, Fault> {
                     if out.items.len() >= most_items {
                         return Err(Fault::TooLarge);
                     }
+                    // an id is said wherever its item is named
+                    if attr(item, "id").len() > MOST_ID {
+                        continue;
+                    }
                     let some = |name: &str| Some(attr(item, name).to_string()).filter(|text| !text.is_empty());
                     out.items.push(Item {
                         id: attr(item, "id").to_string(),
@@ -557,11 +563,7 @@ pub(super) fn package(text: &str, most_items: usize) -> Result<Package, Fault> {
                     if out.pages.len() >= most_items {
                         return Err(Fault::TooLarge);
                     }
-                    let mut step = format!("/{}", 2 * (at + 1));
-                    let id = attr(page, "id");
-                    if !id.is_empty() {
-                        step.push_str(&format!("[{}]", super::search::escaped(id)));
-                    }
+                    let step = format!("/{}{}", 2 * (at + 1), super::search::said(attr(page, "id")));
                     out.pages.push(Page {
                         item: attr(page, "idref").to_string(),
                         linear: attr(page, "linear") != "no",
