@@ -802,7 +802,8 @@ along with this software (see the LICENSE.md file). If not, see
             (the Census geocoder's: an address placed by street-range interpolation, GPP_STREET_RANGE, never a rooftop; an address point
             GPP_ADDRESS_MATCH; a postal code GPP_POSTAL_AREA; a street or place GPP_PLACE_ESTIMATE), extent}; several are
             ambiguous, choices with none chosen; with the provider's name, attribution and terms. Refused, nothing sent:
-            outside requests off (EXTERNAL_REQUESTS_OFF), no enabled tested geocoder (NO_GEOCODER), a text of fewer than 2 or
+            outside requests off (EXTERNAL_REQUESTS_OFF), no local geocoder and a user without MAPS_OUTSIDE_SEARCH, which an outside
+            one needs (SEARCH_NOT_PERMITTED), no enabled tested geocoder (NO_GEOCODER), a text of fewer than 2 or
             more than 200 characters (QUERY_INVALID), a country the geocoder does not cover (COUNTRY_NOT_COVERED, the Census
             geocoder outside the US), a provider whose allowedOperations name neither geocode nor search
             (OPERATION_NOT_ALLOWED), the provider's rate passed (RATE_LIMITED: requestsPerSecond, 1 for Nominatim and Photon

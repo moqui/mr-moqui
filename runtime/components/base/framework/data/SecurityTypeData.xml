@@ -154,6 +154,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserPermission userPermissionId="ADMIN_BACKUP_VIEW" description="Admin: view backup coverage"/>
     <moqui.security.UserPermission userPermissionId="ADMIN_BACKUP_RUN" description="Admin: request a backup"/>
     <moqui.security.UserPermission userPermissionId="ADMIN_BACKUP_DOWNLOAD" description="Admin: download a backup archive"/>
+    <!-- a search of an address or place that goes to a geocoder outside this server (org.moqui.maps.MapServices.find#Places); the
+        server's own index of addresses needs none -->
+    <moqui.security.UserPermission userPermissionId="MAPS_OUTSIDE_SEARCH" description="Maps: search addresses and places at a service outside this server"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0019" userGroupId="ADMIN" userPermissionId="ADMIN_OVERVIEW_VIEW" fromDate="0"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0016" userGroupId="ADMIN" userPermissionId="ADMIN_IDENTITY_VIEW" fromDate="0"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0015" userGroupId="ADMIN" userPermissionId="ADMIN_IDENTITY_MANAGE" fromDate="0"/>
@@ -172,6 +175,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0010" userGroupId="ADMIN" userPermissionId="ADMIN_BACKUP_VIEW" fromDate="0"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0009" userGroupId="ADMIN" userPermissionId="ADMIN_BACKUP_RUN" fromDate="0"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0008" userGroupId="ADMIN" userPermissionId="ADMIN_BACKUP_DOWNLOAD" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_MAPS_OUTSIDE_ADMIN" userGroupId="ADMIN" userPermissionId="MAPS_OUTSIDE_SEARCH" fromDate="0"/>
     <!-- Admin P3 (mr-boss plan/impl-admin.md P3): the access administration services, org.moqui.admin.AccessServices and
         IdentityServices.check#AdministrationPath, for every signed-in user: each checks ADMIN_ACCESS_VIEW or ADMIN_ACCESS_MANAGE
         itself and writes the security rows through the entity facade with authorization on, so the sealed-permission and
