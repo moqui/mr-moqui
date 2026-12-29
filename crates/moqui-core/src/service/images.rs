@@ -37,6 +37,7 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read as _};
 
+use super::photo::is_heif;
 use super::util::param_text;
 
 use ::image::codecs::jpeg::JpegEncoder;
@@ -73,10 +74,10 @@ const READ_ONLY_MIME_TYPES: [&str; 3] = ["image/heic", "image/heif", "image/heic
 const MAX_INPUT_SIDE: u32 = 30_000;
 /// The most pixels of an image the decoder takes, read from its header before anything is decoded (SEC-SCR-85): 64
 /// megapixels, past a phone's photo. The allocation limit is what that needs at 8 bytes a pixel (16-bit RGBA), 512 MiB.
-const MAX_INPUT_PIXELS: u64 = 64_000_000;
+pub(super) const MAX_INPUT_PIXELS: u64 = 64_000_000;
 /// The largest image file read: what the most pixels take uncompressed at three bytes each (a scanned TIFF), 183 MiB. A
 /// camera's photo is a fraction of it.
-const MAX_INPUT_BYTES: u64 = MAX_INPUT_PIXELS * 3;
+pub(super) const MAX_INPUT_BYTES: u64 = MAX_INPUT_PIXELS * 3;
 /// How much of a file is read to see whether it is an image: past any header [`is_image`] looks at.
 const HEAD_BYTES: u64 = 1024;
 /// The widest or tallest resized image: WebP's limit, so every listed writer takes it.
@@ -261,46 +262,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(DynamicImage, String), LibError> {
     }
     image.apply_orientation(orientation);
     Ok((image, suffix_of(format).to_string()))
-}
-
-/// The HEVC brands of an ISO BMFF `ftyp` box: HEIC images and sequences.
-const HEVC_BRANDS: [&[u8; 4]; 6] = [b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx"];
-/// The generic HEIF brands, whose codec only their compatible brands tell (AVIF is `mif1` with `avif`).
-const GENERIC_HEIF_BRANDS: [&[u8; 4]; 3] = [b"mif1", b"mif2", b"msf1"];
-
-/// Whether `bytes` begin with an `ftyp` box naming an HEVC image or sequence: a major brand of [`HEVC_BRANDS`], or a
-/// generic one ([`GENERIC_HEIF_BRANDS`]) with one of them among its compatible brands. An AVIF is not one, so it goes
-/// to the `image` crate, which refuses it.
-fn is_heif(bytes: &[u8]) -> bool {
-    let Some((size, rest)) = bytes.split_first_chunk::<4>() else {
-        return false;
-    };
-    let Some((b"ftyp", _)) = rest.split_first_chunk::<4>() else {
-        return false;
-    };
-    // a size of 0 runs to the end of the file, and 1 says a 64-bit size follows the type; a larger one than the file
-    // is read as far as the file goes
-    let (size, start) = match u32::from_be_bytes(*size) {
-        1 => match bytes.get(8..16).and_then(|large| <[u8; 8]>::try_from(large).ok()) {
-            Some(large) => (u64::from_be_bytes(large), 16),
-            None => return false,
-        },
-        size => (u64::from(size), 8),
-    };
-    let end = if size == 0 {
-        bytes.len()
-    } else {
-        usize::try_from(size).unwrap_or(usize::MAX).min(bytes.len())
-    };
-    let Some((major, rest)) = bytes.get(start..end).and_then(|body| body.split_first_chunk::<4>()) else {
-        return false;
-    };
-    if HEVC_BRANDS.contains(&major) {
-        return true;
-    }
-    // after the major brand its minor version, then the compatible brands
-    let (compatible, _) = rest.get(4..).unwrap_or_default().as_chunks::<4>();
-    GENERIC_HEIF_BRANDS.contains(&major) && compatible.iter().any(|brand| HEVC_BRANDS.contains(&brand))
 }
 
 /// The decoder's limits: no side over [`MAX_INPUT_SIDE`], and what [`MAX_INPUT_PIXELS`] needs at most.
@@ -901,6 +862,46 @@ pub(crate) fn jpeg_rendition(bytes: &[u8], max_side: u32) -> Result<Rendition, L
         width: image.width(),
         height: image.height(),
     })
+}
+
+/// The quality a copy of a photo is written at: it stands for the photo.
+const PHOTO_JPEG_QUALITY: u8 = 93;
+
+/// The photo in `bytes` drawn again as a jpeg, upright, in its own colors with its color profile, on white where it has
+/// alpha, and with no other metadata (`copy#ImageWithoutMetadata`, for a kind whose metadata cannot be taken off).
+/// The caller holds an image slot.
+pub(super) fn photo_jpeg(bytes: &[u8]) -> Result<Vec<u8>, LibError> {
+    let (mut image, orientation, profile) = if crate::apart::on() {
+        let picture = away::picture(bytes, Colors::Stored)?;
+        (picture.image, picture.orientation, picture.icc_profile)
+    } else if is_heif(bytes) {
+        let (image, _, profile) = heic::decode(bytes, MAX_INPUT_SIDE, MAX_INPUT_PIXELS, Colors::Stored)?;
+        (image, Orientation::NoTransforms, profile)
+    } else {
+        let read = decode_with_metadata_here(bytes)?;
+        (read.image, read.orientation, read.icc_profile)
+    };
+    image.apply_orientation(orientation);
+    let color = image.color();
+    if color.has_alpha() {
+        image = on_white(&image);
+    }
+    // the profile of a gray picture is for gray samples
+    let image = match color.has_color() {
+        true => DynamicImage::ImageRgb8(image.into_rgb8()),
+        false => DynamicImage::ImageLuma8(image.into_luma8()),
+    };
+    let mut jpeg = Vec::new();
+    let mut encoder = JpegEncoder::new_with_quality(&mut jpeg, PHOTO_JPEG_QUALITY);
+    if let Some(profile) = profile {
+        encoder
+            .set_icc_profile(profile)
+            .map_err(|err| LibError::new(format!("Could not write the photo's color profile: {err}")))?;
+    }
+    image
+        .write_with_encoder(encoder)
+        .map_err(|err| LibError::new(format!("Could not write image as jpg: {err}")))?;
+    Ok(jpeg)
 }
 
 /// Image conversions and rich-text uploads that may run at once (`resource-facade` `image-max-concurrent`, 2): a decoded

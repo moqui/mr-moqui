@@ -438,9 +438,6 @@ the packages began to carry the GPL helper and the source release its source (Me
     ResourceFacade's range streaming with the source's access checks. Concurrent sessions are bounded by
     `media@stream-sessions`, already in the conf.
   - **Music**: FLAC and ALAC to Opus or AAC for a phone on a metered network; tags and cover art from `probe`.
-- **A photo's date taken and position from EXIF**, for mr-home's Photos. Nothing reads them today, for any format;
-  only the orientation is read ([Media §2.1](archive/Media.md#21-heic-and-heif-in-the-image-module)). The JPEG rendition made
-  for chat, and rich-text uploads, carry no EXIF, and stay so.
 
 ## Machine learning
 

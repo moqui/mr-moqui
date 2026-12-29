@@ -176,6 +176,8 @@ fn registry_keys_are_the_function_paths() {
         "moqui_core::service::object_store::put_multipart_part",
         "moqui_core::service::object_store::put_object",
         "moqui_core::service::object_store::start_multipart_upload",
+        "moqui_core::service::photo::copy_image_without_metadata",
+        "moqui_core::service::photo::read_image_info",
         "moqui_core::service::shell::call_providers",
         "moqui_core::service::shell::get_appearance",
         "moqui_core::service::shell::get_appearance_policy",

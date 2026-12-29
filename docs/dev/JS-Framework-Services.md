@@ -294,6 +294,10 @@ so asked for one (or for its own format) they write a jpg, or a png when the ima
 as its EXIF orientation (a HEIC's `irot` and `imir`) says ([Media](../../plans/archive/Media.md) §2.1), and in sRGB, as its
 color profile says, so what is written of it has the photo's colors and no profile.
 
+What a photo says of itself (when and where it was taken, camera, rating, keywords) and a copy of it without that are
+`org.moqui.media.MediaServices` `read#ImageInfo` and `copy#ImageWithoutMetadata`
+([Media-Helper, Photos](../interfaces/Media-Helper.md#photos)).
+
 ### ExpressionServices: decimal formulas
 
 The decimal evaluator of payroll formulas (IronStone People design PE-09): a formula a user writes over named decimal inputs, checked and computed in exact decimal. Its sandbox holds by construction, not by filtering: the Rust parser (`crates/moqui-lib/src/decimal_expr.rs`) builds a tree of numbers, input names, operators and the listed functions, and the evaluator computes over a map of decimals. There is no script engine, ExecutionContext, entity, service or I/O behind it, and neither service reads anything but its parameters.
