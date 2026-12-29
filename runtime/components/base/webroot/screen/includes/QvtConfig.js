@@ -17,8 +17,8 @@
 // No session token here: the page adds its own; the desktop client signs in by key and needs none.
 //
 // options: staticOnly (the runtime build of Vue, server-static templates only), localeTag, quasarLang, rumSettings,
-// clientLevel (the session's client telemetry level from get#BrowserSettings, docs/tools/Monitoring.md Client events) and
-// optedOut (from the same service).
+// clientLevel (the session's client telemetry level from get#BrowserSettings, docs/tools/Monitoring.md Client events),
+// optedOut and reportsOffered (from the same service).
 function build(ec, sri, options) {
     const staticOnly = !!options.staticOnly
     const localeTag = options.localeTag
@@ -94,6 +94,8 @@ function build(ec, sri, options) {
         calls: (ec.user.userId && System.getProperty('webapp_notification_endpoint')) ? { appRoot: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms').replace(/\/+$/, '') } : null,
         // the account menu's Terminal, when the host serves the browser terminal (the /termws endpoint)
         terminalUrl: (ec.user.userId && System.getProperty('webapp_terminal_endpoint')) ? '/qapps/Terminal' : '',
+        // the account menu's page of what one's pages report, while the server offers a choice (apps/ReportsOfUse.xml)
+        reportsUrl: options.reportsOffered ? '/qapps/ReportsOfUse' : '',
         navPlugins: sri.getThemeValues('STRT_HEADER_NAVBAR_COMP'), accountPlugins: sri.getThemeValues('STRT_HEADER_ACCOUNT_COMP'),
         // Assist (js/WebrootAssist.js): the agents are built and on, and the user may use them (AgentUse); else the drawer makes no request
         assist: !!(ec.user.userId && ec.llm && ec.llm.isEnabled() && ec.user.hasPermission('AgentUse')),
@@ -116,6 +118,7 @@ function build(ec, sri, options) {
             reloadPage: ec.l10n.localize('Reload Page'),
             leaveTitle: ec.l10n.localize('Leave this site?'), leaveNote: ec.l10n.localize('This link goes to {host}, another site with its own rules for your data.'),
             leaveOpen: ec.l10n.localize('Leave'), leaveStay: ec.l10n.localize('Stay'), terminal: ec.l10n.localize('Terminal UI'),
+            reportsOfUse: ec.l10n.localize('Reports of errors and use'),
             // the suite shell: launcher, search and palette, quick create, the tray and its counts, the keys (docs/ui/Qvt-Client.md)
             menu: ec.l10n.localize('Menu'), applications: ec.l10n.localize('Applications'), allApplications: ec.l10n.localize('All applications'), search: ec.l10n.localize('Search'),
             quickCreate: ec.l10n.localize('Create'), paletteCreate: ec.l10n.localize('Create: {label}'), quickCreateFirst: ec.l10n.localize('Create in this app'), today: ec.l10n.localize('Today'),

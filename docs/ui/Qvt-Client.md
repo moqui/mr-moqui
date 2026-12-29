@@ -727,7 +727,8 @@ latest counts). The header, left to right (IronStone style-guide §2.2, design �
     badge. Without an Alerts tab the notify-history menu stays. The screen history is the palette's Recent while the server lists no recent
     record.
 - **Account menu**: the user's avatar with their presence dot as its button; in the menu, the status (`m-user-status-menu`, below) after the user's
-  name, then the `accountMenuItems` of every app, Dark/Light, **Theme** (see Themes) and **Appearance…**. The Chat button has the user's own dot
+  name, then the `accountMenuItems` of every app, **Reports of errors and use** while the server offers a choice (`reportsUrl`;
+  [Client events](../tools/Monitoring.md#client-events)), Dark/Light, **Theme** (see Themes) and **Appearance…**. The Chat button has the user's own dot
   too. The right `q-drawer` slot stays free for Assist (R1).
 
 **Tray** (`m-shell-tray`, id `m-tray`): the drawer at the right, a `q-page-sticky` at the right of the canvas, inside the

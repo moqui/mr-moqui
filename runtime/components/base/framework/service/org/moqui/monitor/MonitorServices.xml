@@ -13,14 +13,15 @@
         <description>What a signed-in qvt page sends (telemetry/browser): its sample ratios and the replay settings; empty settings when RUM is off or no one is signed in.
             level is the session's client telemetry level (telemetry/client): the conf's ceiling, lowered by the user's telemetry.client.level preference, off with no one signed in.
             A user whose preference is off is given no settings either. optedOut: the user chose off themselves, so an app asks for its earlier records to be
-            deleted.</description>
-        <out-parameters><parameter name="settings" type="Map"/><parameter name="level"/><parameter name="optedOut" type="Boolean"/></out-parameters></service>
+            deleted. offered: they have a choice (get#ClientTelemetryChoice), so the shell links to its page.</description>
+        <out-parameters><parameter name="settings" type="Map"/><parameter name="level"/><parameter name="optedOut" type="Boolean"/><parameter name="offered" type="Boolean"/></out-parameters></service>
     <!-- hemp: framework:process/CollectTelemetry -->
     <service verb="get" noun="ClientTelemetryChoice" type="rust" location="moqui_core::monitor::client_choice">
         <description>For the signed-in user's preferences page: their client telemetry level and the levels they may choose, the server's ceiling
-            first, each with a sentence. levelList is empty when the server collects nothing or user-may-lower is false: the page leaves the setting
-            out. tracing: the server traces browsers too, at every level but off.</description>
-        <out-parameters><parameter name="level"/><parameter name="levelList" type="List"/><parameter name="tracing" type="Boolean"/></out-parameters></service>
+            first, each with a sentence. levelList is empty when the server collects nothing and traces no browser, or user-may-lower is false: the
+            page leaves the setting out. tracing: the server traces browsers too, at every level but off; replay: and records some visits.
+            With the ceiling off and tracing on, the choice is the tracing (the first of levelList) or off.</description>
+        <out-parameters><parameter name="level"/><parameter name="levelList" type="List"/><parameter name="tracing" type="Boolean"/><parameter name="replay" type="Boolean"/></out-parameters></service>
     <!-- hemp: framework:process/CollectTelemetry -->
     <service verb="set" noun="ClientTelemetryLevel" outside-effect="remote-call" type="rust" location="moqui_core::monitor::set_client_level">
         <description>The signed-in user's own client telemetry level, one that get#ClientTelemetryChoice offers. off also deletes what their pages sent

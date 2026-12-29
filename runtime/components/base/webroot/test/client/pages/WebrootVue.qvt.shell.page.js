@@ -893,6 +893,10 @@ test("the root's shell: the current app and its title, the + menu, the account m
     vm.screenContexts.push({ key: "c1", value: { recordEntity: "moqui.basic.Enumeration", recordId: "STT_INTERNAL", title: "Internal" } });
     assert.deepEqual(vm.quickCreateItems.map((item) => item.label), ["Gallery note", "Task", "Activity"]);
     assert.deepEqual(vm.accountMenuItems.map((item) => item.label), ["Preferences again"]);
+    // and the page of what one's own pages report, while the server offers a choice
+    vm.reportsUrl = "/qapps/ReportsOfUse";
+    assert.deepEqual(vm.accountMenuItems.map((item) => item.label), ["Preferences again", "Reports of errors and use"]);
+    vm.reportsUrl = "";
     assert.deepEqual(vm.paletteSources.map((source) => source.group), ["Records", "People", "GalleryEnumerations"]);
     // the palette's actions, then the + menu's kinds as Create (Big-Reviews1 6.3, A1-2), each opening its quick-create dialog
     assert.deepEqual(vm.paletteActions.map((action) => action.title), ["Open the widget gallery", "New event", "Create: Gallery note",

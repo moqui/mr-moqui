@@ -698,8 +698,8 @@
         <browser replay-user-bytes-per-hour="52428800"/>
         <!-- Client telemetry (docs/tools/Monitoring.md, Client events), off by default: the events clients may send
              and the attributes each keeps. A component declares its own events here in its MoquiConf.xml. While level is not
-             off and user-may-lower is true a user lowers their own on their preferences page, and off there deletes what
-             was sent before. small-group: the people, not records, that a group of the client datasets has at least. -->
+             off (or telemetry/browser is on) and user-may-lower is true a user lowers their own, by Reports of errors and
+             use in the account menu, and off there deletes what was sent before. small-group: the people, not records, that a group of the client datasets has at least. -->
         <client level="off" user-may-lower="true" session-id="false" attempt-timeout-seconds="600" small-group="5"
                 max-string="64" semconv-version="1.40.0">
             <event name="app.crash" level="crash" attributes="exception.type"/>

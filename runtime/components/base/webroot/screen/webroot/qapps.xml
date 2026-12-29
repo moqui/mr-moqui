@@ -106,7 +106,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const rumSettings = browserSettings.settings || null
                 // the client telemetry level an app reads here, as a page reads it from its config (docs/tools/Monitoring.md, Client events)
                 const config = qvtLib.build(ec, sri, { staticOnly: true, localeTag: localeTag, quasarLang: qvtLib.quasarLangOf(localeTag), rumSettings: rumSettings,
-                    clientLevel: browserSettings.level || 'off', optedOut: browserSettings.optedOut })
+                    clientLevel: browserSettings.level || 'off', optedOut: browserSettings.optedOut, reportsOffered: browserSettings.offered })
                 config.pageTraceId = ''
                 config.server = { name: config.shell.title || ec.web.getHostName(false), moquiVersion: config.moquiVersion, clientApi: 4 }
                 const push = ec.service.sync().name('org.moqui.ui.NotificationServices.get#PushDeviceStatus').disableAuthz().call() || {}
@@ -745,7 +745,7 @@ along with this software (see the LICENSE.md file). If not, see
         // The settings of the client: one JSON block in the shell, WebrootVue.qvt.html.fancy; built in QvtConfig.js, which the
         // desktop client's clientConfig (above) shares, with this page's session token added.
         qvtConfig = qvtLib.build(ec, sri, { staticOnly: staticOnly, localeTag: localeTag, quasarLang: quasarLang, rumSettings: rumSettings,
-            clientLevel: clientLevel })
+            clientLevel: clientLevel, reportsOffered: browserSettings.offered })
         qvtConfig.sessionToken = ec.web.sessionToken
         // the vault screens' names (vault@screen-names): this page loads a vault screen as a new page, which the
         // server serves with the vault screens' policy (docs/security/Vaults.md, "The vault screens' policy")

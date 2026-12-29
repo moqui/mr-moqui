@@ -25,6 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.receive#BrowserTelemetry"/>
     <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.get#ClientTelemetryChoice"/>
     <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.set#ClientTelemetryLevel"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/apps/ReportsOfUse.xml"/>
     <link type="implements" artifact="service:org.moqui.monitor.TelemetryServices.scrape#Targets"/>
     <link type="implements" artifact="service:org.moqui.monitor.TelemetryServices.run#Checks"/>
     <link type="implements" artifact="service:org.moqui.monitor.TelemetryServices.rollup#Metrics"/>

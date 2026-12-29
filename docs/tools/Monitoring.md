@@ -119,9 +119,12 @@ attempt at a task is a span named `moqui.attempt` (`moqui.attempt.task`, `.outco
 | `error` | Errors, failed and timed-out attempts, `app.jank` |
 | `interaction` | Attempts, form, search, frustration, undo and demand events |
 
-A user chooses their own level, up to the ceiling, under Reports of errors and use on their preferences page
-(`get#ClientTelemetryChoice`, `set#ClientTelemetryLevel`). The setting is not there while the server collects nothing or with
-`user-may-lower="false"`. It is kept as the preference `telemetry.client.level`, which only the person sets
+A user chooses their own level, up to the ceiling, under **Reports of errors and use** (`get#ClientTelemetryChoice`,
+`set#ClientTelemetryLevel`). The account menu opens it, `/qapps/ReportsOfUse` (`webroot/screen/webroot/apps/ReportsOfUse.xml`), for
+everyone who is signed in, whatever apps they have, and a preferences page of an app may include its form, as the one of BOSS and HOME does.
+The setting is not there while the server collects nothing or with `user-may-lower="false"`. With `telemetry/browser` on and the
+ceiling `off`, the choice is the tracing or nothing. The setting says what the tracing sends beside each level but `off`, and
+that some visits are recorded when `replay-enabled` is on. It is kept as the preference `telemetry.client.level`, which only the person sets
 (`own-preference` of the conf); one given to a user group holds for its members who chose nothing. A choice stays as it
 was made when the ceiling is raised later. The account of a child ([guarded](../ai/Guarded-Accounts.md)) is measured as
 anyone's, and has the same setting.
@@ -157,6 +160,7 @@ its own in `MoquiDefaultConf.xml`. A component declares its events in its `Moqui
 | More than `max-per-minute` from one sender | Record refused | `reason="rate"` |
 | The record carries a deleted token, its own or on its resource | Record refused | `reason="deleted"` |
 | Anything but a declared event or an attempt, with an ingest key for client events only | Record refused; an annotation or a recovery report is answered with 403 | `reason="undeclared"` |
+| A deletion request whose records could not all be deleted: a statement timed out, an index failed, or there is no search | Request refused, so that the app asks again; later records with its token are refused all the same | `reason="failed"` |
 | More than 4 deletion requests a minute from one session, or 60 with one ingest key | Request refused | `reason="rate"` |
 | A declared event with a body, an attempt with events or an `exception.*` attribute | The body, events and attributes dropped, the record kept | `client_attributes_dropped` |
 | An attribute that the event does not declare | Attribute dropped | `client_attributes_dropped` |
@@ -210,7 +214,7 @@ other link has no name). In a page, nothing is counted in a password or one-time
 |---|---|---|
 | Web page (`WebrootRum.js`) | `error` | The page's JavaScript errors (`exception.type`, `.message`, `.stacktrace`), and failed and timed-out attempts |
 | | `interaction` | A `moqui.attempt` span from the first input in a form, or a click on a link or button, to the settled answer: no request open and no change to the page for 300 ms. A click that changes nothing and asks nothing is no attempt. It also ends on `pagehide`, Back or `attempt-timeout-seconds`. The span counts inputs (`input` and `change`), keys (`keydown`, count only), presses (`pointerdown`), requests (steps) and the wait for them. Requests of the attempt carry its `traceparent`, so the server's spans join its trace. Also `browser.user_action.click`, `moqui.user_action.frustration` and `moqui.form.abandon` (a form with input left by a route change, Back or `pagehide` with no submit) |
-| Server | `interaction` | `moqui.form.validation` for each validation error when its frame ends: the form (or service), the field and the rule (`required`, `type`, `html`, a check's element name such as `text-length`, or `custom`), never the message. `moqui.search` for each search of a signed-in user's work outside the telemetry indexes: the index, the bucket of the result count (`0`, `1`, `2-10`, `11-100`, `>100`) and `moqui.search.partial` (the count is of bounded candidates), never the query; the bucket and `partial` are also on the span. `moqui.export` for each form-list rendered as a csv or xlsx document, with the format and the screen path |
+| Server, kept in its own search and not sent to `otlp-endpoint` | `interaction` | `moqui.form.validation` for each validation error when its frame ends: the form (or service), the field and the rule (`required`, `type`, `html`, a check's element name such as `text-length`, or `custom`), never the message. `moqui.search` for each search of a signed-in user's work outside the telemetry indexes: the index, the bucket of the result count (`0`, `1`, `2-10`, `11-100`, `>100`) and `moqui.search.partial` (the count is of bounded candidates), never the query; the bucket and `partial` are also on the span. `moqui.export` for each form-list rendered as a csv or xlsx document, with the format and the screen path |
 | Android shell (`Measure.kt`) | `crash` | `app.crash` (`exception.type` is kept) and `device.anr` (opentelemetry-android) |
 | | `error` | `app.jank` (slow frames) |
 | | `interaction` | Rage taps (4 in 1 s within 50 dp) and dead taps (no draw past the press, window change or request in 3 s) on native views. Text fields, sliders, lists, the WebView (its page measures itself) and `FLAG_SECURE` windows are not measured. `Measure` can send attempts and `moqui.undo` too; no native screen does yet |
@@ -228,7 +232,9 @@ client's source: a page's JavaScript errors, `app.crash` by its `exception.type`
 **Datasets and the dashboard.** Four shipped datasets read the client records, each an alias of a telemetry index with a
 row filter and the instance's `small-group` as its `minGroupCount` ([Small groups](#small-groups)). The Monitor dashboard `monitor-experience` (Client
 experience) shows them: completion and the median time of ok attempts per task, completion by release, the attempts that
-did not end ok by outcome and reason, frustration hotspots, searches with no result by scope, and crashes per release.
+did not end ok by outcome and reason, frustration hotspots, and searches with no result by scope. It has no panel of crashes: the
+Android shell's name no user, so their groups are nobody's and left out. See those in Monitor › Errors and in the regressions.
+`experience-reliability` is for an app of your own that sends `user.id` with an ingest key.
 SYSTEM_APP holds their artifacts (`org.moqui.report.dataset.experience-.*`). The files are in
 `runtime/components/base/tools/report/`.
 

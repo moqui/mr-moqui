@@ -2611,10 +2611,14 @@ all types there adds `confirmDemoData=true`. Development and test instances load
   REST) is answered to who maintains the repository (the delete right). A client of anyone else reads that a group is set:
   `approverGroupSet`. The refusal of a decision says that an environment names a group, not which
   ([Deployments](interfaces/Pipelines.md#deployments)).
-- Client telemetry (`telemetry/client`, off by default) has a setting of one's own on the preferences page, whose `off` also
-  ends browser tracing for the person and deletes what was sent before. `telemetry.client.level` is now set by the person alone, or
+- Client telemetry (`telemetry/client`, off by default) and browser tracing (`telemetry/browser`) have a setting of one's own,
+  Reports of errors and use in the account menu, whose `off` ends both for the person and deletes what was sent before. Load
+  `runtime/components/base/webroot/data/WebrootSecurityData.xml`, which lets every user open its page. The server's client events
+  (`moqui.search`, `moqui.form.validation`, `moqui.export`) no longer go to `telemetry@otlp-endpoint`; what a collector got before
+  stays with whoever runs it, whatever a user chooses. `telemetry.client.level` is now set by the person alone, or
   for a user group. The client datasets and `cases` leave out groups of fewer than 5 *people*, not records, so a dashboard may
-  show less, and what an app sends without a user fills no group. With `telemetry/cases` on, load
+  show less, and what an app sends without a user fills no group: the Client experience dashboard has no panel of crashes any more,
+  which are in Monitor › Errors. With `telemetry/cases` on, load
   `runtime/components/base/framework/data/ReportSetupData.xml` and index the `cases` dataset again: until then every group of it is left
   out. Make a new ingest key, marked for client events only, for a key that is built into an app
   ([Client events](tools/Monitoring.md#client-events)).

@@ -223,7 +223,35 @@ fn signed_in_pages_send_rum_under_their_own_identity_and_replays_keep_to_their_c
     assert_eq!(choice["levelList"].as_array().map(Vec::len), Some(4), "{choice}");
     let settings = call("get#BrowserSettings", &[]);
     assert_eq!(settings["optedOut"], false);
-    let deleted = call("set#ClientTelemetryLevel", &[("level", "off")]);
+    assert_eq!((&choice["tracing"], &choice["replay"]), (&json!(true), &json!(true)));
+    // only the person chooses: an agent at work for them does not, and nothing is deleted
+    context.set_agent_origin(Some(moqui_core::context::AgentOrigin {
+        agent_id: "helper".to_string(),
+        run_id: None,
+        withheld: None,
+        floor_scope: None,
+        mesh_session: None,
+    }));
+    let by_agent = moqui_core::service::sync(
+        "org.moqui.monitor.MonitorServices.set#ClientTelemetryLevel",
+        &[("level".to_string(), Value::string("off"))].into_iter().collect(),
+    );
+    assert!(by_agent.is_err() || !context.message().errors().is_empty());
+    context.message().clear_errors();
+    context.set_agent_origin(None);
+    assert_eq!(call("get#ClientTelemetryChoice", &[])["level"], "interaction");
+    // in a caller's transaction that is then rolled back, too: the choice and what it deleted stay
+    let transactions = factory
+        .entity()
+        .unwrap()
+        .transactions_for("moqui.security.UserPreference")
+        .unwrap();
+    let mut deleted = Json::Null;
+    let undone = transactions.run(moqui_core::transaction::TransactionAttribute::UseOrBegin, None, || {
+        deleted = call("set#ClientTelemetryLevel", &[("level", "off")]);
+        Err::<(), _>(moqui_lib::error::Error::new("undone"))
+    });
+    assert!(undone.is_err());
     assert!(
         deleted["deletedCount"].as_u64() >= Some(4),
         "a span, a log record and two parts of a replay: {deleted}"
@@ -259,6 +287,32 @@ fn signed_in_pages_send_rum_under_their_own_identity_and_replays_keep_to_their_c
         !page.contains("/js/WebrootRum.js"),
         "and a page is not given the script"
     );
+
+    // With the client level off too the tracing alone is chosen or not, and who had turned it off can turn it on again.
+    factory
+        .set_conf_value("telemetry/client@level", Some("off"), false)
+        .unwrap();
+    let choice = call("get#ClientTelemetryChoice", &[]);
+    assert_eq!(
+        (&choice["level"], choice["levelList"].as_array().map(Vec::len)),
+        (&json!("off"), Some(2)),
+        "{choice}"
+    );
+    let on = choice["levelList"][0]["level"].as_str().unwrap();
+    call("set#ClientTelemetryLevel", &[("level", on)]);
+    assert_eq!(call("get#ClientTelemetryChoice", &[])["level"], on);
+    let settings = call("get#BrowserSettings", &[]);
+    assert!(
+        settings["settings"].is_object() && settings["offered"] == true,
+        "{settings}"
+    );
+    call("set#ClientTelemetryLevel", &[("level", "off")]);
+    let settings = call("get#BrowserSettings", &[]);
+    assert_eq!(
+        (&settings["settings"], &settings["optedOut"]),
+        (&Json::Null, &json!(true))
+    );
+    factory.set_conf_value("telemetry/client@level", None, false).unwrap();
 
     // A key for client events only: a declared event is taken, a plain log record is not, and it writes no annotation.
     let key = call("create#IngestKey", &[("source", "app-fixture"), ("clientOnly", "Y")]);

@@ -15587,7 +15587,7 @@
     });
 
     // The text of the suite shell when the page's labels (qapps.xml, localized there) do not have it.
-    qvt.shellLabels = { terminal: "Terminal UI", menu: "Menu", applications: "Applications", allApplications: "All applications", search: "Search", quickCreate: "Create", paletteCreate: "Create: {label}",
+    qvt.shellLabels = { terminal: "Terminal UI", reportsOfUse: "Reports of errors and use", menu: "Menu", applications: "Applications", allApplications: "All applications", search: "Search", quickCreate: "Create", paletteCreate: "Create: {label}",
         quickCreateFirst: "Create in this app", today: "Today", chat: "Chat", mail: "Mail", messages: "Messages", trayNotifications: "Alerts", trayDialer: "Call", missedCalls: "Missed calls", close: "Close", closeTray: "Close tray", undockTab: "Undock this tab", undockDrawer: "Undock drawer", resizeTray: "Resize the drawer", openInWindow: "Open in a window",
         closeTopmost: "Close the dialog, menu or panel", keyboardShortcuts: "Keyboard shortcuts", keysEverywhere: "Everywhere", keysScreen: "This screen", recent: "Recent",
         keysList: "A list row", listMove: "Move to the row before or after", listEnds: "Go to the first or last row", listOpen: "Open the row", listEdit: "Edit the row",
@@ -15622,7 +15622,7 @@
                 moquiSessionToken: config.sessionToken || "", appHost: config.appHost || "", appRootPath: config.appRootPath || "", userId: config.userId || "",
                 username: config.username || "", locale: config.locale || "en", userFullName: config.userFullName || "",
                 desktopPrinting: config.userId && root.moquiDesktop?.printing ? locText("Desktop printers…") : "",
-                terminalUrl: config.terminalUrl || "", pushOn: !!(config.userId && moqui.push && !root.moquiDesktop),
+                terminalUrl: config.terminalUrl || "", reportsUrl: config.reportsUrl || "", pushOn: !!(config.userId && moqui.push && !root.moquiDesktop),
                 reLoginShow: false, reLoginPassword: null, reLoginMfaData: null, reLoginOtp: null,
                 // the sign-out under way (signOutNow)
                 signingOut: null,
@@ -17065,6 +17065,8 @@
                     seen[item.url] = true;
                     out.push(item);
                 }));
+                // what one's own pages report, for whoever has a choice (apps/ReportsOfUse.xml), as not every app has a page of preferences
+                if (this.reportsUrl) out.push({ url: this.reportsUrl, icon: "sym_o_query_stats", label: this.labels.reportsOfUse });
                 return out;
             },
             shellNotificationTopics() {

@@ -106,7 +106,8 @@ pub fn client_level(ec: &ExecutionContext) -> &'static str {
 
 /// [`page_settings`] as a service, for the qvt shell: `settings` is empty when the page sends nothing. `level` is the
 /// session's client telemetry level ([`client_level`]), which the page and the app shells collect at; `optedOut` that the
-/// user chose `off` themselves, on which an app has its earlier records deleted.
+/// user chose `off` themselves, on which an app has its earlier records deleted; `offered` that they have a choice, for the
+/// shell's link to it.
 fn browser_settings(ec: &ExecutionContext, _: &ServiceInfo<'_>, _: &Parameters) -> Result<Parameters, Error> {
     let settings = page_settings(ec).map_or(Value::Null, |json| moqui_lib::json::from_json(&json));
     Ok(Parameters::from_iter([
@@ -116,14 +117,25 @@ fn browser_settings(ec: &ExecutionContext, _: &ServiceInfo<'_>, _: &Parameters) 
             "optedOut".to_string(),
             Value::Bool(signed_in().is_ok() && moqui_core::telemetry::client::chose_off(ec.factory())),
         ),
+        (
+            "offered".to_string(),
+            Value::Bool(signed_in().is_ok() && !offered(ec).is_empty()),
+        ),
     ]))
 }
 
 /// The levels a user may choose, the ceiling first and `off` last, each with its sentence, where `{0}` is for the days
-/// the groups of errors are kept; none where they may not.
-fn choices(ceiling: Level, may_lower: bool) -> Vec<(Level, &'static str)> {
-    if !may_lower || ceiling == Level::Off {
+/// the groups of errors are kept; none where they may not. A server that traces browsers (`rum`) with the ceiling `off`
+/// has the tracing or nothing.
+fn choices(ceiling: Level, may_lower: bool, rum: bool) -> Vec<(Level, &'static str)> {
+    if !may_lower || (ceiling == Level::Off && !rum) {
         return Vec::new();
+    }
+    if ceiling == Level::Off {
+        return vec![
+            (TRACING_ALONE, "What this server records of your pages."),
+            (Level::Off, NOTHING),
+        ];
     }
     [
         (
@@ -131,24 +143,39 @@ fn choices(ceiling: Level, may_lower: bool) -> Vec<(Level, &'static str)> {
             "Errors, and how screens, forms and searches are used. Never what you type.",
         ),
         (Level::Error, "Errors, crashes and tasks that failed."),
-        (Level::Crash, "Only crashes of the mobile app."),
-        (
-            Level::Off,
-            "Nothing, and what was sent before is deleted. Groups of errors (up to {0} days) and totals stay; they do not say who.",
-        ),
+        (Level::Crash, "Crashes of the mobile app."),
+        (Level::Off, NOTHING),
     ]
     .into_iter()
     .filter(|(level, _)| *level <= ceiling)
     .collect()
 }
 
+/// The sentence of `off`.
+const NOTHING: &str =
+    "Nothing, and what was sent before is deleted. Groups of errors (up to {0} days) and totals stay; they do not say who.";
+/// The choice of who is traced on a server whose ceiling is `off`: as much as the server collects.
+const TRACING_ALONE: Level = Level::Interaction;
+
+/// [`choices`] of the running conf.
+fn offered(ec: &ExecutionContext) -> Vec<(Level, &'static str)> {
+    use moqui_core::telemetry::client;
+    choices(
+        client::ceiling(ec.factory()),
+        client::user_may_lower(ec.factory()),
+        rum_enabled(ec),
+    )
+}
+
 /// `get#ClientTelemetryChoice`: the signed-in user's level and the levels they may choose, for a preferences page. An
-/// empty `levelList` says to leave the setting out: this server collects nothing, or lets nobody lower it.
+/// empty `levelList` says to leave the setting out: this server collects nothing and traces no browser, or lets nobody
+/// lower it. `tracing` and `replay` say what every choice but `off` has beside its own.
 fn client_choice(ec: &ExecutionContext, _: &ServiceInfo<'_>, _: &Parameters) -> Result<Parameters, Error> {
     use moqui_core::telemetry::client;
-    let levels = match signed_in() {
-        Ok(_) => choices(client::ceiling(ec.factory()), client::user_may_lower(ec.factory())),
-        Err(_) => Vec::new(),
+    let levels = signed_in().map(|_| offered(ec)).unwrap_or_default();
+    let level = match client::ceiling(ec.factory()) {
+        Level::Off if rum_on(ec) => TRACING_ALONE.as_str(),
+        _ => client_level(ec),
     };
     let days = ec.factory().conf_setting("telemetry", "error-retention-days");
     let levels = levels
@@ -163,25 +190,26 @@ fn client_choice(ec: &ExecutionContext, _: &ServiceInfo<'_>, _: &Parameters) -> 
             ]))
         })
         .collect();
+    let tracing = rum_enabled(ec);
     Ok(Parameters::from_iter([
-        ("level".to_string(), Value::string(client_level(ec))),
+        ("level".to_string(), Value::string(level)),
         ("levelList".to_string(), Value::List(levels)),
-        ("tracing".to_string(), Value::Bool(rum_enabled(ec))),
+        ("tracing".to_string(), Value::Bool(tracing)),
+        (
+            "replay".to_string(),
+            Value::Bool(tracing && setting(ec, "replay-enabled") == "true"),
+        ),
     ]))
 }
 
-/// `set#ClientTelemetryLevel`: the signed-in user's own `level`, at most the ceiling. `off` also deletes what their pages
+/// `set#ClientTelemetryLevel`: the signed-in user's own `level`, one that is [`offered`]. `off` also deletes what their pages
 /// sent, in every browser, once the choice holds for each request ([`moqui_core::telemetry::client::delete_person_now`]).
 /// Only the user sets it (`own-preference` of the conf): no agent of theirs, and nobody in their name.
 fn set_client_level(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result<Parameters, Error> {
     use moqui_core::telemetry::client;
     let user = signed_in()?;
     let level = Level::parse(text(p, "level"))
-        .filter(|level| {
-            choices(client::ceiling(ec.factory()), client::user_may_lower(ec.factory()))
-                .iter()
-                .any(|(offered, _)| offered == level)
-        })
+        .filter(|level| offered(ec).iter().any(|(offered, _)| offered == level))
         .ok_or_else(|| Error::new("This server does not offer that choice."))?;
     let facade = ec
         .factory()

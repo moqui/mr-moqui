@@ -156,13 +156,18 @@ fn with_rum_off_a_page_sends_its_client_events_alone_and_only_at_a_level_that_ha
 /// A user is offered the ceiling and what is below it, and nothing where they may not lower it.
 #[test]
 fn the_levels_offered_are_those_up_to_the_ceiling() {
-    let offered = |ceiling: Level, may_lower: bool| -> Vec<Level> {
-        choices(ceiling, may_lower)
+    let offered = |ceiling: Level, may_lower: bool, rum: bool| -> Vec<Level> {
+        choices(ceiling, may_lower, rum)
             .into_iter()
             .map(|(level, _)| level)
             .collect()
     };
-    assert_eq!(offered(Level::Error, true), [Level::Error, Level::Crash, Level::Off]);
-    assert_eq!(offered(Level::Interaction, true).len(), 4);
-    assert!(offered(Level::Off, true).is_empty() && offered(Level::Interaction, false).is_empty());
+    assert_eq!(
+        offered(Level::Error, true, false),
+        [Level::Error, Level::Crash, Level::Off]
+    );
+    assert_eq!(offered(Level::Interaction, true, true).len(), 4);
+    assert!(offered(Level::Off, true, false).is_empty() && offered(Level::Interaction, false, true).is_empty());
+    // a server that traces browsers with the client level off: the tracing, or nothing
+    assert_eq!(offered(Level::Off, true, true), [TRACING_ALONE, Level::Off]);
 }
