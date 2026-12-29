@@ -96,7 +96,7 @@ fn telemetry_deferred_refresh_keeps_stable_ids_and_ordinary_write_visibility() {
         backend.get_document(&mapping, "retry-stable").unwrap().unwrap()["body"],
         Value::string("retried replacement")
     );
-    backend.checked("POST", &format!("{index}/_refresh"), None).unwrap();
+    backend.refresh(&mapping).unwrap();
     let page = backend.search(&mappings, &SearchRequest::new(Query::MatchAll)).unwrap();
     assert_eq!(page.total, 2, "retry must replace one stable id, not duplicate it");
     assert_eq!(page.hits.iter().filter(|hit| hit.id == "retry-stable").count(), 1);

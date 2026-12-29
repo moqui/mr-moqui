@@ -473,6 +473,22 @@ fn an_attempt_span_keeps_only_its_declared_attributes_with_keyword_indexes() {
 #[derive(Default)]
 struct Held(Mutex<Vec<(String, Document)>>);
 
+/// A store that fails to delete from one index.
+struct FailsOn(&'static str, Held);
+
+impl Store for FailsOn {
+    fn delete(&self, index: &str, filter: &Query) -> Result<u64, Error> {
+        if index == self.0 {
+            return Err(Error::new("the statement timed out"));
+        }
+        self.1.delete(index, filter)
+    }
+
+    fn deletion_requests(&self, since: i64) -> Result<Vec<Document>, Error> {
+        self.1.deletion_requests(since)
+    }
+}
+
 fn matches(query: &Query, document: &Document) -> bool {
     match query {
         Query::MatchAll => true,
@@ -616,6 +632,39 @@ fn a_deletion_request_deletes_its_records_and_refuses_later_batches_with_its_tok
         restarted.denied(TOKEN, now + DAY),
         "a restarted server reads the requests back"
     );
+}
+
+/// A request that was not wholly carried out is refused, so its sender asks again; the indexes that work are deleted from.
+#[test]
+fn a_deletion_request_that_failed_is_refused() {
+    use crate::search::telemetry::{LOGS, SPANS};
+    let now = 30 * DAY;
+    let token = [string(DELETION_ID, TOKEN)];
+    let sent = || {
+        let held = Held::default();
+        let mut crash = logs(&[("app.crash", json!(token))]).remove(0);
+        crash.insert("timestamp".into(), Value::I64(now - DAY));
+        lock(&held.0).push((LOGS.into(), crash));
+        held
+    };
+    // answers the requests kept, those refused as failed and the records left
+    let ask = |store: Option<&dyn Store>| {
+        let mut batch = logs(&[(DELETION_REQUEST, json!(token))]);
+        let mut admission = Admission {
+            deletions: vec![TOKEN.to_string()],
+            ..Admission::default()
+        };
+        carry_out(store, &mut batch, &mut admission, now);
+        (batch.len(), admission.refused.get("failed").copied())
+    };
+    let store = sent();
+    assert_eq!((ask(Some(&store)), lock(&store.0).len()), ((1, None), 0));
+    for index in [LOGS, SPANS] {
+        let store = FailsOn(index, sent());
+        assert_eq!(ask(Some(&store)), (0, Some(1)), "{index}");
+        assert_eq!(lock(&store.1 .0).len(), usize::from(index == LOGS), "{index}");
+    }
+    assert_eq!(ask(None), (0, Some(1)), "nothing to delete from");
 }
 
 /// A sender may give its token once, on its resource, and then every record is of it, browser tracing included.

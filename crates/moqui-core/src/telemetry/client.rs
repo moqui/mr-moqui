@@ -335,12 +335,10 @@ pub fn turned_off(factory: &ExecutionContextFactory) -> bool {
         }
 }
 
-/// Whether the signed-in user turned collection off themselves: their own preference is `off`, not a group's, and the
-/// ceiling is not. An app then asks for the records of its deletion token to be deleted; a level that an administrator
-/// lowered asks for nothing.
+/// Whether the signed-in user turned collection off themselves: their own preference is `off`, not a group's. An app then
+/// asks for the records of its deletion token to be deleted; a level that an administrator lowered asks for nothing.
 pub fn chose_off(factory: &ExecutionContextFactory) -> bool {
     user_may_lower(factory)
-        && ceiling(factory) != Level::Off
         && match crate::user::get_own_preference(PREFERENCE) {
             Ok(preference) => preference.as_deref().and_then(Level::parse) == Some(Level::Off),
             Err(error) => {
@@ -437,7 +435,8 @@ pub struct Sender<'a> {
 /// What [`admit_documents`] refused and dropped.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Admission {
-    /// Records refused, by reason: `undeclared`, `level`, `rate`, `deleted`.
+    /// Records refused, by reason: `undeclared`, `level`, `rate`, `deleted`, and `failed` for a deletion request that was
+    /// not carried out ([`carry_out`]).
     pub refused: BTreeMap<&'static str, u64>,
     /// Attributes (and event bodies) dropped from the records kept.
     pub attributes_dropped: u64,
@@ -806,6 +805,7 @@ pub struct Counters {
     level: AtomicU64,
     rate: AtomicU64,
     deleted: AtomicU64,
+    failed: AtomicU64,
     attributes_dropped: AtomicU64,
     deletions: AtomicU64,
 }
@@ -822,6 +822,7 @@ impl Counters {
                 "undeclared" => &self.undeclared,
                 "level" => &self.level,
                 "rate" => &self.rate,
+                "failed" => &self.failed,
                 _ => &self.deleted,
             };
             counter.fetch_add(*count, Ordering::Relaxed);
@@ -832,12 +833,13 @@ impl Counters {
             .fetch_add(admission.deletions.len() as u64, Ordering::Relaxed);
     }
 
-    fn refused(&self) -> [(&'static str, u64); 4] {
+    fn refused(&self) -> [(&'static str, u64); 5] {
         [
             ("undeclared", self.undeclared.load(Ordering::Relaxed)),
             ("level", self.level.load(Ordering::Relaxed)),
             ("rate", self.rate.load(Ordering::Relaxed)),
             ("deleted", self.deleted.load(Ordering::Relaxed)),
+            ("failed", self.failed.load(Ordering::Relaxed)),
         ]
     }
 }
@@ -892,6 +894,8 @@ struct Search(Arc<crate::search::SearchFacade>);
 impl Store for Search {
     fn delete(&self, index: &str, filter: &Query) -> Result<u64, Error> {
         let started = std::time::Instant::now();
+        // what was written last is found too, where the store shows a write only after a while
+        self.0.refresh(index)?;
         let deleted = self.0.delete_matching_in_batches(
             &crate::search::Target::Index(index.to_string()),
             filter,
@@ -925,8 +929,12 @@ impl Store for Search {
     }
 }
 
-/// Delete what the `asked` tokens were sent with in the retention window, in one statement an index: their log records but
-/// the deletion requests themselves, and their spans. Each index is tried; answers the records deleted.
+/// Delete what the `asked` tokens were sent with in the retention window: their log records but the deletion requests
+/// themselves, and their spans. Each index is tried; answers the records deleted.
+///
+/// # Errors
+///
+/// Returns the last failure of an index.
 pub fn delete_tokens(store: &dyn Store, asked: &[String], now: i64) -> Result<u64, Error> {
     let since = now.saturating_sub(TOKEN_DAYS.saturating_mul(DAY));
     let mut deleted = 0;
@@ -952,10 +960,7 @@ pub fn delete_tokens(store: &dyn Store, asked: &[String], now: i64) -> Result<u6
             }
         }
     }
-    match failed {
-        Some(error) if deleted == 0 => Err(error),
-        _ => Ok(deleted),
-    }
+    failed.map_or(Ok(deleted), Err)
 }
 
 /// Delete what the pages of `user_id` sent, with the events the server wrote of their work, in whatever browser that was:
@@ -1017,6 +1022,19 @@ pub fn delete_person_now(factory: &ExecutionContextFactory, user_id: &str) -> Re
     Ok(deleted)
 }
 
+/// Delete what the tokens of `admission` were sent with. When not all of it could be deleted, the requests are taken out of
+/// `documents` and refused (reason `failed`), so the answer to the batch has the sender ask again: a phone's records can be
+/// deleted by nothing but their token.
+fn carry_out(store: Option<&dyn Store>, documents: &mut Vec<Document>, admission: &mut Admission, now: i64) {
+    let done = store
+        .ok_or_else(|| Error::new("no search is installed"))
+        .and_then(|store| delete_tokens(store, &admission.deletions, now));
+    if let Err(error) = done {
+        tracing::error!("client telemetry deletion request not carried out: {error}");
+        documents.retain(|document| text_of(document, "event_name") != DELETION_REQUEST || admission.refuse("failed"));
+    }
+}
+
 /// Refuse again the tokens of the deletion requests a store holds from the last seven days, once per process.
 fn load_tokens(tokens: &DeletionTokens, store: &dyn Store, now: i64) {
     if tokens.loaded.swap(true, Ordering::AcqRel) {
@@ -1063,7 +1081,7 @@ pub fn admit(
         load_tokens(&tokens, store, now);
     }
     let rates = factory.extension(|_| Rates::default());
-    let admission = admit_documents(
+    let mut admission = admit_documents(
         &registry,
         index,
         documents,
@@ -1076,15 +1094,9 @@ pub fn admit(
         tokens.deny(token, now.saturating_add(TOKEN_DAYS * DAY));
     }
     if !admission.deletions.is_empty() {
-        match &store {
-            Some(store) => {
-                let _suppressed = super::suppress();
-                if let Err(error) = delete_tokens(store, &admission.deletions, now) {
-                    tracing::error!("client telemetry deletion request not carried out: {error}");
-                }
-            }
-            None => tracing::warn!("client telemetry deletion request with no search installed: nothing to delete"),
-        }
+        let _suppressed = super::suppress();
+        let store = store.as_ref().map(|store| store as &dyn Store);
+        carry_out(store, documents, &mut admission, now);
     }
     factory.extension(|_| Counters::default()).add(&admission);
     admission.refused_total()
