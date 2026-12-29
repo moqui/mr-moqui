@@ -3,7 +3,7 @@
 // WebM that a browser may not play; get#Preview answers the video's poster (a JPEG), duration and size and the audio's
 // duration and waveform peaks; get#PlaybackVariant answers notReady until a start makes the web-video (WebM) and
 // web-audio (MP3) variants on a service worker, then ready, each checked by its first bytes; the Matroska file's variant was made at upload (kept, not made again); and list#Folder shows the
-// durations from the probes kept. Needs moqui-gpl-helper with its media subcommand at media@helper-command (beside moqui, on
+// durations from the probes kept. A copy of the WebM without its metadata (copy#MediaWithoutMetadata) has none of its words. Needs moqui-gpl-helper with its media subcommand at media@helper-command (beside moqui, on
 // the PATH, or moqui_conf__media__helper_command=<path>); fixtures in test/fixtures/media (NOTICE there).
 // Run when asked: ./moq accept framework --spec MediaFiles
 const P = "ACC_MEDIAFILES_"
@@ -224,5 +224,40 @@ feature("an upload's media are previewed with a poster, durations and peaks, and
         listed.fileList.find(row => row.name == "clip.webm").durationMs == video.durationMs
         listed.fileList.find(row => row.name == "clip.mkv").durationMs > 0
         listed.fileList.find(row => row.name == "tone.mp3").durationMs > 0
+    }
+})
+
+feature("a copy without metadata is made once asked for, and says nothing of its file", {
+    when() {
+        const copy = more => invoke(M + "copy#MediaWithoutMetadata", {location: root + "/clip.webm", ...more})
+        const says = location => {
+            const bytes = ec.resource.getLocationReference(location).openStream().readAllBytes()
+            return Array.from(bytes, byte => String.fromCharCode(byte & 0xff))
+                .join("")
+                .includes("Test clip")
+        }
+        const before = copy({start: false})
+        const started = copy()
+        let made = copy()
+        for (let tries = 0; tries < 100 && made.reasonCode == "preparing"; tries++) {
+            ec.factory.waitWorkerPoolEmpty(50)
+            sleep(100)
+            made = copy()
+        }
+        log("copy", {before, started, made})
+        return {
+            before,
+            started,
+            made,
+            original: says(root + "/clip.webm"),
+            copied: made.copyLocation ? says(made.copyLocation) : null
+        }
+    },
+    then({before, started, made, original, copied}) {
+        before.reasonCode == "notReady" && before.error == ""
+        started.reasonCode == "preparing" || !!started.copyLocation
+        made.contentType == "video/webm" && made.error == ""
+        original == true
+        copied == false
     }
 })

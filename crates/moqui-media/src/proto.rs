@@ -46,12 +46,14 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 /// The protocol version this module speaks; the hello agrees on one both sides know. 2 has `tags` ([`TAGS_VERSION`]), 3
-/// sources in windows ([`WINDOWS_VERSION`]).
-pub const PROTOCOL_VERSION: u32 = 3;
+/// sources in windows ([`WINDOWS_VERSION`]), 4 the copy without metadata ([`STRIP_VERSION`]).
+pub const PROTOCOL_VERSION: u32 = 4;
 /// The version from which a helper puts `tags` ([`TranscodeParams`]) into its output; one of an older passes them over.
 pub const TAGS_VERSION: u32 = 2;
 /// The version from which a helper reads a source in windows ([`Windowed`]); one of an older is given a copy of it.
 pub const WINDOWS_VERSION: u32 = 3;
+/// The version from which a helper copies a file without its metadata ([`Strip`]).
+pub const STRIP_VERSION: u32 = 4;
 /// The oldest version this module still speaks.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;
 /// The most bytes of a name: a helper's name or version, a container, a preset, a hardware acceleration, a stream's
@@ -575,6 +577,16 @@ pub struct Pcm {
     pub output: String,
 }
 
+/// A video or sound file copied, its picture and sound as they are, with nothing that says where, when or with what it was
+/// made (docs/interfaces/Media-Helper.md, A copy without metadata): answered by `encoded`, whose `container` says what the
+/// copy is, or by an `error` and no file. The helper has read the copy again before it answers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Strip {
+    pub dirs: JobDirs,
+    pub input: String,
+    pub output: String,
+}
+
 /// The answer to a job's [`ReadWindow`]: the bytes asked for are at the start of the job's window file.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Window {
@@ -597,6 +609,7 @@ pub enum Command {
     Compose(Compose),
     Waveform(Waveform),
     Pcm(Pcm),
+    Strip(Strip),
     /// The window the running job asked for. Not answered itself.
     Window(Window),
     /// The job of this request's id is cancelled: it ends with an `error` of code `cancelled` (none when it already
@@ -622,6 +635,7 @@ impl Command {
             Command::Compose(_) => "compose",
             Command::Waveform(_) => "waveform",
             Command::Pcm(_) => "pcm",
+            Command::Strip(_) => "strip",
             Command::Window(_) => "window",
             Command::Cancel => "cancel",
             Command::Shutdown => "shutdown",
@@ -638,6 +652,7 @@ impl Command {
             Command::Compose(body) => Some(&body.dirs),
             Command::Waveform(body) => Some(&body.dirs),
             Command::Pcm(body) => Some(&body.dirs),
+            Command::Strip(body) => Some(&body.dirs),
             Command::Hello(_) | Command::Window(_) | Command::Cancel | Command::Shutdown | Command::Unknown { .. } => {
                 None
             }
@@ -667,6 +682,7 @@ impl Request {
             Command::Compose(body) => object(body),
             Command::Waveform(body) => object(body),
             Command::Pcm(body) => object(body),
+            Command::Strip(body) => object(body),
             Command::Window(body) => object(body),
             Command::Cancel | Command::Shutdown => Map::new(),
             Command::Unknown { fields, .. } => fields.clone(),
@@ -695,6 +711,7 @@ impl Request {
             "compose" => Command::Compose(decode_body(&type_name, id, fields)?),
             "waveform" => Command::Waveform(decode_body(&type_name, id, fields)?),
             "pcm" => Command::Pcm(decode_body(&type_name, id, fields)?),
+            "strip" => Command::Strip(decode_body(&type_name, id, fields)?),
             "window" => Command::Window(decode_body(&type_name, id, fields)?),
             "cancel" => Command::Cancel,
             "shutdown" => Command::Shutdown,
@@ -755,6 +772,11 @@ impl HelperHello {
     /// Whether it reads a source in windows ([`Windowed`]).
     pub fn reads_windows(&self) -> bool {
         self.protocol >= WINDOWS_VERSION
+    }
+
+    /// Whether it copies a file without its metadata ([`Strip`]).
+    pub fn strips(&self) -> bool {
+        self.protocol >= STRIP_VERSION
     }
 
     /// The version the helper says it agreed on, when it is one this module speaks; a hello with another is refused
@@ -1350,6 +1372,14 @@ impl Check for Waveform {
 }
 
 impl Check for Pcm {
+    fn check(&self) -> Result<(), &'static str> {
+        self.dirs.check()?;
+        input(&self.dirs, &self.input)?;
+        output(&self.dirs, &self.output)
+    }
+}
+
+impl Check for Strip {
     fn check(&self) -> Result<(), &'static str> {
         self.dirs.check()?;
         input(&self.dirs, &self.input)?;

@@ -27,8 +27,8 @@ use std::time::Duration;
 
 use moqui_core::resource::source::ByteSource;
 use moqui_media::proto::{
-    Command, Encoded, FrameAt, FromHelper, ImageFormat, MediaInfo, Preset, Probe, Thumbnail, Thumbnailed, Transcode,
-    TranscodeParams, Waveform, MAX_WINDOW,
+    Command, Encoded, FrameAt, FromHelper, ImageFormat, MediaInfo, Preset, Probe, Strip, Thumbnail, Thumbnailed,
+    Transcode, TranscodeParams, Waveform, MAX_WINDOW,
 };
 
 use super::jobdir::{too_large, JobDir};
@@ -107,6 +107,33 @@ pub(crate) struct Jobs<'a> {
 }
 
 impl Jobs<'_> {
+    /// The source copied without its metadata, handed to `store` with the extension of what the helper made, before the job's
+    /// directory goes. The copy is as large as its source, whatever that is, and the disk has to have room for it here and
+    /// in the store.
+    pub(crate) fn strip(
+        &self,
+        input: SourceInput,
+        store: impl FnOnce(&Path, &str) -> Result<(), JobError>,
+    ) -> Result<(), JobError> {
+        let most = super::plain::most(input.source.len());
+        let mut asked = String::new();
+        let (dir, answer) = self.run_writing(input, most, most.saturating_mul(2), |dir, path| {
+            asked = dir.output("plain", "");
+            Command::Strip(Strip {
+                dirs: dir.dirs(),
+                input: path,
+                output: asked.clone(),
+            })
+        })?;
+        let FromHelper::Encoded(made) = answer else {
+            return Err(unexpected(&answer));
+        };
+        let file = dir.take_output(&made.output, &asked)?;
+        let extension = extension_of_container(&made.container)
+            .ok_or_else(|| JobError::Refused("the media helper's copy is in no container it may be in".to_string()))?;
+        store(&file, extension)
+    }
+
     /// Runs the command `command` builds from the job's directory and its source's path, its source given in windows, or
     /// copied in under the held helper's root for a helper that reads none: the job's directory (removed when dropped)
     /// and the helper's answer. The job writes at most what `most` says of the source's size, one over `max_input` counted
@@ -115,6 +142,18 @@ impl Jobs<'_> {
         &self,
         input: SourceInput,
         most: impl FnOnce(u64) -> u64,
+        command: impl FnOnce(&JobDir, String) -> Command,
+    ) -> Result<(JobDir, FromHelper), JobError> {
+        let most = most(input.source.len().min(self.max_input));
+        self.run_writing(input, most, 0, command)
+    }
+
+    /// [`Jobs::run`] for a job that writes at most `most`, for which the disk is to have `room` beside the margin.
+    fn run_writing(
+        &self,
+        input: SourceInput,
+        most: u64,
+        room: u64,
         command: impl FnOnce(&JobDir, String) -> Command,
     ) -> Result<(JobDir, FromHelper), JobError> {
         let size = input.source.len();
@@ -139,10 +178,11 @@ impl Jobs<'_> {
                 } else {
                     size
                 };
-                if (self.free)(held.root).is_some_and(|free| free < taken.saturating_add(DISK_MARGIN)) {
+                if (self.free)(held.root)
+                    .is_some_and(|free| free < taken.saturating_add(room).saturating_add(DISK_MARGIN))
+                {
                     return Err(JobError::NoSpace);
                 }
-                let most = most(size.min(self.max_input));
                 let mut dir = JobDir::new(held.root, self.max_input)?.writing_at_most(most);
                 let path = if held.reads_windows {
                     dir.give_windows(input)?

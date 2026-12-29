@@ -494,6 +494,7 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
     base.merge_child_with_child_key(over, "media", "preset", keys(&["media", "preset"]), None);
     if let (Some(base_media), Some(over_media)) = (base.first_named("media"), over.first_named("media")) {
         base_media.merge_single_child(&over_media, "derived-pictures");
+        base_media.merge_single_child(&over_media, "plain-copies");
         base_media.merge_single_child(&over_media, "books");
     }
     // the mail client, with this deployment's OAuth client at each provider by its id

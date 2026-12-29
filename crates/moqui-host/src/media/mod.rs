@@ -35,6 +35,7 @@ pub(crate) mod expire;
 pub(crate) mod jobdir;
 pub(crate) mod jobs;
 pub(crate) mod memory;
+pub(crate) mod plain;
 pub(crate) mod pool;
 pub(crate) mod probe_cache;
 pub(crate) mod resources;
@@ -65,6 +66,7 @@ use variant::{variant_base, variant_key, Got, VariantStore, Variants};
 // a call recording composed into one video or its sound (plans/archive/Media.md §2.4), and its playback variants removed
 pub use cards::FONT_LICENSE;
 pub use compose::compose;
+pub use plain::plain_copy;
 pub use types::{PartKind, ProgressHook, RecordingExport, RecordingPart, RecordingPeriod, RecordingPerson};
 
 /// This build has the media jobs.
@@ -116,6 +118,7 @@ struct Current {
 struct Media {
     current: Mutex<Option<Current>>,
     variants: Variants,
+    plain: plain::Making,
 }
 
 fn media() -> &'static Media {
@@ -700,6 +703,11 @@ pub fn forget(factory: &ExecutionContextFactory, source: &MediaSource, made: &[M
         }
     }
     removed
+}
+
+/// The store of copies without metadata within its limit ([`plain`]): the files removed.
+pub(crate) fn sweep_plain_copies(factory: &ExecutionContextFactory) -> usize {
+    plain::sweep(factory)
 }
 
 /// The extension of a location.

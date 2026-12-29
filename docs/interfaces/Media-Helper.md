@@ -10,7 +10,7 @@ helper's `media` subcommand is in moqui-gpl-helper, and the server's side is moq
 Contents: [the boundary](#the-boundary) · [the supervisor](#the-supervisor) · [framing](#framing) ·
 [versions](#versions) · [jobs](#jobs) · [sources in windows](#sources-in-windows) · [commands](#commands) ·
 [answers and progress](#answers-and-progress) · [values](#values) · [errors](#errors) · [the server's side](#the-servers-side) · [photos](#photos) ·
-[derived pictures](#derived-pictures) · [code and tests](#code-and-tests)
+[a copy without metadata](#a-copy-without-metadata) · [derived pictures](#derived-pictures) · [code and tests](#code-and-tests)
 
 ## The boundary
 
@@ -69,9 +69,9 @@ Each line is checked after it is read and refused as a field error when it break
   core dumps, the memory limit), which the readiness check tells and warns of in production. When the ranges do not meet
   it answers an `error` of code `version` and ends with exit code 2.
 - **mr-moqui checks the version agreed** is one it speaks (`HelperHello::agreed`); a hello with another ends the link.
-- **The version is 3**, and 1 and 2 are still spoken. A new optional field, a new line type or a new value of an open set
+- **The version is 4**, and 1 to 3 are still spoken. A new optional field, a new line type or a new value of an open set
   does not change it, unless mr-moqui must know that the helper heeds it: 2 is a transcode's `tags`, 3 a source in windows
-  (`HelperHello::reads_windows`); an older helper is given a copy.
+  (`HelperHello::reads_windows`; an older helper is given a copy), 4 the command `strip` (`HelperHello::strips`).
 
 ## Jobs
 
@@ -134,6 +134,7 @@ mr-moqui to the helper, each with its `job`:
 | `compose` | `dirs`, `periods` or `periods_file`, `audio`, `width`, `height`, `frame_rate`, `preset`, `params`, `output` | `encoded` |
 | `waveform` | `dirs`, `input`, `peaks` (at most 4,000) | `peaks` |
 | `pcm` | `dirs`, `input`, `output` | `encoded`: 16 kHz mono signed 16-bit little-endian, no header |
+| `strip` | `dirs`, `input`, `output` | `encoded`, its `container` saying what the copy is: `mp4`, `m4a`, `webm`, `matroska`, `ogg`, `wav` or `mp3` ([A copy without metadata](#a-copy-without-metadata)) |
 | `window` | `read`, `bytes` (left out: the source could not be read) | none; it answers the job's `read` |
 | `cancel` | (the job to cancel is its `job`) | none; the job ends with `error` `cancelled` |
 | `shutdown` | | `accepted`; the helper ends |
@@ -356,6 +357,39 @@ or copy. MediaServices.xml has each parameter.
   leave its previews, depth and gain maps and a film beside it. The copy is read again before it is written. A caller
   gives out `outputLocation` only, and never the photo when there is none.
 
+## A copy without metadata
+
+`MediaServices.copy#MediaWithoutMetadata` (moqui-host's `media::plain`, the helper's `strip`) makes a copy of a video or sound file
+for who may play it and not see where it was made. For photos see [`copy#ImageWithoutMetadata`](#photos).
+
+- **The picture and the sound are the file's own**, not coded again. The copy is an MP4 (M4A for sound alone) where that takes them,
+  a WebM, Ogg, WAV or MP3 of one of those, and else Matroska, which not every browser plays (old cameras' sound, AVI, WMV).
+- **What stays**: how the picture is turned, its color and HDR (Dolby Vision too), the languages of the sound, and where chapters begin
+  and end, without their names. Of a sound file that names an artist or an album the title, artist, album and track stay. A title
+  alone goes: a recorder names its recording by the place.
+- **What goes**: every other word of the file, its streams and chapters, all dates, every stream of data (a phone's or an action camera's
+  track of places), subtitles (a drone writes its position there), attachments, covers, a second film. What is inside
+  the picture's own data is overwritten in place, but for what a decoder or a screen needs: H.264 and HEVC messages (camcorders write date and
+  place there), AV1 metadata, the user data of MPEG-1, 2 and 4 and VC-1, the segments of Motion JPEG.
+- **What a copy still says**: that FFmpeg wrote it, but no version; the file's name, which the caller gives; how it was coded, which can hint at a kind of
+  camera; a clock's time of day where a stream's timing has one (H.264 picture timing), without a date; the name of an MPEG-4, ProRes, MP3 or AAC encoder
+  within its data; closed captions; and what is seen and heard.
+- **Read again**: the helper reads the finished copy to its end by the same rules. One that says more, is turned another way, lacks a stream or ends
+  at another time is removed and the job is `unsupported`.
+- **Not made** (`unsupported`): of a video codec that nobody has looked into, such as DV, whose tapes have the date and place in each picture. Never made
+  is a copy of a file over the store's limit (`refused`), or without a helper, or with one older than protocol 4 (`notAvailable`).
+
+**It never waits.** The answer is `copyLocation`, or `preparing` while a thread of the server has the copy made (one for a file, however many ask), so a page asks
+again in a few seconds. At most 16 are made or wait at a time, and 4 for a user; the next is `busy`. A failure is answered again for ten minutes, or six hours
+when it is the file's.
+
+**The store** (`media/plain-copies`, 20 GB, a folder of the server's disk) names a copy as a [variant](#the-servers-side) is named, by the place and version of its file.
+A copy is as large as its file, so the limit is held over the whole folder before one is added: what was not played for longest goes. While a copy is made, the
+disk needs twice its size and the margin of a job; `noSpace` says that it has not.
+
+**Measured** (release build, NVMe disk): a phone's film of 4.8 GB, 78 minutes, was copied and read again in 3 to 5 s with 88 MB of the helper's memory, which holds the
+index of the copy. An audiobook of 4 hours took 0.5 s.
+
 ## Derived pictures
 
 What is read of an e-book's package ([Books](Books.md)) is kept in the same store, by the same names and limit.
@@ -458,6 +492,9 @@ comes on top: a whole call takes 70 to 90 ms for the small size of 12 megapixels
 - The helper's side of a recording is in moqui-gpl-helper (`src/media/compose.rs`; its tests make tiny VP8, Ogg Opus and PNG inputs and
   measure the output: tiles, cards in a gap, the screen share large, the sound alone, cancel, a refused path, and a
   flash in the picture within a frame of its tone in the sound).
+- `crates/moqui-host/src/media/plain_tests.rs`: a copy without metadata on the fake helper: kept under what the helper made, the store's limit, one job for a
+  copy and a few for a user (`cargo test -p moqui-host --lib media::plain`). What a copy says is tested in moqui-gpl-helper (`src/media/scrub_tests.rs`;
+  `tests/media.rs`: a phone's film with a track of places, music and a recording, from windows, cancelled), and who gets one in mr-mantle's `MediaAccess.spec.js`.
 - `crates/moqui-core/src/service/derived/tests.rs`: derived pictures: the sizes upright and with nothing said of the photo, one
   made once and kept when its file moves, two files of a disk with one size and time told apart, failures remembered, the
   limit with one writer and with several, a page of 60 in turn with a place left to other work, a person before a job

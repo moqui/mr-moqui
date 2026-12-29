@@ -296,7 +296,9 @@ color profile says, so what is written of it has the photo's colors and no profi
 
 What a photo says of itself (when and where it was taken, camera, rating, keywords) and a copy of it without that are
 `org.moqui.media.MediaServices` `read#ImageInfo` and `copy#ImageWithoutMetadata`
-([Media-Helper, Photos](../interfaces/Media-Helper.md#photos)). The pictures of a page of many photos, videos or covers are
+([Media-Helper, Photos](../interfaces/Media-Helper.md#photos)); a copy of a video or sound file without that is its
+`copy#MediaWithoutMetadata`, which answers `preparing` until the media helper has made it
+([A copy without metadata](../interfaces/Media-Helper.md#a-copy-without-metadata)). The pictures of a page of many photos, videos or covers are
 its `get#DerivedPicture`, kept in a store with a limit ([Derived pictures](../interfaces/Media-Helper.md#derived-pictures)). An e-book is read by its
 `read#BookPackage`, `get#BookMember` and `search#Book` ([Books](../interfaces/Books.md)).
 
