@@ -6,7 +6,7 @@ const ROOM = "moqui.chat.ChatRoom"
 const MEMBER = "moqui.chat.ChatRoomMember"
 
 // Those of userIds who are in a room that userId is in; a direct room counts also once one of its people left it. counting, if given, answers
-// which of the rooms (a list of ids) count.
+// which of the rooms (a list of ids) count; it is asked of those alone that one of userIds is in.
 function sharing(userId, userIds, counting = null) {
     const mine = Array.from(find(MEMBER, {userId}).selectField("chatRoomId").selectField("leftDate").list())
     const roomIds = unique(mine.map(row => row.chatRoomId))
@@ -14,8 +14,7 @@ function sharing(userId, userIds, counting = null) {
     const directRooms = find(ROOM, {roomTypeEnumId: "CrtDirect"}).condition("chatRoomId", "in", roomIds).selectField("chatRoomId").list()
     const direct = new Set(Array.from(directRooms).map(row => row.chatRoomId))
     const isIn = row => !row.leftDate || direct.has(row.chatRoomId)
-    const isInNow = unique(mine.filter(isIn).map(row => row.chatRoomId))
-    const current = counting ? counting(isInNow) : isInNow
+    const current = unique(mine.filter(isIn).map(row => row.chatRoomId))
     if (!current.length) return new Set()
     const theirs = find(MEMBER)
         .condition("chatRoomId", "in", current)
@@ -24,11 +23,9 @@ function sharing(userId, userIds, counting = null) {
         .selectField("userId")
         .selectField("leftDate")
         .list()
-    return new Set(
-        Array.from(theirs)
-            .filter(isIn)
-            .map(row => row.userId)
-    )
+    const both = Array.from(theirs).filter(isIn)
+    const counts = counting ? new Set(counting(unique(both.map(row => row.chatRoomId)))) : null
+    return new Set(both.filter(row => !counts || counts.has(row.chatRoomId)).map(row => row.userId))
 }
 /**
  * Those of userIds whom userId does not reach since one of the two is a guarded account: they share no room, and no app's provider
