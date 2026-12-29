@@ -149,14 +149,6 @@ function isExternal(userId) {
 
 const callPath = (callSessionId) => '/Calls/Call?callSessionId=' + encodeURIComponent(callSessionId)
 
-/** A call's page in the Comms app of a user: each user's asked once here, as a list of calls and the views of one ask for many. */
-const appRoots = new Map()
-function callLink(callSessionId, userId) {
-  const key = userId || ''
-  if (!appRoots.has(key)) appRoots.set(key, comms.appRoot(userId))
-  return appRoots.get(key) + callPath(callSessionId)
-}
-
 /**
  * The live media nodes, this node's edge node first (plans/archive/Edge-Node.md §5.4: a paired node's calls have their media on
  * the edge node), then newest heartbeat first; one that is draining takes no new call.
@@ -457,7 +449,6 @@ function view(session, forUserId) {
     transfer: transfer ? { callTransferId: transfer.callTransferId, kind: transfer.kindEnumId === 'CtkAttended' ? 'attended' : 'blind',
       status: TRANSFER_CODES[transfer.statusId] || null, fromUserId: transfer.fromUserId || null,
       mine: !!forUserId && transfer.fromUserId === forUserId, targetName: transfer.reasonText || transfer.targetId || null } : null,
-    url: callLink(session.callSessionId, forUserId),
   }
 }
 
@@ -3042,7 +3033,6 @@ function history(p) {
       otherNumberList,
       // the live transcript kept in it, which the user may save (History's Transcript opens the call's page)
       transcriptSavable: kept.has(log.callSessionId) && transcriptSavable(sessions.get(log.callSessionId), me),
-      url: callLink(log.callSessionId, me),
     }
   })
   return { callList, callListCount }
