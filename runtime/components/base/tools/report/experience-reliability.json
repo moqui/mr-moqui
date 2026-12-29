@@ -4,7 +4,7 @@
   "title": "Client crashes and hangs",
   "body": {
     "folder": "Monitor",
-    "description": "Crashes (app.crash, with exception.type), hangs (device.anr) and slow frames (app.jank) by version. Groups of the events of fewer people than telemetry/client@small-group are suppressed and the events are not listed; what no signed-in user sent counts as nobody's.",
+    "description": "Crashes (app.crash, with exception.type), hangs (device.anr) and slow frames (app.jank) by version. Groups of the events of fewer people than telemetry/client@small-group are suppressed and the events are not listed; what no signed-in user sent counts as nobody's, the Android shell's records among it: see those in Monitor › Errors.",
     "indexName": "otel_logs",
     "timeField": "timestamp",
     "rowFilter": {

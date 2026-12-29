@@ -4,7 +4,7 @@
   "title": "Client experience",
   "body": {
     "folder": "Monitor",
-    "description": "How people get on with the apps and pages: completion and time per task, completion by release, what failed, frustration, searches with no result, and crashes per release (docs/tools/Monitoring.md, Client events). Each panel reads an experience dataset, whose groups of fewer than 5 people are suppressed.",
+    "description": "How people get on with the apps and pages: completion and time per task, completion by release, what failed, frustration and searches with no result (docs/tools/Monitoring.md, Client events). Crashes are in Monitor › Errors. Each panel reads an experience dataset, whose groups of fewer than 5 people are suppressed.",
     "panels": {
       "completion": {
         "title": "Completion by task: ok attempts over attempts",
@@ -541,69 +541,6 @@
             }
           ]
         }
-      },
-      "crashes": {
-        "title": "Crashes, hangs and slow frames by release",
-        "visualization": "table",
-        "queries": [
-          {
-            "datasetId": "experience-reliability",
-            "aggregations": [
-              {
-                "id": "service",
-                "type": "terms",
-                "role": "split-rows",
-                "params": {
-                  "field": "service.name",
-                  "size": 10
-                }
-              },
-              {
-                "id": "version",
-                "type": "terms",
-                "role": "split-rows",
-                "params": {
-                  "field": "service.version",
-                  "size": 10
-                }
-              },
-              {
-                "id": "event",
-                "type": "terms",
-                "role": "split-rows",
-                "params": {
-                  "field": "event_name",
-                  "size": 3
-                }
-              },
-              {
-                "id": "type",
-                "type": "terms",
-                "role": "split-rows",
-                "params": {
-                  "field": "exception.type",
-                  "size": 10
-                }
-              },
-              {
-                "id": "events",
-                "type": "value_count",
-                "role": "metric",
-                "params": {
-                  "field": "timestamp"
-                }
-              }
-            ],
-            "transformations": [
-              {
-                "type": "organize",
-                "hide": [
-                  "count"
-                ]
-              }
-            ]
-          }
-        ]
       }
     }
   }
