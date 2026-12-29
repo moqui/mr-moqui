@@ -184,6 +184,7 @@ mr-mantle asks where these are done, after who may not is told that (`party/Hous
 | An invitation to the household, a new link for it, and showing its link (`HouseholdInvitationServices` `invite#Person`, `resend#Invitation`, `reveal#Link`) | each | ending one; accepting one (who invited was asked); agreeing that a child is in another household too (`confirm#Invitation`) |
 | A link that opens without an account, to a file or a calendar of a household or in its request, a change of a calendar's, and showing a calendar's address (`HouseholdShares.js` `givesLink`). So are a link into a call or a chat room and to a live location, in a household's request and of its room (`LinkHousehold.secas.xml`) | each | ending one; sharing with somebody of the household |
 | Allowing a child links, sites and mail accounts of others, outside numbers, or agents and captions around them (mr-home's `ChildAccountServices.store#ChildSwitch`) | each | turning one off |
+| More time for a guest: a later last day, or none (`HouseholdOutsideServices.store#GuestLastDay`) | each | an earlier one; taking one thing from them |
 | Making a household (mr-home's `SetUpServices.create#Household`) | each | going on with one; its name, address and settings |
 
 Ending somebody's place, and leaving, are not asked again: a place is given back by an invitation.
