@@ -56,36 +56,38 @@
     moqui.soundOf = (channel, page = root) => {
         // the claims of this page that sound, or wait for a brief one of any tab to end
         const claims = new Set();
+        // brief ones that another sound took the turn of, as the rings of one call in two tabs do from each other: each still says when
+        // it is over, as music may wait for it
+        const displaced = new Set();
         const say = (message) => { if (channel) channel.postMessage(message); };
-        const end = (claim) => { claim.isHeld = false; claim.waitsFor = null; claims.delete(claim); };
-        const other = (kind, id) => claims.forEach((claim) => {
-            if (claim.id === id) return;
-            const comesBack = BRIEF.includes(kind) && !!claim.resume;
-            if (claim.waitsFor) {
-                if (comesBack) claim.waitsFor = id; else end(claim);
-                return;
-            }
-            // a call is not paused, and it tells the claimer, in whatever tab, that it goes on
-            if (claim.kind === "call") { if (kind !== "call") say({ id: claim.id, kind: "call" }); return; }
-            claim.isHeld = false;
-            if (comesBack) claim.waitsFor = id; else end(claim);
-            claim.pause(kind);
-        });
+        const end = (claim) => { claim.isHeld = false; claim.waitsFor.clear(); claims.delete(claim); };
+        const other = (kind, id) => {
+            const others = Array.from(claims).filter((claim) => claim.id !== id);
+            const comesBack = (claim) => BRIEF.includes(kind) && !!claim.resume;
+            // who waits does so for every brief sound it hears of, before one that is paused below says that it is over
+            others.filter((claim) => claim.waitsFor.size).forEach((claim) => { if (comesBack(claim)) claim.waitsFor.add(id); else end(claim); });
+            others.filter((claim) => claim.isHeld).forEach((claim) => {
+                // a call is not paused, and it tells the claimer, in whatever tab, that it goes on
+                if (claim.kind === "call") { if (kind !== "call") say({ id: claim.id, kind: "call" }); return; }
+                claim.isHeld = false;
+                if (comesBack(claim)) claim.waitsFor.add(id); else end(claim);
+                if (BRIEF.includes(claim.kind)) displaced.add(claim);
+                claim.pause(kind);
+            });
+        };
         const ended = (id) => claims.forEach((claim) => {
-            if (claim.waitsFor !== id) return;
-            claim.waitsFor = null;
+            if (!claim.waitsFor.delete(id) || claim.waitsFor.size) return;
             claim.isHeld = true;
             say({ id: claim.id, kind: claim.kind });
             claim.resume();
         });
         const sound = {
             claim({ kind = "music", pause = () => null, resume = null } = {}) {
-                const claim = { id: Array.from(page.crypto.getRandomValues(new Uint32Array(2)), String).join("."), kind, pause, resume, isHeld: true, waitsFor: null,
+                const claim = { id: Array.from(page.crypto.getRandomValues(new Uint32Array(2)), String).join("."), kind, pause, resume, isHeld: true, waitsFor: new Set(),
                     release(comesBack = true) {
-                        if (!claims.has(claim)) return;
-                        const wasHeld = claim.isHeld;
+                        const isBrief = displaced.delete(claim) || (claim.isHeld && BRIEF.includes(kind));
                         end(claim);
-                        if (!wasHeld || !BRIEF.includes(kind)) return;
+                        if (!isBrief) return;
                         if (comesBack) { ended(claim.id); say({ id: claim.id, ended: true }); }
                         else { stopped(claim.id); say({ id: claim.id, stopped: true }); }
                     } };
@@ -109,6 +111,8 @@
                     its.claim = sound.claim({ kind, resume: kind === "music" ? () => { const played = el.play(); if (played) played.catch(() => null); } : null,
                         pause: (by) => {
                             el.pause();
+                            // a voice message that another sound took the turn of does not go on
+                            if (its.claim && its.claim.kind === "voice") its.claim.release();
                             if (by === "call" && Date.now() - began < 1000 && moqui.notifyMessages) moqui.notifyMessages([{ message: moqui.t("This does not play during a call"), type: "info" }]);
                         } });
                 };
@@ -124,7 +128,7 @@
                 take();
             }
         };
-        const stopped = (id) => claims.forEach((claim) => { if (claim.waitsFor === id) end(claim); });
+        const stopped = (id) => claims.forEach((claim) => { if (claim.waitsFor.has(id)) end(claim); });
         if (channel) {
             channel.onmessage = ({ data }) => {
                 if (!data || !data.id) return;
@@ -134,8 +138,44 @@
             };
         }
         // a page that goes sounds no more
-        page.addEventListener("pagehide", () => Array.from(claims).forEach((claim) => claim.release()));
+        page.addEventListener("pagehide", () => [...claims, ...displaced].forEach((claim) => claim.release()));
         return sound;
+    };
+
+    // Why an <audio> or <video> did not play (its error event says no status): its address is asked once more, by a request.
+    //     const { reason, text } = await moqui.whyNoMedia(el, { signal, onPreparing() });
+    // A file that is still being made (503, as a copy of /apps/mediaFile is on its first play) is told to onPreparing, and asked for
+    // again until it is there. reason: "ready" (play it again: it was being made, or the connection broke), "unreadable" (it is
+    // there, and this browser does not play it), "missing" (text has the server's words, or none), "busy" (it took too long) or "network", for
+    // which Try again helps, or "stopped" (by signal). docs/ui/Qvt-Client.md, A file that does not play
+    const MEDIA_WAIT_MOST = 600000;
+    moqui.whyNoMedia = async (el, { signal, onPreparing = () => null } = {}) => {
+        const url = el.currentSrc || el.src;
+        // what the browser says of a connection that broke while it played
+        let isReady = !!el.error && el.error.code === 2;
+        const why = (reason, text = "") => ({ reason, text });
+        if (!url || /^(data|blob):/.test(url) || moqui.isOtherSite(url)) return why("unreadable");
+        const until = Date.now() + MEDIA_WAIT_MOST;
+        try {
+            for (;;) {
+                const answer = await root.fetch(url, { signal, credentials: "same-origin", headers: { Range: "bytes=0-0" } });
+                const isBusy = answer.status === 503 || answer.status === 429;
+                if (answer.ok || isBusy) { if (answer.body) answer.body.cancel().catch(() => null); }
+                if (answer.ok) return why(isReady ? "ready" : "unreadable");
+                if (!isBusy) {
+                    const type = answer.headers.get("Content-Type") || "";
+                    let text = "";
+                    if (moqui.isJsonAnswer(answer.headers)) text = (await answer.json()).errors;
+                    else if (/^text\/plain/i.test(type)) text = await answer.text();
+                    return why("missing", typeof text === "string" && text.length <= 300 ? text : "");
+                }
+                if (Date.now() > until) return why("busy");
+                isReady = true;
+                onPreparing();
+                const header = answer.headers.get("Retry-After"), seconds = header ? Number(header) : NaN;
+                await new Promise((resolve) => root.setTimeout(resolve, 1000 * (seconds >= 0 ? Math.min(30, seconds) : 2)));
+            }
+        } catch (err) { return why(signal && signal.aborted ? "stopped" : "network"); }
     };
 
     // Full-height screens fill from their own top to the bottom of the page or floating screen. Measure as

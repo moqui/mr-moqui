@@ -86,10 +86,35 @@ test("one sound at a time in every tab: a voice message gives the music back, a 
     }
     assert.ok(call.isHeld);
     assert.equal(heard(() => call.release())[0], "");
+    // one call rings in both tabs, and nobody answers: the music waits for both rings
+    heard(() => play(one, "music", "music"));
+    const rings = [one, two].map((where) => play(where, "ring", "ring"));
+    assert.deepEqual(rings.map((ring) => heard(() => ring.release())[0]), ["", "music again"]);
     // the page of a message goes
     heard(() => play(one, "music", "music"));
     heard(() => play(two, "voice", "voice"));
     assert.equal(heard(() => two.page.on.pagehide())[0], "music again");
+});
+
+test("a file that is being made is waited for, and one that is not there says why", async () => {
+    const ask = window.fetch, asked = [];
+    let answers = [];
+    window.fetch = async (url, options) => { asked.push(options.headers.Range); return answers.shift()(); };
+    const busy = () => new Response("", { status: 503, headers: { "Retry-After": "0" } });
+    const why = async (given, error = null) => {
+        answers = given;
+        let preparing = 0;
+        const { reason, text } = await moqui.whyNoMedia({ src: location.origin + "/film", error }, { onPreparing: () => preparing++ });
+        return [reason, text, preparing].join("|");
+    };
+    try {
+        assert.equal(await why([busy, busy, () => new Response("a", { status: 206 })]), "ready||2");
+        assert.equal(await why([() => new Response("a", { status: 206 })]), "unreadable||0");
+        assert.equal(await why([() => new Response("a", { status: 206 })], { code: 2 }), "ready||0");
+        assert.equal(await why([() => Response.json({ errorCode: 404, errors: "No copy" }, { status: 404 })]), "missing|No copy|0");
+        assert.equal(await why([() => { throw new TypeError("offline"); }]), "network||0");
+        assert.ok(asked.every((range) => range === "bytes=0-0"));
+    } finally { window.fetch = ask; }
 });
 
 test("an element with data-sound claims its sound as it is played and as it ends", () => {
