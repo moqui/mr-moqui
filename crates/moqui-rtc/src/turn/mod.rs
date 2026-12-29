@@ -39,7 +39,7 @@
 //!   which data is dropped. A request that names its user by a hash (USERHASH) or by two names is dropped: whose it
 //!   is cannot be told as the server tells it. The servers are given a username only for a request whose
 //!   MESSAGE-INTEGRITY holds for it, and an ALLOCATE is remembered only from such a request, until the server allocates
-//!   for it or answers it otherwise.
+//!   for it or answers it otherwise. A username signs in from a limited number of addresses ([`MAX_ADDRESSES`]).
 //! - **Revocation** ([`Turn::revoke_leg`]): the leg's username is refused from then on, its allocations' relay sockets
 //!   close, and nothing more is relayed for them.
 //!
@@ -80,6 +80,10 @@ pub const XMPP_LEG: &str = "xmpp.";
 
 /// Between a leg and the pairing it belongs to in a TURN username: `<expiry>:<legId>@<pairing>`.
 pub const PAIRING_SEPARATOR: char = '@';
+
+/// The most client addresses one username signs in from, each kept until its allocation ends or the username expires. A
+/// browser takes one for each of its interfaces and each server URL, again with each restart of ICE.
+const MAX_ADDRESSES: usize = 256;
 
 /// The longest leg part of a username (after the expiry): a leg id, and its pairing's id when it has one.
 const MAX_LEG: usize = 192;
@@ -271,6 +275,9 @@ pub struct Turn {
     /// Requests for an allocation that the server is about to allocate for, by (listener, client), with their
     /// username: only a request whose MESSAGE-INTEGRITY holds, and one the server answered instead is forgotten.
     asked: HashMap<(SocketAddr, SocketAddr), String>,
+    /// The addresses each username signed in from, by (listener, client): the server keeps each one that has no
+    /// allocation for as long as it runs, so a username has at most [`MAX_ADDRESSES`].
+    signed_in: HashMap<String, HashSet<(SocketAddr, SocketAddr)>>,
     relays: HashMap<SocketAddr, (SocketAddr, SocketAddr)>,
     out: VecDeque<TurnOutput>,
     next: Option<Instant>,
@@ -334,6 +341,7 @@ impl Turn {
             user_salts: HashMap::new(),
             allocations: HashMap::new(),
             asked: HashMap::new(),
+            signed_in: HashMap::new(),
             relays: HashMap::new(),
             out: VecDeque::new(),
             next: None,
@@ -595,20 +603,15 @@ impl Turn {
         }
         let method = message.method();
         if method == ALLOCATE {
-            if let (Some(username), Some(leg)) = (username, request_leg) {
+            if let Some(leg) = &request_leg {
                 // by leg, not by username: each request for ICE servers gives the leg a new username (SEC-COM-17)
-                let mine = self.allocations.values().filter(|a| *a.leg == *leg).count();
+                let mine = self.allocations.values().filter(|a| *a.leg == **leg).count();
                 if !self.allocations.contains_key(&(listen, from))
                     && (mine >= self.config.max_per_user || self.allocations.len() >= self.config.max_allocations)
                 {
                     // not whose: the name of a voice's line stands in no log
                     tracing::debug!("TURN allocation refused: over its quota");
                     return false;
-                }
-                // remembered only for a request that proves the name's password: a name the server knows can be put
-                // on a request from any source (the TURN nonce table)
-                if proven || self.integrity_holds(message, &username, &self.password_of(&username, &leg)) {
-                    self.asked.insert((listen, from), username);
                 }
             }
         } else if method == CREATE_PERMISSION || method == CHANNEL_BIND {
@@ -635,7 +638,27 @@ impl Turn {
                 }
             }
         }
+        // remembered only for a request that proves the name's password: a name the server knows can be put on a
+        // request from any source
+        if let (Some(username), Some(leg)) = (username, request_leg) {
+            if proven || self.integrity_holds(message, &username, &self.password_of(&username, &leg)) {
+                if !self.sign_in(&username, (listen, from)) {
+                    tracing::debug!("TURN request refused: its username signed in from too many addresses");
+                    return false;
+                }
+                if method == ALLOCATE {
+                    self.asked.insert((listen, from), username);
+                }
+            }
+        }
         true
+    }
+
+    /// Whether `username` may sign in from `address`: one it did before, or a new one while it has fewer than
+    /// [`MAX_ADDRESSES`].
+    fn sign_in(&mut self, username: &str, address: (SocketAddr, SocketAddr)) -> bool {
+        let known = self.signed_in.entry(username.to_string()).or_default();
+        known.contains(&address) || (known.len() < MAX_ADDRESSES && known.insert(address))
     }
 
     /// Data from a peer arrived at the relay socket `relayed`.
@@ -746,7 +769,14 @@ impl Turn {
     /// Time passed.
     pub fn handle_timeout(&mut self, now: Instant) {
         self.revoked.retain(|_, until| *until > now);
+        self.forget_expired(unix_now());
         self.poll_servers(now);
+    }
+
+    /// The addresses of usernames that expired are forgotten: such a name is refused before the server sees it.
+    fn forget_expired(&mut self, now_unix: u64) {
+        self.signed_in
+            .retain(|username, _| leg_of(username, now_unix).is_some());
     }
 
     pub fn poll_output(&mut self) -> Option<TurnOutput> {
@@ -869,7 +899,12 @@ impl Turn {
         for out in outs {
             if let TurnOutput::CloseRelay { relayed } = &out {
                 if let Some(key) = self.relays.remove(relayed) {
-                    self.allocations.remove(&key);
+                    // the server forgets the address with its allocation
+                    if let Some(ended) = self.allocations.remove(&key) {
+                        if let Some(known) = self.signed_in.get_mut(&ended.username) {
+                            known.remove(&key);
+                        }
+                    }
                 }
             }
             self.out.push_back(out);

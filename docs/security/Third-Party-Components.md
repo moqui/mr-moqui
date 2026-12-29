@@ -26,7 +26,7 @@ or more of these:
 | `yrs` | Fork, Input | Updates of documents edited together | The fork bounds the depth and the memory of an update |
 | `hyper`, `axum`, `tonic`, `rustls` | Input | Every web request | Limits on headers, bodies and time |
 | `russh`, `russh-sftp`, and the `ssh-key` that `russh` takes | Input | The SSH server, and the SSH and SFTP clients | - |
-| `str0m`, `rsipstack`, `stun-proto` (Fork) | Input | Calls, phones and TURN | Off until turned on |
+| `str0m`, `rsipstack`, `turn-server-proto` (Fork) | Input | Calls, phones and TURN | Off until turned on |
 | `mysql` | Fork, Input | A MySQL database, where one is used | Verified TLS unless it is turned off |
 | candle (Fork), `tokenizers`, `minijinja` | Input | Models that an administrator installs | The model runs in the helper process |
 | `huskarl` | Fork, Input | OAuth and OpenID Connect sign-in | - |

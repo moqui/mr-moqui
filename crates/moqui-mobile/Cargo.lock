@@ -413,12 +413,6 @@ checksum = "9d297deb1925b89f2ccc13d7635fa0714f12c87adce1c75356b39ca9b7178567"
 
 [[package]]
 name = "base64"
-version = "0.22.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
-
-[[package]]
-name = "base64"
 version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
@@ -5970,14 +5964,17 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "stun-proto"
-version = "2.0.5"
-source = "git+https://github.com/moqui/stun-proto?rev=8eadebcbc9c3165e1d8ff17a5a419deb2b582c11#8eadebcbc9c3165e1d8ff17a5a419deb2b582c11"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5607f026e79f7b8655b66817baed846dc6669ddc645e5f5be5d469ef615589e"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "byteorder",
  "hashbrown 0.16.1",
+ "hmac",
  "rand 0.10.5",
  "sans-io-time",
+ "sha2",
  "siphasher",
  "smallvec",
  "stun-types",
@@ -5987,8 +5984,9 @@ dependencies = [
 
 [[package]]
 name = "stun-types"
-version = "2.0.5"
-source = "git+https://github.com/moqui/stun-proto?rev=8eadebcbc9c3165e1d8ff17a5a419deb2b582c11#8eadebcbc9c3165e1d8ff17a5a419deb2b582c11"
+version = "2.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed2f6131e9d19a5af9dd7787def2c6037884cf4233734e0552c9d3c1ec6a74fa"
 dependencies = [
  "byteorder",
  "crc",
@@ -6829,12 +6827,11 @@ dependencies = [
 [[package]]
 name = "turn-server-proto"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6bf80e0856b153a6a410de2843860273a8ddd0a694526dfc1636860b13a60c1d"
+source = "git+https://github.com/ystreet/turn-proto?rev=8e33934782f22db853b62e1d3669ea571f5d5597#8e33934782f22db853b62e1d3669ea571f5d5597"
 dependencies = [
  "byteorder",
  "pnet_packet",
- "rand 0.9.5",
+ "rand 0.10.5",
  "smallvec",
  "stun-proto",
  "thiserror 2.0.27",
@@ -6845,8 +6842,7 @@ dependencies = [
 [[package]]
 name = "turn-types"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bd0f1a1dd935d81a348f9dceafd423e507c1f16c80fcd3a4fb8e2057756a8c82"
+source = "git+https://github.com/ystreet/turn-proto?rev=8e33934782f22db853b62e1d3669ea571f5d5597#8e33934782f22db853b62e1d3669ea571f5d5597"
 dependencies = [
  "byteorder",
  "stun-proto",

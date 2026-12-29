@@ -44,7 +44,6 @@ along with this software (see the LICENSE.md file). If not, see
         <repository url="https://github.com/moqui/IronCalc"/>
         <repository url="https://github.com/moqui/quickjs-oxide"/>
         <repository url="https://github.com/moqui/rust-mysql-simple"/>
-        <repository url="https://github.com/moqui/stun-proto"/>
         <repository url="https://github.com/moqui/y-crdt"/>
     </mirror-set>
 
@@ -107,7 +106,6 @@ along with this software (see the LICENSE.md file). If not, see
         <repository url="https://github.com/bojand/infer" for="infer"/>
         <repository url="https://github.com/Boshen/unicode-id-start" for="unicode-id-start"/>
         <repository url="https://github.com/breeswish/saturating-rs" for="saturating"/>
-        <repository url="https://github.com/brendanzab/approx" for="approx"/>
         <repository url="https://github.com/Brendonovich/swift-rs" for="swift-rs"/>
         <repository url="https://github.com/briansmith/ring" for="ring"/>
         <repository url="https://github.com/briansmith/untrusted" for="untrusted"/>
@@ -373,7 +371,6 @@ along with this software (see the LICENSE.md file). If not, see
         <repository url="https://github.com/moqui/IronCalc" for="ironcalc,ironcalc_base"/>
         <repository url="https://github.com/moqui/quickjs-oxide" for="quickjs-oxide,quickjs-oxide-core,quickjs-oxide-regexp"/>
         <repository url="https://github.com/moqui/rust-mysql-simple" for="mysql"/>
-        <repository url="https://github.com/moqui/stun-proto" for="stun-proto,stun-types"/>
         <repository url="https://github.com/moqui/y-crdt" for="yrs"/>
         <repository url="https://github.com/mrhooray/crc-rs" for="crc"/>
         <repository url="https://github.com/MSxDOS/ntapi" for="ntapi"/>
@@ -507,22 +504,22 @@ along with this software (see the LICENSE.md file). If not, see
         <repository url="https://github.com/rust-windowing/winit" for="dpi,winit,winit-android,winit-appkit,winit-common,winit-core,winit-orbital,winit-uikit,winit-web,winit-win32"/>
         <repository url="https://github.com/rust-windowing/xkbcommon-dl" for="xkbcommon-dl"/>
         <repository url="https://github.com/RustCrypto/AEADs" for="aes-gcm,ccm,chacha20poly1305"/>
-        <repository url="https://github.com/RustCrypto/block-ciphers" for="aes,blowfish,des"/>
+        <repository url="https://github.com/RustCrypto/block-ciphers" for="aes,des"/>
         <repository url="https://github.com/RustCrypto/block-modes" for="cbc,ctr"/>
         <repository url="https://github.com/RustCrypto/crypto-bigint" for="crypto-bigint"/>
         <repository url="https://github.com/RustCrypto/elliptic-curves" for="p256,p384,p521,primefield,primeorder,wnaf"/>
-        <repository url="https://github.com/RustCrypto/formats" for="base16ct,base64ct,const-oid,der,der_derive,pem-rfc7468,phc,pkcs1,pkcs5,pkcs8,sec1,serdect,spki,x509-cert"/>
+        <repository url="https://github.com/RustCrypto/formats" for="base16ct,base64ct,const-oid,der,der_derive,pem-rfc7468,phc,pkcs1,pkcs8,sec1,serdect,spki,x509-cert"/>
         <repository url="https://github.com/RustCrypto/hashes" for="blake2,md-5,sha1,sha2,sha3"/>
         <repository url="https://github.com/RustCrypto/hybrid-array" for="hybrid-array"/>
         <repository url="https://github.com/RustCrypto/KDFs" for="hkdf"/>
         <repository url="https://github.com/RustCrypto/KEMs" for="ml-kem,module-lattice,x-wing"/>
         <repository url="https://github.com/RustCrypto/MACs" for="hmac"/>
-        <repository url="https://github.com/RustCrypto/password-hashes" for="argon2,bcrypt-pbkdf,pbkdf2,scrypt"/>
+        <repository url="https://github.com/RustCrypto/password-hashes" for="argon2,pbkdf2"/>
         <repository url="https://github.com/RustCrypto/RSA" for="rsa"/>
         <repository url="https://github.com/RustCrypto/signatures" for="ecdsa,ed25519,ml-dsa,rfc6979"/>
         <repository url="https://github.com/RustCrypto/sponges" for="keccak"/>
         <repository url="https://github.com/RustCrypto/SSH" for="ssh-cipher,ssh-derive,ssh-encoding,ssh-key"/>
-        <repository url="https://github.com/RustCrypto/stream-ciphers" for="chacha20,salsa20"/>
+        <repository url="https://github.com/RustCrypto/stream-ciphers" for="chacha20"/>
         <repository url="https://github.com/RustCrypto/traits" for="aead,cipher,crypto-common,digest,elliptic-curve,kem,password-hash,signature,universal-hash"/>
         <repository url="https://github.com/RustCrypto/universal-hashes" for="ghash,poly1305,polyval"/>
         <repository url="https://github.com/RustCrypto/utils" for="block-buffer,block-padding,cmov,cpubits,cpufeatures,ctutils,hex-literal,inout,sponge-cursor,zeroize,zeroize_derive"/>
@@ -611,13 +608,11 @@ along with this software (see the LICENSE.md file). If not, see
         <repository url="https://github.com/srijs/rust-crc32fast" for="crc32fast"/>
         <repository url="https://github.com/srijs/sha1dc" for="sha1dc"/>
         <repository url="https://github.com/srijs/sirocco" for="sirocco"/>
-        <repository url="https://github.com/stainless-steel/md5" for="md5"/>
         <repository url="https://github.com/staktrace/quoted-printable" for="quoted_printable"/>
         <repository url="https://github.com/stalwartlabs/encodify" for="encodify"/>
         <repository url="https://github.com/stalwartlabs/hashify" for="hashify"/>
         <repository url="https://github.com/stalwartlabs/mail-auth" for="mail-auth"/>
         <repository url="https://github.com/stalwartlabs/mail-parser" for="mail-parser"/>
-        <repository url="https://github.com/statrs-dev/statrs" for="statrs"/>
         <repository url="https://github.com/Stebalien/tempfile" for="tempfile"/>
         <repository url="https://github.com/Stebalien/xattr" for="xattr"/>
         <repository url="https://github.com/steffengy/schannel-rs" for="schannel"/>
@@ -688,7 +683,6 @@ along with this software (see the LICENSE.md file). If not, see
         <repository url="https://github.com/vorner/signal-hook" for="signal-hook,signal-hook-mio,signal-hook-registry"/>
         <repository url="https://github.com/warp-tech/russh" for="pageant,russh,russh-cryptovec,russh-util"/>
         <repository url="https://github.com/wasm-bindgen/wasm-bindgen" for="js-sys,wasm-bindgen,wasm-bindgen-futures,wasm-bindgen-macro,wasm-bindgen-macro-support,wasm-bindgen-shared,web-sys"/>
-        <repository url="https://github.com/webdesus/fs_extra" for="fs_extra"/>
         <repository url="https://github.com/whizsid/wasmtimer-rs" for="wasmtimer"/>
         <repository url="https://github.com/winnow-rs/winnow" for="winnow"/>
         <repository url="https://github.com/withoutboats/heck" for="heck"/>
@@ -698,6 +692,7 @@ along with this software (see the LICENSE.md file). If not, see
         <repository url="https://github.com/YaLTeR/wl-clipboard-rs" for="wl-clipboard-rs"/>
         <repository url="https://github.com/yescallop/fluent-uri-rs" for="fluent-uri"/>
         <repository url="https://github.com/ystreet/sans-io-time" for="sans-io-time"/>
+        <repository url="https://github.com/ystreet/stun-proto" for="stun-proto,stun-types"/>
         <repository url="https://github.com/ystreet/turn-proto" for="turn-client-proto,turn-server-proto,turn-types"/>
         <repository url="https://github.com/z-galaxy/ordered-stream" for="ordered-stream"/>
         <repository url="https://github.com/z-galaxy/zbus" for="zbus,zbus_macros,zbus_names,zbus_utils,zvariant,zvariant_derive,zvariant_utils"/>

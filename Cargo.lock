@@ -9572,14 +9572,17 @@ dependencies = [
 
 [[package]]
 name = "stun-proto"
-version = "2.0.5"
-source = "git+https://github.com/moqui/stun-proto?rev=8eadebcbc9c3165e1d8ff17a5a419deb2b582c11#8eadebcbc9c3165e1d8ff17a5a419deb2b582c11"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5607f026e79f7b8655b66817baed846dc6669ddc645e5f5be5d469ef615589e"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "byteorder",
  "hashbrown 0.16.1",
+ "hmac 0.13.0",
  "rand 0.10.5",
  "sans-io-time",
+ "sha2 0.11.3",
  "siphasher",
  "smallvec 1.16.7",
  "stun-types",
@@ -9589,8 +9592,9 @@ dependencies = [
 
 [[package]]
 name = "stun-types"
-version = "2.0.5"
-source = "git+https://github.com/moqui/stun-proto?rev=8eadebcbc9c3165e1d8ff17a5a419deb2b582c11#8eadebcbc9c3165e1d8ff17a5a419deb2b582c11"
+version = "2.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed2f6131e9d19a5af9dd7787def2c6037884cf4233734e0552c9d3c1ec6a74fa"
 dependencies = [
  "byteorder",
  "crc",
@@ -10301,8 +10305,7 @@ dependencies = [
 [[package]]
 name = "turn-client-proto"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57914c655cc6cc1d6cb6541673b87be69595365a3226b6bfd34dad8af7d779a1"
+source = "git+https://github.com/ystreet/turn-proto?rev=8e33934782f22db853b62e1d3669ea571f5d5597#8e33934782f22db853b62e1d3669ea571f5d5597"
 dependencies = [
  "byteorder",
  "smallvec 1.16.7",
@@ -10315,12 +10318,11 @@ dependencies = [
 [[package]]
 name = "turn-server-proto"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6bf80e0856b153a6a410de2843860273a8ddd0a694526dfc1636860b13a60c1d"
+source = "git+https://github.com/ystreet/turn-proto?rev=8e33934782f22db853b62e1d3669ea571f5d5597#8e33934782f22db853b62e1d3669ea571f5d5597"
 dependencies = [
  "byteorder",
  "pnet_packet",
- "rand 0.9.5",
+ "rand 0.10.5",
  "smallvec 1.16.7",
  "stun-proto",
  "thiserror 2.0.27",
@@ -10331,8 +10333,7 @@ dependencies = [
 [[package]]
 name = "turn-types"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bd0f1a1dd935d81a348f9dceafd423e507c1f16c80fcd3a4fb8e2057756a8c82"
+source = "git+https://github.com/ystreet/turn-proto?rev=8e33934782f22db853b62e1d3669ea571f5d5597#8e33934782f22db853b62e1d3669ea571f5d5597"
 dependencies = [
  "byteorder",
  "stun-proto",
@@ -11229,7 +11230,7 @@ dependencies = [
 [[package]]
 name = "yrs"
 version = "0.28.2"
-source = "git+https://github.com/moqui/y-crdt?rev=6d6d0765918caa1dc02b3da60e79a48747f35488#6d6d0765918caa1dc02b3da60e79a48747f35488"
+source = "git+https://github.com/moqui/y-crdt?rev=7769f1c0ca05d91cc86e8823136730806e050cfa#7769f1c0ca05d91cc86e8823136730806e050cfa"
 dependencies = [
  "arc-swap",
  "async-lock",

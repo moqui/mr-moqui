@@ -553,9 +553,11 @@ ipp = { version = "8", default-features = false }
 # default-features off leaves out its examples (rouille); aws-lc-rs is the crypto rustls already links.
 str0m = { version = "0.25.0", default-features = false, features = ["aws-lc-rs"] }
 # The embedded TURN server (moqui-rtc turn/, plans/archive/Comms-Framework.md §6.5, D-W4): sans-IO, std only (no openssl); the
-# host owns its listeners and relay sockets and wraps TLS with its own rustls. The client half is for the tests.
-turn-server-proto = { version = "0.8.0", default-features = false, features = ["std"] }
-turn-client-proto = { version = "0.8.0", default-features = false, features = ["std"] }
+# host owns its listeners and relay sockets and wraps TLS with its own rustls. The client half is for the tests and the
+# edge wizard's check. Upstream's branch for stun-proto 3 (ystreet/turn-proto#122), whose nonces are computed and not
+# stored for each address that asks; back to crates.io at that release (docs/Build-Test.md, Forks).
+turn-server-proto = { git = "https://github.com/ystreet/turn-proto", rev = "8e33934782f22db853b62e1d3669ea571f5d5597", default-features = false, features = ["std"] }
+turn-client-proto = { git = "https://github.com/ystreet/turn-proto", rev = "8e33934782f22db853b62e1d3669ea571f5d5597", default-features = false, features = ["std"] }
 # The host's interface addresses, which an XMPP user's TURN credential may not relay to (SEC-COM-18). Already in the
 # graph through rsipstack.
 if-addrs = "0.14"
@@ -646,10 +648,8 @@ rusqlite = { version = "0.44", features = ["bundled"] }
 # (candle_nn::gated_delta_net, hyper_connection, fused). candle-nn comes from the same workspace.
 candle-core = { git = "https://github.com/moqui/candle", rev = "07871cb2bf99bc6d5dc79c8dfc10708e378de479" }
 candle-nn = { git = "https://github.com/moqui/candle", rev = "07871cb2bf99bc6d5dc79c8dfc10708e378de479" }
-stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "8eadebcbc9c3165e1d8ff17a5a419deb2b582c11" }
-stun-types = { git = "https://github.com/moqui/stun-proto", rev = "8eadebcbc9c3165e1d8ff17a5a419deb2b582c11" }
-# yrs 0.28.2 at moqui's fork, branch moqui/0.28.2-item-place (docs/Build-Test.md Forks): an update's values nest at
+# yrs 0.28.2 at moqui's fork, branch main (docs/Build-Test.md Forks): an update's values nest at
 # most 128 levels, which decoded by a recursion once a level with no limit (plans/archive/Security-Review-Medium.md SEC-TLS-95),
 # and a length read from an update reserves at most 1024 entries up front (SEC-TLS-117); with upstream's #780 cherry-picked,
 # so an update applied out of order no longer stays pending for good, and a block placed as the update's reader places it
-yrs = { git = "https://github.com/moqui/y-crdt", rev = "6d6d0765918caa1dc02b3da60e79a48747f35488" }
+yrs = { git = "https://github.com/moqui/y-crdt", rev = "7769f1c0ca05d91cc86e8823136730806e050cfa" }
