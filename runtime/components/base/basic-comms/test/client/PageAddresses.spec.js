@@ -2,6 +2,7 @@
 // (moqui.withPageParameters, docs/ui/Qvt-Client.md, "Page parameters"): the .qvue screens of Comms, which an app mounts for one of the
 // things a person has, such as one household of two. Each screen's own methods, with nothing drawn. The same of the screens of Commons:
 // mr-boss, test/client/Commons/BrowserAddresses.spec.js.
+// And what Mail and the dialer say where the app has no messages of its own, and the person no phone number.
 // Run: ./moq test-client basic-comms --offline --spec PageAddresses
 let page
 spec({
@@ -292,6 +293,46 @@ feature(
             grownUp.spam == ""
             child.other == "text,forwarded,preview,button,call,event,place,list"
             grownUp.other == "text,forwarded,preview,button,call,event,place,list"
+        }
+    }
+)
+
+feature(
+    "Mail names internal messages only where an app keeps them, and the dialer has its keys unless the app leaves them out for who has no number",
+    {
+        when() {
+            return page.evaluate(async () => {
+                const mail = async recordsAvailable => {
+                    const screen = await screenOf("Inbox/Mail.qvue", {data: {recordsAvailable}, viewItems: [], accountItems: []})
+                    return [screen.hasInternal, screen.internalItems.length > 0]
+                }
+                const dialer = async (hide, phoneActive, callerIdList) =>
+                    (
+                        await screenOf("Calls/Dialer.qvue", {
+                            loaded: true,
+                            phone: null,
+                            data: {phoneActive, callerIdList, mount: {hide, words: {}}}
+                        })
+                    ).formsOff
+                const left = {phoneForms: true}
+                return {
+                    mail: [await mail(true), await mail(false)],
+                    off: [
+                        await dialer(left, false, []),
+                        await dialer(left, true, []),
+                        await dialer(left, true, [{number: "1"}]),
+                        await dialer({}, false, [])
+                    ]
+                }
+            })
+        },
+        then({mail, off}) {
+            mail ==
+                [
+                    [true, true],
+                    [false, false]
+                ]
+            off == [true, true, false, false]
         }
     }
 )
