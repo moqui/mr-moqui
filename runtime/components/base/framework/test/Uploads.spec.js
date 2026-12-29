@@ -11,6 +11,7 @@ const PARTS = "resource-facade/upload-parts@"
 const ROOT = "resource-facade/disk-root[specupload]@"
 const EICAR = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR", "-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"].join("")
 const USERS = ["bob", "carol"].map(name => ({userId: "SPEC_UPLOAD_" + name.toUpperCase(), username: "spec.upload." + name}))
+const STAFF = "SPEC_UPLOAD_STAFF"
 const made = []
 
 function invoke(name, parameters) {
@@ -64,6 +65,10 @@ spec({
                 .makeValue("moqui.security.UserAccount")
                 .setAll({...user, userFullName: user.username})
                 .create()
+        // staff are in a group: an account in none is from outside, and has no drive (OutsideDrives.spec.js)
+        ec.entity.makeValue("moqui.security.UserGroup").setAll({userGroupId: STAFF, description: STAFF}).create()
+        for (const {userId} of USERS)
+            ec.entity.makeValue("moqui.security.UserGroupMember").setAll({userGroupId: STAFF, userId, fromDate: 0}).create()
         ec.resource.getLocationReference("runtime://tmp/spec-upload/keep.txt").putText("the root")
         setConf(ROOT + "path", ec.factory.getRuntimePath() + "/tmp/spec-upload")
         setConf(ROOT + "read-only", "false")
@@ -92,6 +97,8 @@ spec({
                     .find("moqui.resource." + name)
                     .condition("driveId", driveId)
                     .deleteAll()
+        for (const name of ["UserGroupMember", "UserGroup"])
+            ec.entity.find("moqui.security." + name).condition("userGroupId", STAFF).deleteAll()
         for (const {userId} of USERS) ec.entity.find("moqui.security.UserAccount").condition("userId", userId).deleteAll()
     }
 })

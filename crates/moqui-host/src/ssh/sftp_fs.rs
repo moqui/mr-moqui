@@ -489,7 +489,10 @@ fn failure(err: moqui_core::context::Error) -> StatusReply {
     let lower = message.to_ascii_lowercase();
     let code = if lower.contains("not found") || lower.contains("no such file") || lower.contains("not a directory") {
         StatusCode::NoSuchFile
-    } else if lower.contains("not authorized") || lower.contains("permission") {
+    } else if ["not authorized", "permission", "may not", "read only", "not permitted"]
+        .iter()
+        .any(|refusal| lower.contains(refusal))
+    {
         StatusCode::PermissionDenied
     } else {
         StatusCode::Failure

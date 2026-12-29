@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- One question of a person from outside, with its words and the answer's, as text: get#Question checks AgentAudit and the 14 days, writes
+    each reading to AgentAuditLog and refuses an agent, which OutsideQuestions.xml gives none of these pages. It is called in the section that
+    is opted out of AI, which an agent's render does not run. -->
+<!-- hemp: tools:outline/AgentRuns -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Outside Question" default-menu-index="2" default-menu-include="false">
+
+    <parameter name="questionId" required="true"/>
+    <transition name="questionList" method="get"><default-response url="../QuestionList"/></transition>
+
+    <widgets>
+        <container-box><box-header title="Question ${questionId}"/><box-toolbar>
+            <link url="questionList" text="All Questions"/>
+        </box-toolbar><box-body>
+            <section name="QuestionWords" ai-opt-out="true">
+                <actions>
+                    <service-call name="org.moqui.agent.OutsideServices.get#Question" in-map="{questionId:questionId}" out-map="asked"/>
+                    <script><![CDATA[
+                        let titles = []
+                        try { titles = JSON.parse(asked?.sources || '[]').map((article) => article.title) } catch (error) { /* none */ }
+                        const account = asked?.userId ? ec.entity.find('moqui.security.UserAccount').condition('userId', asked.userId).useCache(true).one() : null
+                        ec.context.words = asked?.askedDate ? {askedDate: ec.l10n.format(asked.askedDate, 'yyyy-MM-dd HH:mm'), state: stateNames[asked.statusCode] ?? asked.statusCode,
+                            account: account?.username ?? asked.userId, modelId: asked.modelId, question: asked.question, answer: asked.answer || ec.l10n.localize('(none)'), articles: titles.join('; ') || ec.l10n.localize('(none)')} : null
+                    ]]></script>
+                </actions>
+                <widgets>
+                    <!-- hemp: tools:outline/AgentRuns#eq7ws -->
+                    <form-single name="QuestionWords" map="words">
+                        <field name="askedDate"><default-field title="Asked"><display/></default-field></field>
+                        <field name="account"><default-field title="Account"><display/></default-field></field>
+                        <field name="state"><default-field title="State"><display/></default-field></field>
+                        <field name="question" ai-opt-out="true"><default-field title="Question"><display/></default-field></field>
+                        <field name="answer" ai-opt-out="true"><default-field title="Answer"><display/></default-field></field>
+                        <field name="articles"><default-field title="Articles found"><display/></default-field></field>
+                        <field name="modelId"><default-field title="Model"><display/></default-field></field>
+                    </form-single>
+                </widgets>
+            </section>
+        </box-body></container-box>
+    </widgets>
+</screen>

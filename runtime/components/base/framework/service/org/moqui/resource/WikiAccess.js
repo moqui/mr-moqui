@@ -22,4 +22,10 @@ function outside(userId) {
 // The spaces the user's own rows let them view.
 const memberSpaceIds = userId => new Set(userId ? find('moqui.resource.wiki.WikiSpaceUser', {userId}).list()
     .filter(row => row.allowView === 'Y' || row.allowAdmin === 'Y').map(row => row.wikiSpaceId) : [])
-;({outside, memberSpaceIds})
+// Whether nothing new comes into a space from userId (none: internal work): it is the notes of an account from outside, which keeps
+// none of its own, and whoever writes is from outside too. What is there from before is read and deleted.
+function closedNotes(wikiSpaceId, userId) {
+    const ownerId = /^NOTES_(.+)$/.exec(wikiSpaceId)?.[1]
+    return !!ownerId && !!find('moqui.security.UserAccount', {userId: ownerId}).useCache(true).one() && outside(ownerId) && (!userId || outside(userId))
+}
+;({outside, memberSpaceIds, closedNotes})

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- What people from outside the organization asked, and what they were answered (docs/ai/Outside-Answers.md), for who has AgentAudit besides
+    the AgentAdmin that everything under Llm needs. Who has it not, and an agent, gets a 403 for the pages and their transitions, and no menu item
+    (Llm.xml). -->
+<!-- hemp: tools:outline/AgentRuns -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Outside Questions"
+        description="Questions of people from outside, answered from published articles" default-menu-index="8">
+    <always-actions>
+        <script>
+            if (!ec.resource.script('component://framework/service/org/moqui/agent/AgentAudit.js').mayAudit()) {
+                const refusal = new Error('User ' + (ec.user.userId || '[No User]') + ' is not authorized for AT_XML_SCREEN'
+                    + ' [component://tools/screen/System/Llm/OutsideQuestions.xml] action view')
+                refusal.moquiErrorKind = 'Unauthorized'
+                throw refusal
+            }
+            // how a question ended (AgentOutsideQuestion.statusCode), for both pages
+            ec.context.stateNames = {asked: ec.l10n.localize('In progress'), answered: ec.l10n.localize('Answered'),
+                notFound: ec.l10n.localize('Not in the articles'), noArticle: ec.l10n.localize('No article found'),
+                unavailable: ec.l10n.localize('No answer possible')}
+        </script>
+    </always-actions>
+    <subscreens default-item="QuestionList"/>
+    <widgets>
+        <subscreens-panel id="LlmOutsideQuestionsPanel" type="popup"/>
+    </widgets>
+</screen>

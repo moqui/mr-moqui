@@ -42,7 +42,19 @@ fn setup_with(conf_text: &str) -> (ExecutionContext, EntityFacade) {
     (ctx, facade)
 }
 
+/// Somebody of the organization: in a group, so no account from outside, which has no drive of its own.
 fn user(facade: &EntityFacade, user_id: &str) {
+    account(facade, user_id);
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let mut row = facade.make_value("moqui.security.UserGroupMember").unwrap();
+    row.set("userGroupId", Value::string("STAFF"));
+    row.set("userId", Value::string(user_id));
+    row.set("fromDate", Value::I64(0));
+    row.create(facade).unwrap();
+}
+
+/// An account in no group, as a customer's who registered.
+fn account(facade: &EntityFacade, user_id: &str) {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let mut row = facade.make_value("moqui.security.UserAccount").unwrap();
     row.set("userId", Value::string(user_id));
@@ -1053,6 +1065,75 @@ fn the_sftp_tree_writes_versions_and_refuses_what_the_drive_does_not_allow() {
         b"alice's",
         "bob's writes were refused"
     );
+}
+
+/// An account from outside has no drive of its own, over WebDAV and SFTP: nothing it sends is kept but where a drive is shared
+/// with it. One from before, of somebody who left every group, is read and emptied, and takes nothing new.
+#[test]
+fn an_account_from_outside_stores_only_in_what_is_shared_with_it() {
+    use super::files::tree;
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    user(&facade, "alice");
+    user(&facade, "lee");
+    account(&facade, "vic");
+    let own_drives = |user_id: &str| {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        let drives = facade.find("moqui.resource.ResourceDrive").unwrap();
+        drives.eq("ownerUserId", Value::string(user_id)).count().unwrap()
+    };
+    let (_, password) = app_password("vic", "Laptop");
+    let vic = Client {
+        factory: context.factory(),
+        authorization: Some(basic("vic", &password)),
+    };
+    let home = vic.send("PROPFIND", "/dav/files/vic/", &[("Depth", "1")], "");
+    assert_eq!(home.status, 207, "{}", body(&home));
+    assert!(!body(&home).contains("My%20files"), "{}", body(&home));
+    let put = |path: &str| vic.send("PUT", &format!("/dav/files/vic/{path}"), &[], "vic's").status;
+    assert_eq!(put("My%20files/a.txt"), 404);
+    login("vic");
+    assert!(tree::list("/").unwrap().is_empty());
+    assert!(tree::write("/My files/a.txt", b"vic's".to_vec()).is_err());
+    assert_eq!(own_drives("vic"), 0);
+
+    login("alice");
+    service(
+        "org.moqui.resource.FileServices.create#Drive",
+        &[
+            ("driveName", Value::string("Together")),
+            (
+                "memberList",
+                Value::List(vec![Value::Map(indexmap::IndexMap::from_iter([
+                    ("userId".to_string(), Value::string("vic")),
+                    ("permissionEnumId".to_string(), Value::string("RdpEdit")),
+                ]))]),
+            ),
+        ],
+    );
+    assert_eq!(put("Together/a.txt"), 201);
+
+    login("lee");
+    tree::write("/My files/old.txt", b"lee's".to_vec()).unwrap();
+    let left = {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        let member = facade.find("moqui.security.UserGroupMember").unwrap();
+        member.eq("userId", Value::string("lee")).delete_all().unwrap()
+    };
+    assert_eq!(left, 1);
+    login("lee");
+    assert_eq!(tree::read("/My files/old.txt").unwrap(), b"lee's");
+    for refused in [
+        tree::write("/My files/old.txt", b"more".to_vec()),
+        tree::write("/My files/new.txt", b"more".to_vec()),
+        tree::make_directory("/My files/New"),
+        tree::rename("/My files/old.txt", "/My files/new.txt"),
+    ] {
+        assert!(refused.is_err());
+        let _ = ExecutionContext::with_current(|ec| ec.message().clear_errors());
+    }
+    assert!(tree::remove("/My files/old.txt").unwrap());
+    assert!(tree::list("/My files").unwrap().is_empty());
 }
 
 /// A drive on a folder of the server (`disk://`), by WebDAV and by the SFTP tree: its files as any drive's, a delete in

@@ -579,6 +579,17 @@ fn later_ends_and_turns_no_microphone_on() {
     assert_eq!((dee.slot.voice.line(), world.voices.ended.last()), (None, Some(&line)));
     world.pass(1_200);
     assert_eq!(world.holds(&dee)["why"], "later");
+    // nor any word on them: another line is asked for, as after none
+    world.pass(15_000);
+    let (_, line) = world.voices.asks.pop().unwrap();
+    for _ in 0..30 {
+        world.stand(&dee, [3.0, 12.0]);
+        world.pass(1_000);
+        world.answer_all(&boss());
+    }
+    assert_eq!(world.voices.ended.last(), Some(&line));
+    world.pass(15_000);
+    assert_ne!(world.voices.asks.pop().unwrap().1, line);
 }
 
 /// A user has one open microphone, on the page where it was turned on last, and no more than four lines.
