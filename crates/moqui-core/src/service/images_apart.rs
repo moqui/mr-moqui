@@ -86,6 +86,23 @@ pub(super) fn decoded(bytes: &[u8]) -> Result<Decoded, LibError> {
     })
 }
 
+/// A picture as it is read: its suffix, how it is yet to be turned, and its color profile where that is not applied.
+pub(super) type Read = (DynamicImage, &'static str, Orientation, Option<Vec<u8>>);
+
+/// Decode the picture in this process.
+pub(super) fn read_here(file: &[u8], colors: Colors) -> Result<Read, LibError> {
+    if is_heif(file) {
+        return heic::decode(file, MAX_INPUT_SIDE, MAX_INPUT_PIXELS, colors)
+            .map(|(image, suffix, profile)| (image, suffix, Orientation::NoTransforms, profile));
+    }
+    let mut read = decode_with_metadata_here(file)?;
+    if let (Colors::Srgb, Some(profile)) = (colors, read.icc_profile.as_deref()) {
+        color::to_srgb(&mut read.image, profile);
+        read.icc_profile = None;
+    }
+    Ok((read.image, suffix_of(read.format), read.orientation, read.icc_profile))
+}
+
 /// The other side: decode the picture in this process.
 pub(crate) fn work_apart(args: &Json, file: &[u8], out: &mut Frames<'_>) -> io::Result<()> {
     let colors = if args["srgb"] == true {
@@ -93,19 +110,7 @@ pub(crate) fn work_apart(args: &Json, file: &[u8], out: &mut Frames<'_>) -> io::
     } else {
         Colors::Stored
     };
-    let read = if is_heif(file) {
-        heic::decode(file, MAX_INPUT_SIDE, MAX_INPUT_PIXELS, colors)
-            .map(|(image, suffix, profile)| (image, suffix, Orientation::NoTransforms, profile))
-    } else {
-        decode_with_metadata_here(file).map(|mut read| {
-            if let (Colors::Srgb, Some(profile)) = (colors, read.icc_profile.as_deref()) {
-                color::to_srgb(&mut read.image, profile);
-                read.icc_profile = None;
-            }
-            (read.image, suffix_of(read.format), read.orientation, read.icc_profile)
-        })
-    };
-    let (image, suffix, orientation, profile) = match read {
+    let (image, suffix, orientation, profile) = match read_here(file, colors) {
         Ok(read) => read,
         Err(refused) => return apart::refuse(out, refused.message()),
     };
@@ -138,13 +143,13 @@ const COLORS: [(&str, ColorType); 10] = [
     ("rgba32f", ColorType::Rgba32F),
 ];
 
-fn name_of(color: ColorType) -> Option<&'static str> {
+pub(super) fn name_of(color: ColorType) -> Option<&'static str> {
     COLORS
         .iter()
         .find_map(|(name, known)| (*known == color).then_some(*name))
 }
 
-fn image_of(color: &str, width: u32, height: u32, bytes: Vec<u8>) -> Option<DynamicImage> {
+pub(super) fn image_of(color: &str, width: u32, height: u32, bytes: Vec<u8>) -> Option<DynamicImage> {
     let color = COLORS
         .iter()
         .find_map(|(name, known)| (*name == color).then_some(*known))?;

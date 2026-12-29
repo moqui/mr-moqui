@@ -27,3 +27,7 @@ pub(super) fn decode(
         "No reader for the image: HEIC and HEIF are not built into this server (the heic feature)",
     ))
 }
+
+pub(super) fn sides(_bytes: &[u8]) -> Option<(u32, u32)> {
+    None
+}

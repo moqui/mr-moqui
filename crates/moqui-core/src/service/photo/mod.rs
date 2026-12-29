@@ -55,8 +55,8 @@ pub(crate) use away::{work_apart, APART};
 #[cfg(feature = "image")]
 pub(in crate::service) use parts::is_heif;
 
-type Parameters = BTreeMap<String, Value>;
-type Out = Result<BTreeMap<String, Value>, LibError>;
+pub(in crate::service) type Parameters = BTreeMap<String, Value>;
+pub(in crate::service) type Out = Result<BTreeMap<String, Value>, LibError>;
 
 pub(in crate::service) fn register(
     map: &mut BTreeMap<&'static str, crate::service::rust_services::RustServiceFn>,
@@ -119,7 +119,7 @@ impl Fault {
     }
 }
 
-fn values<const N: usize>(named: [(&str, Option<Value>); N]) -> BTreeMap<String, Value> {
+pub(in crate::service) fn values<const N: usize>(named: [(&str, Option<Value>); N]) -> BTreeMap<String, Value> {
     named
         .into_iter()
         .filter_map(|(name, value)| Some((name.to_string(), value?)))
@@ -147,18 +147,18 @@ fn limited(text: &str, most: usize) -> Option<String> {
 }
 
 /// A refusal of the request: an error, and its reason code.
-fn refuse(reason_code: &str, message: &str) -> Out {
+pub(in crate::service) fn refuse(reason_code: &str, message: &str) -> Out {
     ExecutionContext::with_current(|ec| ec.message().add_error(message.to_string()));
     Ok(values([("reasonCode", Some(Value::string(reason_code)))]))
 }
 
-fn authz_disabled() -> bool {
+pub(in crate::service) fn authz_disabled() -> bool {
     ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false)
 }
 
 /// The location of the file the request names, its access checked, with `#` and the version when it names one; else the
 /// refusal. As moqui-host's `media/services.rs` `source`, which is over this crate.
-fn location(parameters: &Parameters) -> Result<String, Out> {
+pub(in crate::service) fn location(parameters: &Parameters) -> Result<String, Out> {
     let [location, drive_id, path, version] =
         ["location", "driveId", "path", "versionName"].map(|name| param_text(parameters, name).trim().to_string());
     let of_version = |location: String| match version.as_str() {

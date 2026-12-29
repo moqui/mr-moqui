@@ -219,7 +219,8 @@ along with this software (see the LICENSE.md file). If not, see
             ago (made again when next asked for), their temporary names and the job directories under the helpers' roots
             (runtime/tmp/media/w*) a crash left, a day old, and the variants' folders left empty. Only the names the media
             jobs make are removed, and no link is followed: the helpers may write under their roots. A file that cannot
-            be removed is logged and the others go on. The expire_MediaVariants_daily ServiceJob runs it; it runs in a
+            be removed is logged and the others go on. The store of derived pictures (get#DerivedPicture) is brought within
+            its limit too. The expire_MediaVariants_daily ServiceJob runs it; it runs in a
             build without the media feature too.</description>
         <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
     </service>
@@ -383,6 +384,98 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="width" type="Integer"/>
             <parameter name="height" type="Integer"/>
             <parameter name="redrawn" type="Boolean"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
+    <!-- Derived pictures (HM-DERIVED of IronStone HOME's Media; docs/interfaces/Media-Helper.md, "Derived pictures"), in
+        moqui-core (src/service/derived) and so in every package, with no helper but for a video's poster. -->
+    <service verb="get" noun="DerivedPicture" type="rust" location="moqui_core::service::derived::get_derived_picture" transaction="ignore">
+        <description>A photo, a video's poster or a cover's image file as a picture that fits size by size, for a page of many:
+            upright, in sRGB, without metadata, never larger than the file's own; a JPEG, or a lossless WebP where some of it is
+            transparent. Made at the first request, with the smaller sizes, and kept (media/derived-pictures) until
+            the room is needed: under the content, so a moved file keeps its pictures and equal files share them. The size and
+            time of a file on a disk name it for its own path only, as two files may have the same.
+
+            pictureLocation is where it is now. The store checks no access, so it is sent at once and not kept in a row or told
+            to a page. width and height are the picture's, sourceWidth and sourceHeight the file's as shown (a video's: its
+            poster's, at most 2048). placeholder is some fifty characters to paint until the picture is there: 4x3- and then
+            three hex digits (red, green, blue) for each of four by three places, row by row.
+
+            The access is checked as for the other services here, and a refused request adds an error. All else answers a
+            reasonCode and message with no error: busy (others are being made; ask again in a second or two, with the
+            placeholder shown until then, which is answered too when it is known), unsupported (no picture of a kind that is
+            read, a sound), notAvailable (a video without the media helper, a HEIC or any picture in a build that reads none,
+            no store), badInput (damaged), refused (over 64 megapixels or 183 MiB), failed, and for a video what
+            make#Thumbnail answers. badInput, unsupported and refused are answered again for six hours without another try.
+
+            Pictures are made at one place fewer than resource-facade@image-max-concurrent, a request for one that is being
+            made waits for it, and six requests wait at most; one more is busy at once. No transaction; a caller that is in
+            one holds its connection while it waits.</description>
+        <in-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="location"/>
+            <parameter name="versionName"/>
+            <parameter name="contentTag"><description>What the caller took the content for (ec.resource.getContentAddress). It
+                chooses nothing: the picture is of the content that the storage says is there now, and a tag that differs is
+                passed over.</description></parameter>
+            <parameter name="size" type="Integer" default="320"><description>The longest side: 320, 960 or 2048</description></parameter>
+            <parameter name="queueWaitSeconds" type="Integer" default="10"><description>The longest wait for a turn, at most 300; past
+                it the answer is busy</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="pictureLocation"/>
+            <parameter name="contentType"/>
+            <parameter name="width" type="Integer"/>
+            <parameter name="height" type="Integer"/>
+            <parameter name="placeholder"/>
+            <parameter name="sourceWidth" type="Integer"/>
+            <parameter name="sourceHeight" type="Integer"/>
+            <parameter name="made" type="Boolean"><description>Whether this call made it</description></parameter>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+    <service verb="make" noun="DerivedPictures" type="rust" location="moqui_core::service::derived::make_derived_pictures" transaction="ignore">
+        <description>Make the pictures of one file ahead, for a job: those of sizeList that are not kept, from one decode. One
+            file a call, and the calls one after another: a job's turn comes when no request of a person waits for one. The
+            default is the small size alone. On photos of 12 megapixels the small one takes some 25 KB, 960 pixels some 180 KB and
+            2048 some 690 KB, so the store's 5 GB hold the small ones of any library and not the large ones, which are made
+            in a moment when a photo is opened. The access, the answer without an error and the reason codes are as of
+            get#DerivedPicture; after busy the file is for a later run.</description>
+        <in-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="location"/>
+            <parameter name="versionName"/>
+            <parameter name="contentTag"><description>As of get#DerivedPicture</description></parameter>
+            <parameter name="sizeList" type="List"><description>Of 320, 960 and 2048; 320 when empty</description></parameter>
+            <parameter name="queueWaitSeconds" type="Integer" default="60"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="placeholder"/>
+            <parameter name="sourceWidth" type="Integer"/>
+            <parameter name="sourceHeight" type="Integer"/>
+            <parameter name="made" type="Boolean"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+    <service verb="remove" noun="DerivedPictures" type="rust" location="moqui_core::service::derived::remove_derived_pictures" transaction="ignore" outside-effect="resource">
+        <description>Remove the pictures kept of a content, for a file that is deleted for good: called before the file goes, or after
+            it with its contentTag, where that was a hash (sha256-). An equal file elsewhere has its pictures made again. Only for a caller with authorization
+            disabled.</description>
+        <in-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="location"/>
+            <parameter name="versionName"/>
+            <parameter name="contentTag"><description>The file's when it was there</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="removedCount" type="Integer"/>
             <parameter name="reasonCode"/>
             <parameter name="message"/>
         </out-parameters>
